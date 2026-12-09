@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Box, Text } from "ink";
-import type { ScreenContent, SpanLine, Span } from "../../terminal/screen-buffer.js";
+import { Box, Text, Transform } from "ink";
+import type { ScreenContent, SpanLine } from "../../terminal/screen-buffer.js";
+import { spanLineToAnsi } from "../../terminal/span-ansi.js";
 import type { AgentSession } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
 import { useSpinner } from "../hooks/use-spinner.js";
@@ -12,40 +13,12 @@ interface TerminalViewProps {
   height: number;
 }
 
-// Default terminal colors for inverse rendering — when inverse is set
-// but fg/bg are undefined, we need real values so the swap is visible
-const DEFAULT_FG = "white";
-const DEFAULT_BG = "black";
-
-function renderSpan(span: Span, key: number): React.ReactElement | null {
-  if (span.text === "") return null;
-
-  let fg = span.fg;
-  let bg = span.bg;
-
-  if (span.inverse) {
-    // Swap fg/bg, substituting defaults so the inverse is actually visible
-    const realFg = fg ?? DEFAULT_FG;
-    const realBg = bg ?? DEFAULT_BG;
-    fg = realBg;
-    bg = realFg;
-  }
-
-  return (
-    <Text
-      key={key}
-      color={fg}
-      backgroundColor={bg}
-      bold={span.bold}
-      italic={span.italic}
-      underline={span.underline}
-      dimColor={span.dim}
-      strikethrough={span.strikethrough}
-    >
-      {span.text}
-    </Text>
-  );
-}
+// Ink measures every <Text> node's content and caches the result in a
+// module-level Map it never evicts, so rendering terminal output as <Text>
+// children leaks one entry per distinct string ever shown. Each row therefore
+// renders this one constant string, and <Transform> swaps in the real,
+// ANSI-styled content after layout — which never reaches that cache.
+const ROW_PLACEHOLDER = " ";
 
 /**
  * The screen buffer builds fresh span arrays on every flush, so compare rows by
@@ -76,18 +49,15 @@ function linesEqual(a: SpanLine, b: SpanLine): boolean {
 }
 
 const TerminalLine = React.memo(
-  function TerminalLine({ line }: { line: SpanLine }): React.ReactElement {
+  function TerminalLine({ line, width }: { line: SpanLine; width: number }): React.ReactElement {
+    const ansi = spanLineToAnsi(line, width);
     return (
       <Box flexDirection="row" height={1}>
-        {line.length === 0 ? (
-          <Text> </Text>
-        ) : (
-          line.map((span, i) => renderSpan(span, i))
-        )}
+        <Transform transform={() => ansi}>{ROW_PLACEHOLDER}</Transform>
       </Box>
     );
   },
-  (prev, next) => linesEqual(prev.line, next.line),
+  (prev, next) => prev.width === next.width && linesEqual(prev.line, next.line),
 );
 
 /** Spinner overlay shown while a session is booting up. */
@@ -201,7 +171,7 @@ export function TerminalView({
       {paddedLines.map((line, i) => (
         // Key by row index so a changed line updates in place. Keying by
         // content remounted the whole row (and its Yoga nodes) on every change.
-        <TerminalLine key={i} line={line} />
+        <TerminalLine key={i} line={line} width={width} />
       ))}
     </Box>
   );
