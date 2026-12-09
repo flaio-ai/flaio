@@ -89,7 +89,18 @@ export function App(): React.ReactElement {
   const chromeRows = 1 + 3 + (sidebarVisible && useTopTabs ? 3 : 0);
   const paneRows = rows - chromeRows;
 
-  useRawInput(activeInstance, !showNewSession && !showSettings && !showHelp && !showAdoptDialog, paneWidth, paneRows);
+  // Chrome before the pane: sidebar on the left; top tabs + pane header above
+  const paneLeft = showSidebar ? SIDEBAR_WIDTH : 0;
+  const paneTop = chromeRows - 1;
+
+  useRawInput(
+    activeInstance,
+    !showNewSession && !showSettings && !showHelp && !showAdoptDialog,
+    paneWidth,
+    paneRows,
+    paneLeft,
+    paneTop,
+  );
 
   useEffect(() => {
     if (paneWidth <= 0 || paneRows <= 0 || !activeSessionId) return;

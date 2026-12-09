@@ -71,7 +71,11 @@ program
 
     const instance = render(<App />, {
       exitOnCtrlC: false,
-      maxFps: 15,
+      // Ink repaints at most this often. Terminal content is already capped at
+      // 30 updates a second by ScreenBuffer; at 15 here only ~11 frames a second
+      // reached the screen and scrolling looked stepped. 60 lets all 30 through
+      // for about 2% more CPU while output is streaming, and nothing when idle.
+      maxFps: 60,
     });
 
     // Start crash-recovery heartbeat with session count getter

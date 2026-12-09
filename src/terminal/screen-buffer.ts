@@ -83,9 +83,19 @@ export function gridToSpans(grid: CellGrid): ScreenContent {
 
     spans.push(current);
 
-    // Trim trailing whitespace on the last span
+    // Trim trailing whitespace on the last span — unless its styling makes
+    // blank cells visible (an inverse-video space is how some agents draw
+    // their cursor).
     const last = spans[spans.length - 1];
-    if (last && !last.fg && !last.bg && !last.bold) {
+    if (
+      last &&
+      !last.fg &&
+      !last.bg &&
+      !last.bold &&
+      !last.inverse &&
+      !last.underline &&
+      !last.strikethrough
+    ) {
       last.text = last.text.trimEnd();
       if (last.text === "" && spans.length > 1) {
         spans.pop();

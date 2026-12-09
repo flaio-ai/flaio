@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type * as Sentry from "@sentry/node";
 import { PtyManager } from "../terminal/pty-manager.js";
-import { XtermBridge } from "../terminal/xterm-bridge.js";
+import { XtermBridge, type TerminalModes } from "../terminal/xterm-bridge.js";
 import { ScreenBuffer, type ScreenContent } from "../terminal/screen-buffer.js";
 import type { BaseDriver, AgentStatus, TicketSpawnConfig, TicketSpawnOptions } from "./drivers/base-driver.js";
 import { SidebandReceiver } from "./sideband/sideband-receiver.js";
@@ -39,6 +39,13 @@ function statusToDetailed(status: AgentStatus): DetailedStatus {
 let nextId = 1;
 
 /** Agent CLI session identity reported by the agent itself (hooks / status line). */
+/** Where the agent's cursor is, and whether the terminal view should draw it. */
+export interface CursorState {
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
 export interface AgentSessionInfo {
   /** The agent CLI's own session id (e.g. Claude Code session UUID). */
   agentSessionId?: string;
@@ -150,8 +157,7 @@ export class AgentSession extends EventEmitter {
     });
 
     this.screenBuffer.onChange((content) => {
-      const cursor = { x: this.xterm.cursorX, y: this.xterm.cursorY };
-      this.emit("content", content, cursor);
+      this.emit("content", content, this.getCursorState());
     });
 
     // Wire sideband hook events (priority 1)
@@ -430,6 +436,23 @@ export class AgentSession extends EventEmitter {
 
   getCursorPos(): { x: number; y: number } {
     return { x: this.xterm.cursorX, y: this.xterm.cursorY };
+  }
+
+  /**
+   * Cursor position plus whether it should be drawn: the agent has not hidden
+   * it, and the view shows the live screen rather than scrollback.
+   */
+  getCursorState(): CursorState {
+    return {
+      x: this.xterm.cursorX,
+      y: this.xterm.cursorY,
+      visible: this.xterm.cursorVisible && !this.xterm.isScrolledBack,
+    };
+  }
+
+  /** Terminal modes the agent has set (alternate screen, mouse reporting, ...). */
+  getTerminalModes(): TerminalModes {
+    return this.xterm.modes;
   }
 
   /** Subscribe to raw PTY data events (for relay streaming). */

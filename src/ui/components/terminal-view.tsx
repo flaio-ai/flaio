@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Box, Text, Transform } from "ink";
 import type { ScreenContent, SpanLine } from "../../terminal/screen-buffer.js";
 import { spanLineToAnsi } from "../../terminal/span-ansi.js";
-import type { AgentSession } from "../../agents/agent-session.js";
+import type { AgentSession, CursorState } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
 import { useSpinner } from "../hooks/use-spinner.js";
 
@@ -48,16 +48,28 @@ function linesEqual(a: SpanLine, b: SpanLine): boolean {
   return true;
 }
 
+interface TerminalLineProps {
+  line: SpanLine;
+  width: number;
+  /** Column to draw the cursor in; set only on the row the cursor is on. */
+  cursorX: number | undefined;
+}
+
 const TerminalLine = React.memo(
-  function TerminalLine({ line, width }: { line: SpanLine; width: number }): React.ReactElement {
-    const ansi = spanLineToAnsi(line, width);
+  function TerminalLine({ line, width, cursorX }: TerminalLineProps): React.ReactElement {
+    // The cursor is drawn inside the row's ANSI string: the agent's real
+    // cursor cannot show, because the hardware cursor stays hidden.
+    const ansi = spanLineToAnsi(line, width, cursorX);
     return (
       <Box flexDirection="row" height={1}>
         <Transform transform={() => ansi}>{ROW_PLACEHOLDER}</Transform>
       </Box>
     );
   },
-  (prev, next) => prev.width === next.width && linesEqual(prev.line, next.line),
+  (prev, next) =>
+    prev.width === next.width &&
+    prev.cursorX === next.cursorX &&
+    linesEqual(prev.line, next.line),
 );
 
 /** Spinner overlay shown while a session is booting up. */
@@ -84,23 +96,31 @@ function StartingOverlay({
   );
 }
 
+interface ScreenState {
+  content: ScreenContent;
+  cursor: CursorState;
+}
+
+const EMPTY_SCREEN: ScreenState = { content: [], cursor: { x: 0, y: 0, visible: false } };
+
 export function TerminalView({
   session,
   sessionState,
   width,
   height,
 }: TerminalViewProps): React.ReactElement {
-  const [content, setContent] = useState<ScreenContent>([]);
+  const [screen, setScreen] = useState<ScreenState>(EMPTY_SCREEN);
+  const { content, cursor } = screen;
 
   useEffect(() => {
     if (!session) return;
 
-    const onContent = (newContent: ScreenContent) => {
-      setContent(newContent);
+    const onContent = (newContent: ScreenContent, newCursor: CursorState) => {
+      setScreen({ content: newContent, cursor: newCursor });
     };
 
     session.on("content", onContent);
-    setContent(session.getContent());
+    setScreen({ content: session.getContent(), cursor: session.getCursorState() });
 
     return () => {
       session.off("content", onContent);
@@ -128,6 +148,11 @@ export function TerminalView({
 
   // Check if this session is non-interactive (print mode)
   const isNonInteractive = sessionState?.interactive === false;
+
+  // Draw the agent's cursor only while it is live and wants one shown
+  // (cursor.visible is already false when hidden or scrolled back).
+  const showCursor =
+    cursor.visible && !isNonInteractive && sessionState?.status !== "exited";
 
   // Take exactly `height` lines — xterm viewport handles scrollback
   const visibleLines = content.slice(0, height);
@@ -171,7 +196,12 @@ export function TerminalView({
       {paddedLines.map((line, i) => (
         // Key by row index so a changed line updates in place. Keying by
         // content remounted the whole row (and its Yoga nodes) on every change.
-        <TerminalLine key={i} line={line} width={width} />
+        <TerminalLine
+          key={i}
+          line={line}
+          width={width}
+          cursorX={showCursor && cursor.y === i ? cursor.x : undefined}
+        />
       ))}
     </Box>
   );

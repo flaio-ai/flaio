@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useStdin } from "ink";
 import type { AgentSession } from "../../agents/agent-session.js";
+import { parseSgrMouse, routeScrollKey, routeWheel } from "../../terminal/mouse-routing.js";
 
 const SCROLL_LINES = 3;
 
@@ -16,13 +17,19 @@ const MAC_OPT_INTERCEPT = new Set(["¡", "™", "£", "¢", "∞", "§", "¶", "
 /**
  * Forward raw stdin bytes to the active agent's PTY.
  * Intercepts global shortcuts, scroll (mouse wheel + keyboard), and mouse events.
- * Scroll is delegated to xterm's built-in scrollback.
+ * Scroll goes to xterm's scrollback, or to the agent itself when it runs on the
+ * alternate screen or handles the mouse (see mouse-routing.ts).
+ *
+ * `paneLeft` / `paneTop` are the columns and rows of chrome before the pane,
+ * used to translate mouse coordinates into the agent's own screen.
  */
 export function useRawInput(
   activeSession: AgentSession | null,
   enabled: boolean = true,
   paneCols?: number,
   paneRows?: number,
+  paneLeft: number = 0,
+  paneTop: number = 0,
 ): void {
   const { stdin, setRawMode } = useStdin();
 
@@ -32,8 +39,8 @@ export function useRawInput(
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
 
-  const paneDimsRef = useRef({ cols: paneCols ?? 0, rows: paneRows ?? 0 });
-  paneDimsRef.current = { cols: paneCols ?? 0, rows: paneRows ?? 0 };
+  const paneDimsRef = useRef({ cols: paneCols ?? 0, rows: paneRows ?? 0, left: paneLeft, top: paneTop });
+  paneDimsRef.current = { cols: paneCols ?? 0, rows: paneRows ?? 0, left: paneLeft, top: paneTop };
 
   const lastResizeRef = useRef(0);
 
@@ -86,12 +93,12 @@ export function useRawInput(
       // Hold Shift in the terminal emulator to bypass mouse mode for text selection.
       if (str.includes("\x1B[<")) {
         if (session) {
-          if (str.includes("\x1B[<64;")) {
+          for (const event of parseSgrMouse(str)) {
+            const action = routeWheel(event, session.getTerminalModes(), paneDimsRef.current, SCROLL_LINES);
+            if (!action) continue;
             syncDims(session);
-            session.scroll(-SCROLL_LINES);
-          } else if (str.includes("\x1B[<65;")) {
-            syncDims(session);
-            session.scroll(SCROLL_LINES);
+            if (action.type === "scrollback") session.scroll(action.lines);
+            else session.write(action.data);
           }
         }
         return;
@@ -113,7 +120,8 @@ export function useRawInput(
           return;
         }
 
-        if (session) {
+        // On the alternate screen there is no scrollback: the key goes to the agent.
+        if (session && routeScrollKey(session.getTerminalModes()) === "scrollback") {
           // Scroll: Ctrl+U = 0x15 (up), Ctrl+D = 0x04 (down)
           if (charCode === 0x15) {
             syncDims(session);
@@ -141,7 +149,7 @@ export function useRawInput(
       if (!session) return;
 
       // Multi-byte escape sequences (non-mouse)
-      if (str.startsWith("\x1B")) {
+      if (str.startsWith("\x1B") && routeScrollKey(session.getTerminalModes()) === "scrollback") {
         // PageUp: ESC[5~ , Shift+Up: ESC[1;2A
         if (str === "\x1B[5~" || str === "\x1B[1;2A") {
           syncDims(session);
