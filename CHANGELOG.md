@@ -1,5 +1,15 @@
 # flaio
 
+## 1.3.0
+
+### Minor Changes
+
+- d7b7ade: Upgrade to Ink 8, Sentry 11, posthog-node 6, commander 15 and the Slack SDKs' latest majors. Node.js 22.22 or newer is now required. Sentry's data collection is pinned to what version 10 sent by default, and `ws` is now a declared dependency.
+
+### Patch Changes
+
+- 35d9465: Fix memory leaks that crashed the CLI after 1-2 hours. React was running its development build, which records a performance entry for every render that Node never frees; the CLI now always loads React's production build, whatever NODE_ENV is set to, without changing the environment agents inherit. The terminal view also no longer feeds Ink's unbounded text-measurement cache, and updates rows in place instead of remounting them. Dependencies are updated within their current major versions.
+
 ## 1.2.0
 
 ### Minor Changes
