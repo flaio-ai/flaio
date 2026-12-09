@@ -1,461 +1,316 @@
 # Flaio
 
-A terminal UI application for managing multiple AI CLI agents in tabbed sessions. Run Claude Code and Gemini CLI side by side, get permission requests forwarded to Slack, Discord, or Telegram, and adopt standalone agents already running on your system — all from a single interface.
+Claude Code is one excellent agent. Flaio runs your team's agents, from any vendor: it shows what each one is doing, lets you reach them from anywhere, and turns tickets and pull-request events into agent work.
 
-Built with [Ink](https://github.com/vadimdemedes/ink) (React for CLIs), [node-pty](https://github.com/microsoft/node-pty), and [xterm-headless](https://github.com/xtermjs/xterm.js).
+Flaio is a terminal app that sits next to the agent CLIs you already use (Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode). It does not replace them. Each agent runs in its own tab as a real terminal, on your machine, with your credentials.
 
-![Version](https://img.shields.io/badge/version-0.1.0-blue)
+![npm](https://img.shields.io/npm/v/flaio-cli)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Node](https://img.shields.io/badge/node-%3E%3D22.22-brightgreen)
 
+## Why use it next to an agent CLI
+
+- **See every agent at once.** One screen lists all sessions with their state: running, waiting for input, or waiting for a permission. Agents you started outside Flaio are detected and can be adopted into a tab.
+- **Reach agents when you are away from the terminal.** After `flaio login`, sessions are available in the Flaio web app ([flaio.ai](https://flaio.ai)), with terminal traffic end-to-end encrypted. Slack can carry permission requests and prompts. `flaio portal` attaches to a session from a second terminal.
+- **Let tickets and pull requests start the work.** A logged-in CLI registers as a runner. The Flaio platform sends it jobs: plan a ticket, implement the approved plan, fix review comments, fix a failed CI run, review a pull request, apply review findings. The agent reports back through an MCP server instead of Flaio guessing from terminal output.
+
+What Flaio does not do today is listed under [Roadmap](#roadmap).
+
+## Supported agents
+
+All five agents run as interactive tabs. Automation support differs, and the table reflects what the code does today.
+
+| Agent                   | Tabs: start / resume / continue | Status detection                                                         | Ticket jobs                                                                                                                            | Pull request jobs                 |
+| ----------------------- | ------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Claude Code (`claude`)  | Yes                             | Hooks (installed automatically), terminal output as fallback             | Yes. One agent session is kept across a ticket's phases (resume, fork), with permission modes and the Flaio MCP tools                  | Review and fix                    |
+| OpenCode (`opencode`)   | Yes                             | Terminal output                                                          | Yes, with the Flaio MCP tools and permission modes. A fresh session per job (no resume yet)                                            | Review only (headless, read-only) |
+| Gemini CLI (`gemini`)   | Yes                             | Hooks (`flaio setup-hooks`), terminal title, terminal output as fallback | Not supported: the MCP server is not attached, so a job cannot report completion. The job flags are untested against a real Gemini CLI | No                                |
+| Copilot CLI (`copilot`) | Yes                             | Hooks (installed from Settings, Agents), terminal output as fallback     | Not supported: no MCP server, no session resume                                                                                        | No                                |
+| Codex CLI (`codex`)     | Yes                             | Terminal output                                                          | Not supported: no MCP server, no session resume                                                                                        | No                                |
+
+"Terminal output" means Flaio infers the state from prompt characters, spinner characters and how long the terminal has been quiet. It is a heuristic. Hooks are more precise and also report the tool in use.
+
 ## Features
 
-### Multi-Agent Sessions
-- **Tabbed interface** — Run multiple AI agents simultaneously, each in its own tab with a full PTY-backed terminal
-- **Supported agents** — Claude Code and Gemini CLI out of the box, with a driver abstraction for adding more
-- **Session lifecycle** — Create new sessions, resume previous ones, or continue where you left off
-- **Intelligent status detection** — Automatically detects when an agent is idle, running, or waiting for input
+### Sessions
 
-### Standalone Agent Adoption
-- **Auto-detection** — Continuously scans for Claude Code and Gemini CLI processes running outside the manager
-- **One-key adoption** — Press `Alt+A` to bring a standalone agent into a managed tab, seamlessly continuing its session
+- Tabs backed by a real PTY ([node-pty](https://github.com/microsoft/node-pty)) and a headless terminal emulator ([xterm-headless](https://github.com/xtermjs/xterm.js)), rendered with [Ink](https://github.com/vadimdemedes/ink).
+- Start a new session, resume one by id, or continue the most recent one in a directory.
+- Sidebar layout on wide terminals (100 columns or more), compact tab bar on narrow ones.
+- Mouse wheel and keyboard scrollback. Hold Shift to select text in most terminal emulators.
 
-### Messaging Connectors
-Forward permission requests, tool results, and session notifications to your preferred messaging platform:
+### Adopting agents started elsewhere
 
-| Platform | Permission Requests | Tool Results | Notifications | Threading |
-|----------|-------------------|--------------|---------------|-----------|
-| **Slack** | Text replies (allow/deny) | Per-session threads | Session start/stop | Per-session threads |
-| **Discord** | Thread replies | Formatted output | Status messages | Auto-created threads |
-| **Telegram** | Inline keyboard buttons | Formatted output | Status messages | — |
+Flaio scans for supported agent processes that it did not start. `Alt+A` lists them. Adopting one stops the external process and continues its most recent session in a managed tab.
 
-All connector dependencies are optional — only install what you need.
+### Remote access
 
-### Portal — Remote Session Access
-Connect to running sessions from another terminal window without disrupting the main UI:
+`flaio login` opens a browser to sign in and enables the relay connection. Your sessions then appear in the web app, where you can watch the terminal, type into it and start new sessions on your machine. Set `relay.defaultShareMode` to `read-only` to ignore remote input.
 
-- **Interactive picker** — Run `flaio portal` to browse and select sessions
-- **Create sessions remotely** — Start new agent sessions directly from the portal
-- **Full terminal mirroring** — See the exact same output as the main app in real-time
-- **Input forwarding** — Type commands and interact with the agent as if you were in the main app
-- **Scroll support** — Mouse wheel, `Ctrl+U`/`Ctrl+D`, and `PageUp`/`PageDown` all work
-- **Connection indicator** — The main app shows a `⇄` icon in the header when a portal client is connected
+Terminal output and remote input are end-to-end encrypted by default (see [Security](#security)).
 
-### Hooks System
-An IPC-based hooks system bridges Claude Code's lifecycle events to the manager:
+### Slack
 
-- **PermissionRequest** — Tool execution approval routed through connectors
-- **PostToolUse** — Tool results forwarded to messaging platforms
-- **Notification** — Agent responses and status changes relayed to connectors
+The Slack connector posts one thread per session. Agent responses appear in the thread, permission requests wait for a reply of `allow` or `deny`, and a reply in the thread is sent to the agent as a prompt. Permission requests and tool results come from Claude Code hooks, so those need a Claude Code session.
 
-Hooks communicate via Unix socket IPC (`/tmp/flaio/hooks.sock`) with newline-delimited JSON.
+Slack is the only messaging connector that is wired today.
 
-### Terminal Emulation
-- Full ANSI color support (16, 256, and truecolor RGB)
-- Text attributes: bold, italic, underline, dim, inverse, strikethrough
-- Mouse wheel scrolling and keyboard scroll (`Ctrl+U`/`Ctrl+D`)
-- 1000-line scrollback buffer
-- FPS-limited screen rendering (default 30 FPS)
+### Portal
 
-### Responsive Layout
-- **Wide terminals (100+ cols):** Sidebar with session list on the left, terminal on the right
-- **Narrow terminals (< 100 cols):** Compact tab bar at the top, full-width terminal below
+`flaio portal` connects a second terminal on the same machine to a session of the running app. It mirrors the screen, forwards input and supports scrolling. The main app shows `⇄` in the header while a portal is connected.
+
+### Tickets and jobs
+
+Jobs come from the Flaio platform over the relay connection. For each ticket job the CLI:
+
+1. Resolves the project directory, optionally in a dedicated git worktree and branch.
+2. Writes the ticket context to `.flaio/ticket/brief.md` (kept out of commits through `.git/info/exclude`).
+3. Starts the agent, or resumes the ticket's existing agent session, in the permission mode the job asks for, with the Flaio MCP server attached.
+4. Forwards what the agent reports: plan, questions, decisions, progress, completion.
+
+A job succeeds only when the agent calls `complete_phase`. An agent that sits idle past `agents.ticketIdleTimeoutMs` is reported as stuck, never as done.
+
+Job kinds: `plan`, `revise_plan`, `implement`, `review_fixes`, `ci_fix`, `answer_resume`, `pr_review`, `pr_fix`.
+
+### Pull request jobs
+
+- `pr_review`: checks out the pull request head in a detached worktree, verifies the head commit, and runs the agent headless and read-only. The agent submits a structured review (verdict, findings with severity and confidence, things checked and found clean) through `submit_review`.
+- `pr_fix`: the agent applies selected findings; Flaio then commits and pushes, never with force. Claude Code only.
+
+Pull request code is treated as untrusted. The agent is started so that settings, hooks and MCP servers shipped in the pull request are not loaded, and the worktree is removed when the job ends.
+
+Status: ticket and pull request jobs are covered by automated tests. Pull request jobs have not yet been proven end to end against live GitHub repositories.
+
+### MCP server
+
+`flaio mcp` is a stdio MCP server that Flaio attaches to job agents. Tools:
+
+| Tool                 | Purpose                                                        |
+| -------------------- | -------------------------------------------------------------- |
+| `get_ticket_context` | Brief, current plan, decisions, progress notes, open questions |
+| `submit_plan`        | Submit the implementation plan for review                      |
+| `ask_question`       | Ask the humans; a blocking question parks the ticket           |
+| `record_decision`    | Append to the ticket's decision log                            |
+| `report_progress`    | Report a plan step as started, done, skipped or failed         |
+| `complete_phase`     | End the phase with a result and summary                        |
+| `submit_review`      | Deliver a pull request review (review jobs only)               |
+
+Each session sees only the tools of its job type. Calls are authenticated with a per-session token.
+
+### Claude Code plugin
+
+[`plugin/`](plugin/README.md) is a Claude Code plugin with the same MCP server, `/flaio:ticket <id>` to load a ticket into a session, `/flaio:handoff` to write a handoff note, and a Stop hook that asks for a handoff note before a ticket session ends.
+
+### Headless runner
+
+`flaio runner --once` runs exactly one job without the terminal UI and exits. It is meant for a throwaway container started by the Flaio platform: it reads `FLAIO_RUNNER_TOKEN`, `FLAIO_RELAY_URL` and `FLAIO_JOB_ID` from the environment, uses OpenCode, and only accepts `pr_review` jobs.
 
 ## Installation
 
 ### Prerequisites
+
 - Node.js >= 22.22
-- At least one supported AI CLI agent installed:
-  - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) — `npm install -g @anthropic-ai/claude-code`
-  - [Gemini CLI](https://github.com/google-gemini/gemini-cli) — `npm install -g @google/gemini-cli`
+- At least one supported agent CLI on your `PATH`: `claude`, `codex`, `gemini`, `copilot` or `opencode`
 
 ### Install from npm
 
 ```bash
 npm install -g flaio-cli
-```
-
-Then run it:
-
-```bash
 flaio
 ```
 
-### Install from Source
+### Install from source
 
 ```bash
 git clone https://github.com/flaio-ai/flaio.git
 cd flaio
 npm install
 npm run build
-npm start
+npm start        # or: npm run dev
 ```
 
-### Development
+## Quick start
 
-```bash
-# Run with live reload
-npm run dev
-```
+1. Run `flaio`.
+2. Press `Ctrl+T`, pick an agent and a working directory.
+3. Press `Ctrl+T` again for a second agent. Switch with `Ctrl+N` / `Ctrl+P` or `Alt+1` to `Alt+9`.
+4. Optional: run `flaio login` to reach the sessions from the web app and to receive jobs.
 
-### Hook Installation
+## Commands
 
-To enable messaging connector integration with Claude Code, install the hooks:
+| Command                            | What it does                                                                |
+| ---------------------------------- | --------------------------------------------------------------------------- |
+| `flaio`                            | Start the terminal UI                                                       |
+| `flaio login` / `flaio logout`     | Sign in or out; enables or disables remote access                           |
+| `flaio status`                     | Version, login state, relay settings, hook status, available update         |
+| `flaio settings`                   | Print the settings (tokens masked)                                          |
+| `flaio settings set <key> <value>` | Change a setting, for example `flaio settings set ui.showCost true`         |
+| `flaio portal [sessionId]`         | Attach to a session of the running app; `--list` prints a table             |
+| `flaio tickets list`               | List tickets; `--column`, `--search`, `--limit`, `--json`                   |
+| `flaio tickets get <id>`           | Show one ticket; `--json`                                                   |
+| `flaio tickets update <id>`        | Update title, description, column, plan, working directory, agent, model    |
+| `flaio setup-hooks`                | Install status hooks for Claude Code and Gemini CLI; `--check` reports only |
+| `flaio mcp`                        | Run the Flaio MCP server over stdio (started by agent CLIs)                 |
+| `flaio runner --once`              | Run one job headless and exit                                               |
 
-```bash
-npm run install-hooks
-```
+The `tickets` commands need `flaio login`.
 
-This registers three hooks in `~/.claude/settings.json` that route Claude Code events through the manager's IPC server. To remove them:
+## Keyboard shortcuts
 
-```bash
-npm run uninstall-hooks
-```
+### Sessions
 
-## Usage
-
-### Starting the Manager
-
-```bash
-# Development
-npm run dev
-
-# Production
-npm start
-```
-
-### Creating a Session
-
-1. Press `Ctrl+T` to open the new session dialog
-2. Select an agent (Claude Code or Gemini CLI)
-3. Enter the working directory (supports tab completion)
-4. The agent spawns in a new tab with a full terminal
-
-### Adopting a Standalone Agent
-
-If you have a Claude Code or Gemini CLI process running in another terminal:
-
-1. Press `Alt+A` to open the adopt dialog
-2. Select the detected agent from the list
-3. The external process is terminated and its session continues in a new managed tab
-
-### Using Portals
-
-Portals let you access running sessions from a separate terminal — useful for monitoring agents on a remote machine, pairing, or just keeping the main UI on one screen while interacting from another.
-
-```bash
-# Interactive picker — browse sessions, create new ones
-flaio portal
-
-# Connect directly to a known session
-flaio portal <session-id>
-
-# Static table of running sessions
-flaio portal --list
-```
-
-In the interactive picker:
-- Use **arrow keys** to navigate, **Enter** to select
-- Choose **"+ New Session"** to start a fresh agent from the portal
-- Press **Esc** to exit
-
-Once connected, the portal mirrors the session in real-time. Press **Ctrl+C** to disconnect and return to your shell.
-
-### Configuring Connectors
-
-Press `Ctrl+S` to open the settings panel, then configure your preferred messaging connectors.
-
-#### Slack
-
-Slack integration gives you per-session threads, permission approval via text replies, and agent response forwarding — so you can monitor and interact with agents from your phone or desktop.
-
-**1. Create a Slack App**
-
-Go to [api.slack.com/apps](https://api.slack.com/apps) and create a new app "From scratch."
-
-**2. Configure Bot Scopes**
-
-Under **OAuth & Permissions**, add these Bot Token Scopes:
-
-| Scope | Purpose |
-|-------|---------|
-| `chat:write` | Post messages and thread replies |
-| `channels:history` | Read replies in public channels (for permission responses and prompts) |
-| `channels:read` | Resolve channel info |
-
-If you're using a **private channel**, also add `groups:history` and `groups:read`.
-
-**3. Install to Workspace**
-
-Click **Install to Workspace** and authorize. Copy the **Bot User OAuth Token** (`xoxb-...`).
-
-**4. Invite the Bot to a Channel**
-
-In Slack, go to your channel and type `/invite @YourBotName`.
-
-**5. Get the Channel ID**
-
-Right-click the channel name > **View channel details** > copy the **Channel ID** at the bottom.
-
-**6. (Optional) Enable Socket Mode for Real-Time Events**
-
-By default, the manager polls Slack threads every 3 seconds. For faster message delivery:
-
-1. Go to **Socket Mode** in your app settings and enable it
-2. Generate an **App-Level Token** with `connections:write` scope
-3. Copy the token (`xapp-...`)
-
-**7. Configure in Flaio**
-
-Press `Ctrl+S` in the manager, enable Slack, and enter:
-
-| Field | Value |
-|-------|-------|
-| **Bot Token** | `xoxb-...` from step 3 |
-| **Channel ID** | From step 5 |
-| **App Token** (optional) | `xapp-...` from step 6 |
-
-Or edit `~/.config/flaio/settings.json` directly:
-
-```json
-{
-  "connectors": {
-    "slack": {
-      "enabled": true,
-      "botToken": "xoxb-your-token",
-      "appToken": "xapp-your-token",
-      "channelId": "C0123456789",
-      "pollInterval": 3000,
-      "timeout": 300000
-    }
-  }
-}
-```
-
-**8. Install Hooks**
-
-```bash
-npm run install-hooks
-```
-
-This registers lifecycle hooks in `~/.claude/settings.json` so Claude Code events (permission requests, agent responses, notifications) are forwarded to Slack.
-
-**How It Works**
-
-When a session starts, the bot creates a thread in your Slack channel:
-
-```
-Session started
-Project: my-project
-CWD: ~/projects/my-project
-Session: abc123
-```
-
-All agent interactions happen in that thread:
-- **Agent responses** are posted automatically
-- **Permission requests** appear with the tool name and input — reply `allow` or `deny`
-- **You can send prompts** by replying in the thread — they're forwarded directly to the agent's input
-
-Messages from Slack are delivered via Socket Mode (instant) or thread polling (every 3s), with built-in deduplication to prevent double delivery.
-
-#### Discord
-
-1. Create a Discord bot at the [Developer Portal](https://discord.com/developers/applications)
-2. Enable the bot and grant `Send Messages` + `Read Message History` permissions
-3. In settings, enable Discord and enter:
-   - **Bot Token**
-   - **Channel ID**
-
-#### Telegram
-
-1. Create a bot via [@BotFather](https://t.me/botfather)
-2. In settings, enable Telegram and enter:
-   - **Bot Token** (from BotFather)
-   - **Chat ID** (your personal or group chat ID)
-
-### Managing Agents
-
-Press `Ctrl+S` and navigate to the **Agents** tab to:
-- Check installed agent versions
-- Switch install method (npm or Homebrew)
-- Install or update agents directly from the UI
-
-## Keyboard Shortcuts
-
-### Navigation
-
-| Key | Action |
-|-----|--------|
-| `Ctrl+T` | New session |
-| `Ctrl+W` | Close active session |
-| `Ctrl+N` / `Ctrl+Down` | Next session |
-| `Ctrl+P` / `Ctrl+Up` | Previous session |
-| `Alt+1` — `Alt+9` | Jump to session by number |
+| Key                    | Action                               |
+| ---------------------- | ------------------------------------ |
+| `Ctrl+T`               | New session                          |
+| `Ctrl+W`               | Close the active session             |
+| `Ctrl+N` / `Ctrl+Down` | Next session                         |
+| `Ctrl+P` / `Ctrl+Up`   | Previous session                     |
+| `Alt+1` to `Alt+9`     | Jump to a session by number          |
+| `Alt+A`                | Adopt an agent started outside Flaio |
 
 ### Scrolling
 
-| Key | Action |
-|-----|--------|
-| `Ctrl+U` | Scroll up |
-| `Ctrl+D` | Scroll down |
-| `Mouse Wheel` | Scroll up/down |
+| Key                                  | Action      |
+| ------------------------------------ | ----------- |
+| `Ctrl+U` / `PageUp` / `Shift+Up`     | Scroll up   |
+| `Ctrl+D` / `PageDown` / `Shift+Down` | Scroll down |
+| Mouse wheel                          | Scroll      |
 
-### Panels & Modals
+### Panels
 
-| Key | Action |
-|-----|--------|
-| `Ctrl+S` | Toggle settings panel |
-| `Ctrl+B` | Toggle sidebar |
-| `Ctrl+G` | Toggle help modal |
-| `Alt+A` | Adopt standalone agent |
-| `Esc` | Close modal / cancel dialog |
+| Key      | Action                                        |
+| -------- | --------------------------------------------- |
+| `Ctrl+S` | Settings                                      |
+| `Ctrl+B` | Toggle the sidebar                            |
+| `Ctrl+G` | Help (`?` also works when no session is open) |
+| `Esc`    | Close a panel or dialog                       |
 
 ### Application
 
-| Key | Action |
-|-----|--------|
-| `Ctrl+Q` | Quit |
+| Key      | Action                                                 |
+| -------- | ------------------------------------------------------ |
+| `Ctrl+Q` | Quit and close all sessions                            |
+| `Ctrl+C` | Sent to the agent; quits Flaio when no session is open |
 
-> **Note:** On macOS, `Alt` shortcuts use the `Option` key or the `Esc` prefix (press `Esc` then the key).
+On macOS, `Alt` is the Option key. Flaio recognises Option+1 to Option+9 and Option+A on a US English layout, or set your terminal to send Option as Esc.
 
-## Architecture
+## Slack setup
 
-```
-src/
-├── cli.tsx                         # Entry point (Commander + Ink)
-├── app.tsx                         # Root component
-├── agents/
-│   ├── agent-session.ts            # Session lifecycle & events
-│   ├── agent-registry.ts           # Driver registry
-│   ├── agent-detector.ts           # Standalone process scanner
-│   └── drivers/
-│       ├── base-driver.ts          # Abstract driver interface
-│       ├── claude-driver.ts        # Claude Code driver
-│       └── gemini-driver.ts        # Gemini CLI driver
-├── connectors/
-│   ├── connector-interface.ts      # Connector contract
-│   ├── connector-manager.ts        # Routes events to connectors
-│   └── adapters/
-│       ├── slack-adapter.ts        # Slack (Web API + Socket Mode)
-│       ├── discord-adapter.ts      # Discord (discord.js)
-│       └── telegram-adapter.ts     # Telegram (Telegraf)
-├── terminal/
-│   ├── pty-manager.ts              # node-pty wrapper
-│   ├── xterm-bridge.ts             # xterm-headless rendering
-│   └── screen-buffer.ts            # FPS-limited display buffer
-├── hooks/
-│   ├── hook-server.ts              # Unix socket IPC server
-│   ├── hook.ts                     # PermissionRequest handler
-│   ├── post-tool-hook.ts           # PostToolUse handler
-│   ├── notification-hook.ts        # Notification handler
-│   ├── stop-hook.ts                # Stop event handler
-│   └── install.ts                  # Hook installer/uninstaller
-├── portal/
-│   ├── shared.ts                  # Protocol types (client ↔ server)
-│   ├── portal-server.ts           # Unix socket server (main app)
-│   ├── portal-client.ts           # IPC client functions
-│   ├── portal-picker.tsx           # Interactive session picker
-│   └── ansi-renderer.ts           # ScreenContent → ANSI converter
-├── store/
-│   ├── app-store.ts                # Session state (Zustand)
-│   ├── settings-store.ts           # Persisted config (Zustand)
-│   ├── connector-store.ts          # Connector lifecycle & bridges
-│   └── portal-store.ts            # Portal connection tracking
-├── config/
-│   ├── config.ts                   # Zod schema & load/save
-│   └── defaults.ts                 # Default configuration
-└── ui/
-    ├── layout/
-    │   ├── shell.tsx               # Main layout container
-    │   ├── sidebar.tsx             # Session list panel
-    │   ├── main-pane.tsx           # Terminal + header
-    │   └── status-bar.tsx          # Bottom status indicators
-    ├── components/
-    │   ├── terminal-view.tsx       # xterm grid renderer
-    │   ├── agent-tab.tsx           # Session tab
-    │   ├── new-session-dialog.tsx  # Create session dialog
-    │   ├── adopt-agent-dialog.tsx  # Adopt agent dialog
-    │   ├── standalone-agents.tsx   # Detected agents list
-    │   ├── settings-panel.tsx      # Settings UI
-    │   ├── agents-settings-content.tsx  # Agent install/update UI
-    │   ├── help-modal.tsx          # Keybindings reference
-    │   └── path-input.tsx          # Directory autocomplete
-    └── hooks/
-        ├── use-keybindings.ts      # Keyboard shortcut handler
-        ├── use-raw-input.ts        # Raw stdin forwarding
-        ├── use-terminal-size.ts    # Terminal dimensions
-        ├── use-spinner.ts          # Cycling animation hook
-        ├── use-git-info.ts         # Git branch/status polling
-        └── use-portal-connected.ts # Portal connection state
-```
+1. Create an app at [api.slack.com/apps](https://api.slack.com/apps) ("From scratch").
+2. Under **OAuth & Permissions**, add the bot token scopes `chat:write`, `channels:history` and `channels:read`. For a private channel also add `groups:history` and `groups:read`.
+3. Install the app to your workspace and copy the bot token (`xoxb-...`).
+4. Invite the bot to a channel (`/invite @YourBotName`) and copy the channel ID from the channel details.
+5. Optional: enable **Socket Mode** and create an app-level token with `connections:write` (`xapp-...`). Without it, Flaio polls the threads.
+6. In Flaio press `Ctrl+S`, enable Slack and enter the bot token, channel ID and, if you have one, the app token.
 
-### How It Works
-
-1. **CLI entry** (`cli.tsx`) sets up the alternate screen buffer, mouse tracking, and renders the Ink app. The `portal` subcommand launches the interactive picker or connects to a session directly.
-2. **App** (`app.tsx`) initializes stores, starts connectors and the portal server, and renders the shell layout
-3. **Sessions** are managed by `AppStore` — each session owns a `PtyManager` (node-pty), `XtermBridge` (headless terminal emulation), and `ScreenBuffer` (FPS-limited rendering)
-4. **Keyboard input** is captured by `useRawInput` and forwarded to the active session's PTY, except when intercepted by `useKeybindings` for shortcuts
-5. **Portal server** (`portal-server.ts`) listens on a Unix socket (`/tmp/flaio/portal.sock`). Portal clients subscribe to sessions, receive throttled screen frames, and forward keystrokes — providing full remote access without disrupting the main UI
-6. **Hooks** are installed as Claude Code lifecycle hooks that send events to the manager's IPC server, which routes them through `ConnectorManager` to the configured messaging adapters
-7. **State** flows through Zustand stores with selector-based subscriptions for efficient re-renders
+Flaio installs its Claude Code hooks in `~/.claude/settings.json` at startup and keeps your existing hooks.
 
 ## Configuration
 
-Settings are persisted to `~/.config/flaio/settings.json` and validated with Zod on load.
+Settings live in `~/.config/flaio/settings.json` (file mode `0600`) and are validated on load. Edit them with `Ctrl+S`, with `flaio settings set`, or by hand. Defaults:
 
 ```jsonc
 {
   "ui": {
-    "sidebarWidth": 24,         // Sidebar character width
-    "narrowBreakpoint": 100,    // Column threshold for responsive layout
-    "targetFps": 30             // Screen buffer refresh rate
+    "sidebarWidth": 24,
+    "narrowBreakpoint": 100, // below this many columns: tab bar instead of sidebar
+    "targetFps": 30,
+    "showCost": false,
   },
   "connectors": {
     "slack": {
       "enabled": false,
-      "botToken": "",           // xoxb-... token
-      "appToken": "",           // xapp-... token (optional, for Socket Mode)
+      "botToken": "", // xoxb-...
+      "appToken": "", // xapp-..., optional (Socket Mode)
       "channelId": "",
-      "pollInterval": 2000,     // Thread polling interval (ms)
-      "timeout": 300000         // Permission request timeout (ms)
+      "pollInterval": 2000, // ms
+      "timeout": 300000, // ms to wait for a permission reply
     },
-    "discord": {
-      "enabled": false,
-      "botToken": "",
-      "channelId": "",
-      "timeout": 300000
-    },
-    "telegram": {
-      "enabled": false,
-      "botToken": "",
-      "chatId": "",
-      "timeout": 300000
-    }
   },
   "agents": {
-    "statusCheckInterval": 1000,  // Agent status polling (ms)
-    "detectorInterval": 5000      // Standalone agent scan interval (ms)
-  }
+    "statusCheckInterval": 1000, // ms
+    "detectorInterval": 5000, // ms between scans for agents started elsewhere
+    "models": {}, // per-agent model list override, e.g. { "opencode": [{ "id": "...", "displayName": "..." }] }
+    "ticketIdleTimeoutMs": 1200000, // idle time before a job is reported stuck
+    "maxConcurrentJobs": 2,
+    "ticketRetentionDays": 14, // 0 = keep ticket worktrees forever
+  },
+  "relay": {
+    "enabled": false, // set by flaio login / logout
+    "autoConnect": true,
+    "defaultShareMode": "read-write", // or "read-only"
+    "maxReplayBufferKB": 100,
+    "e2eEncryption": true,
+    "relayUrl": "wss://api.flaio.ai",
+    "authUrl": "https://flaio.ai/auth/cli",
+  },
+  "worktree": {
+    "planning": false,
+    "interactivePlanning": false,
+    "implementation": true,
+  },
+  "telemetry": {
+    "enabled": true,
+    "crashReports": true,
+  },
 }
 ```
 
+`relay.authToken` and `relay.refreshToken` are written by `flaio login` and cannot be set with `flaio settings set`.
+
+## Telemetry
+
+Flaio sends usage events (PostHog) and crash reports (Sentry). Usage events are keyed by a hash of machine details until you log in, then by your Flaio user id.
+
+Turn them off with environment variables:
+
+```bash
+FLAIO_TELEMETRY=off        # usage events
+FLAIO_CRASH_REPORTS=off    # crash reports
+```
+
+or in the settings:
+
+```bash
+flaio settings set telemetry.enabled false
+flaio settings set telemetry.crashReports false
+```
+
+## Security
+
+- **Agents run locally.** Flaio starts the agent CLIs on your machine with your own logins. The exception is the headless runner, which runs where the platform starts it and only reviews pull requests.
+- **End-to-end encrypted terminal traffic.** Each shared session gets an ECDH P-256 key pair and a random AES-256-GCM content key. For each viewer, the content key is wrapped with a key derived from the ECDH shared secret through HKDF-SHA256 with a random salt. Terminal output and remote input are encrypted with the content key using a fresh 12-byte nonce per message. The relay forwards ciphertext. If encryption is on and key setup fails, output is dropped, not sent in plaintext. `relay.e2eEncryption` can be turned off, which sends terminal data readable by the relay.
+- **What is not end-to-end encrypted.** Session metadata (status, model, cost and context figures) and ticket and job messages (briefs, plans, questions, progress, reviews) are sent to the Flaio platform over TLS, because the platform stores and displays them.
+- **Local files.** The settings file contains your relay tokens and is created with mode `0600`. Per-job MCP tokens and configuration are written to a private temporary directory.
+- **Pull request code is untrusted.** See [Pull request jobs](#pull-request-jobs).
+
+## Roadmap
+
+Planned, not available today:
+
+- A supervisor agent that coordinates other agents
+- Scheduled runs
+- Shared team memory across agents and sessions
+- Handoff of work from one agent to another
+- A dashboard for team leads
+
+Also not available today: Discord and Telegram connectors, and ticket jobs for Codex, Copilot CLI and Gemini CLI.
+
 ## Contributing
 
-Contributions are welcome! Please feel free to submit issues and pull requests.
+Issues and pull requests are welcome.
 
-### Adding a New Agent Driver
+```bash
+npm run dev          # run from source
+npm test
+npm run lint
+npm run type-check
+```
 
-1. Create a new driver in `src/agents/drivers/` extending `BaseDriver`
-2. Implement the required methods: `spawn()`, `resume()`, `continue()`, `detectStatus()`
-3. Register it in `src/agents/agent-registry.ts`
+Releases use [changesets](https://github.com/changesets/changesets): add one with `npm run changeset` when a change affects users of the package.
 
-### Adding a New Connector
-
-1. Create a new adapter in `src/connectors/adapters/` implementing `ConnectorInterface`
-2. Implement: `connect()`, `disconnect()`, `requestPermission()`, `postToolResult()`, `postNotification()`
-3. Add config schema in `src/config/config.ts`
-4. Wire it up in `src/connectors/connector-manager.ts`
+To add an agent, extend `BaseDriver` in `src/agents/drivers/` and register it in `src/agents/agent-registry.ts`. Override `ticketCapabilities` only for what the agent CLI really supports.
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+MIT. See [LICENSE](LICENSE).
