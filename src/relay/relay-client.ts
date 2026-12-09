@@ -55,6 +55,7 @@ import {
 import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 import { RateLimiter } from "./rate-limiter.js";
+import { teamMemory } from "../memory/index.js";
 import { sessionMetadataStore } from "../agents/session-metadata.js";
 import { trackCliEvent, startTransaction } from "../analytics/index.js";
 import * as Sentry from "@sentry/node";
@@ -250,6 +251,7 @@ export class RelayClient extends EventEmitter {
     const maxKB = settingsStore.getState().config.relay.maxReplayBufferKB;
     this.replayBuffer = new ReplayBuffer(maxKB);
     this.jobRunner = this.createJobRunner();
+    teamMemory.setSender((msg) => this.send(msg));
   }
 
   private get e2eEnabled(): boolean {
@@ -583,6 +585,18 @@ export class RelayClient extends EventEmitter {
 
       case "relay_repo_detected":
         this.handleRepoDetected(msg);
+        break;
+
+      case "relay_team_memory":
+        teamMemory.handleTeamMemory(msg);
+        break;
+
+      case "relay_memory_search_result":
+        teamMemory.handleSearchResult(msg);
+        break;
+
+      case "relay_memory_propose_result":
+        teamMemory.handleProposeResult(msg);
         break;
     }
   }

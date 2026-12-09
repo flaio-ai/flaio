@@ -75,9 +75,18 @@ describe("Stage 0 contracts", () => {
     expect([...FLAIO_MCP_CORE_TOOLS].sort()).toEqual(
       ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan", "submit_review"],
     );
-    // What a ticket agent is offered: unchanged until the team memory handlers land.
+    // What a ticket agent is offered: the six ticket tools and, now that their handlers landed, team memory.
     expect(offeredTools("ticket").sort()).toEqual(
-      ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan"],
+      [
+        "ask_question",
+        "complete_phase",
+        "get_ticket_context",
+        "propose_memory",
+        "record_decision",
+        "report_progress",
+        "search_team_memory",
+        "submit_plan",
+      ],
     );
     expect(offeredTools(undefined)).toEqual(offeredTools("ticket"));
     expect(toolsetAllows(undefined, "submit_review")).toBe(false);

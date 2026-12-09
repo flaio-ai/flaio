@@ -53,6 +53,11 @@ const ConnectorsSchema = z.object({
   slack: SlackConfigSchema.default(() => SlackConfigSchema.parse({})),
 });
 
+const MemoryConfigSchema = z.object({
+  /** Team memory: approved notes from the Flaio platform reach agents (MCP tools, system prompt). */
+  enabled: z.boolean().default(true),
+});
+
 const ModelInfoSchema = z.object({ id: z.string(), displayName: z.string() });
 
 const AgentsSchema = z.object({
@@ -73,6 +78,7 @@ const AppConfigSchema = z.object({
   relay: RelayConfigSchema.default(() => RelayConfigSchema.parse({})),
   worktree: WorktreeConfigSchema.default(() => WorktreeConfigSchema.parse({})),
   telemetry: TelemetryConfigSchema.default(() => TelemetryConfigSchema.parse({})),
+  memory: MemoryConfigSchema.default(() => MemoryConfigSchema.parse({})),
 });
 
 export type AppConfig = z.infer<typeof AppConfigSchema>;

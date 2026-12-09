@@ -8,6 +8,7 @@ import { HookServer, type HookResponse } from "../hooks/hook-server.js";
 import { PortalServer } from "../portal/portal-server.js";
 import { RelayClient } from "../relay/relay-client.js";
 import { wireTicketIntegrations } from "../relay/jobs/ticket-integration.js";
+import { initTeamMemory } from "../memory/index.js";
 import { setRelayLoggedIn, clearSessionState } from "../relay/relay-store.js";
 import { installHooks } from "../hooks/install.js";
 import {
@@ -96,6 +97,7 @@ const portalServer = new PortalServer();
 export const relayClient = new RelayClient();
 // Ticket jobs: real ticket workspace (brief/questions) + Flaio MCP server.
 wireTicketIntegrations(relayClient);
+initTeamMemory();
 
 let started = false;
 let unsubSettings: (() => void) | null = null;

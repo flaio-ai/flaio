@@ -1,0 +1,212 @@
+// ---------------------------------------------------------------------------
+// Team memory in the CLI (stream E)
+//
+// Team memory = knowledge entries a human approved on the Flaio platform,
+// delivered to agents so every teammate's agent, from any vendor, sees the
+// same notes. This class is the CLI side of it:
+//   - relay -> CLI: relay_team_memory (the approved entries for a session's
+//     detected repository; each message replaces the session's previous set),
+//     relay_memory_search_result and relay_memory_propose_result;
+//   - CLI -> relay: cli_memory_search and cli_memory_propose, answered by
+//     requestId, with a timeout;
+//   - what the search_team_memory and propose_memory tools do (./memory-tools.ts
+//     registers them).
+//
+// Memory that arrives after a session has started (always the case for the
+// first session in a repository: repo detection follows registration) is not
+// pushed into the running agent and the session is not restarted. The agent
+// reaches it through search_team_memory, which reads the delivered set first.
+// ---------------------------------------------------------------------------
+
+import { TEAM_MEMORY_LIMITS, type TeamMemoryItem, type TeamMemoryScope } from "../contracts/supervisor.js";
+import type {
+  CliMemoryProposeMsg,
+  CliMemorySearchMsg,
+  RelayMemoryProposeResultMsg,
+  RelayMemorySearchResultMsg,
+  RelayTeamMemoryMsg,
+} from "../relay/relay-protocol.js";
+import { makeDebugLog } from "../connectors/debug.js";
+import { TeamMemoryStore } from "./memory-store.js";
+import { searchEntries } from "./memory-store.js";
+import { MemoryRequestError, PendingRequests } from "./pending-requests.js";
+
+const debugLog = makeDebugLog("memory");
+
+/** How long a memory request waits for the relay. Shorter than the MCP bridge's own 30 s. */
+export const MEMORY_REQUEST_TIMEOUT_MS = 15_000;
+
+export const MEMORY_DISABLED_MESSAGE =
+  "Team memory is switched off in this Flaio CLI (memory.enabled is false in the settings)";
+export const RELAY_NOT_CONNECTED_MESSAGE =
+  "Team memory is not reachable: the Flaio CLI is not connected to the Flaio platform (log in and enable the relay)";
+
+export type MemorySender = (msg: CliMemorySearchMsg | CliMemoryProposeMsg) => void;
+
+export interface TeamMemoryDeps {
+  store?: TeamMemoryStore;
+  /** config memory.enabled */
+  isEnabled: () => boolean;
+  isRelayConnected: () => boolean;
+  /** Working directory of a live session; undefined when the session is gone. */
+  getSessionCwd: (sessionId: string) => string | undefined;
+  /** "owner/name" from repo detection, when the relay detected one for the session. */
+  getDetectedRepo: (sessionId: string) => string | undefined;
+  timeoutMs?: number;
+  now?: () => number;
+  newRequestId?: () => string;
+}
+
+/** Who a tool call comes from. */
+export interface MemoryCaller {
+  /** Flaio session of the agent; null when the binding names none. */
+  sessionId: string | null;
+}
+
+export class TeamMemory {
+  readonly store: TeamMemoryStore;
+  private readonly deps: TeamMemoryDeps;
+  private readonly timeoutMs: number;
+  private readonly now: () => number;
+  private readonly searches: PendingRequests<RelayMemorySearchResultMsg>;
+  private readonly proposals: PendingRequests<RelayMemoryProposeResultMsg>;
+  private sender: MemorySender | null = null;
+
+  constructor(deps: TeamMemoryDeps) {
+    this.deps = deps;
+    this.store = deps.store ?? new TeamMemoryStore();
+    this.timeoutMs = deps.timeoutMs ?? MEMORY_REQUEST_TIMEOUT_MS;
+    this.now = deps.now ?? Date.now;
+    this.searches = new PendingRequests(deps.newRequestId);
+    this.proposals = new PendingRequests(deps.newRequestId);
+  }
+
+  /** The relay client hands over its send function. */
+  setSender(sender: MemorySender | null): void {
+    this.sender = sender;
+  }
+
+  // ---- relay -> CLI ----------------------------------------------------------
+
+  /** relay_team_memory: replace the set of the session. Ignored when memory is off or the session is gone. */
+  handleTeamMemory(msg: RelayTeamMemoryMsg): void {
+    if (!this.deps.isEnabled()) return;
+    const cwd = this.deps.getSessionCwd(msg.sessionId);
+    if (cwd === undefined) {
+      debugLog(`team memory for unknown session ${msg.sessionId} dropped`);
+      return;
+    }
+    this.store.setForSession(
+      msg.sessionId,
+      {
+        orgId: msg.orgId,
+        repoFullName: msg.repoFullName,
+        entries: msg.entries.slice(0, TEAM_MEMORY_LIMITS.syncMax),
+        receivedAt: this.now(),
+      },
+      cwd,
+    );
+    debugLog(`team memory for ${msg.sessionId}: ${msg.entries.length} entries (${msg.repoFullName})`);
+  }
+
+  /** relay_memory_search_result */
+  handleSearchResult(msg: RelayMemorySearchResultMsg): void {
+    if (!this.searches.settle(msg.requestId, msg)) debugLog(`search result ${msg.requestId} has no waiting request`);
+  }
+
+  /** relay_memory_propose_result */
+  handleProposeResult(msg: RelayMemoryProposeResultMsg): void {
+    if (!this.proposals.settle(msg.requestId, msg)) debugLog(`propose result ${msg.requestId} has no waiting request`);
+  }
+
+  /** The session closed: forget its delivered set. */
+  sessionClosed(sessionId: string): void {
+    this.store.clearSession(sessionId);
+  }
+
+  /** The relay connection went away: nothing will answer the open requests. */
+  relayDisconnected(): void {
+    this.searches.failAll(RELAY_NOT_CONNECTED_MESSAGE);
+    this.proposals.failAll(RELAY_NOT_CONNECTED_MESSAGE);
+  }
+
+  /** Drop every delivered set (logout, memory switched off). */
+  forgetAll(): void {
+    this.store.clear();
+  }
+
+  // ---- tools -------------------------------------------------------------------
+
+  /**
+   * search_team_memory. Answers from the set delivered for the session when
+   * something in it matches. Otherwise asks the relay, which searches all the
+   * approved entries the session may see. Without a relay connection: an empty
+   * result when a set was delivered (it has no match), an error when not.
+   */
+  async search(caller: MemoryCaller, query: string, limit: number): Promise<TeamMemoryItem[]> {
+    if (!this.deps.isEnabled()) throw new MemoryRequestError(MEMORY_DISABLED_MESSAGE);
+    const delivered = caller.sessionId ? this.store.getForSession(caller.sessionId) : undefined;
+    if (delivered) {
+      const local = searchEntries(delivered.entries, query, limit);
+      if (local.length > 0) return local;
+    }
+    if (!this.canSend()) {
+      if (delivered) return [];
+      throw new MemoryRequestError(RELAY_NOT_CONNECTED_MESSAGE);
+    }
+
+    const { requestId, promise } = this.searches.open(
+      this.timeoutMs,
+      `The Flaio platform did not answer the team memory search within ${Math.round(this.timeoutMs / 1000)} s`,
+    );
+    this.send({
+      type: "cli_memory_search",
+      requestId,
+      sessionId: caller.sessionId,
+      repoFullName: this.repoOf(caller.sessionId),
+      query,
+      limit,
+    });
+    const result = await promise;
+    if (result.error !== null) throw new MemoryRequestError(`Team memory search failed: ${result.error}`);
+    return result.entries.slice(0, limit);
+  }
+
+  /** propose_memory: send the proposal; it stays pending until a human approves it on the platform. */
+  async propose(caller: MemoryCaller, proposal: { title: string; body: string; scope: TeamMemoryScope }): Promise<string> {
+    if (!this.deps.isEnabled()) throw new MemoryRequestError(MEMORY_DISABLED_MESSAGE);
+    if (!this.canSend()) throw new MemoryRequestError(RELAY_NOT_CONNECTED_MESSAGE);
+
+    const { requestId, promise } = this.proposals.open(
+      this.timeoutMs,
+      `The Flaio platform did not confirm the memory proposal within ${Math.round(this.timeoutMs / 1000)} s; it may or may not have been recorded`,
+    );
+    this.send({
+      type: "cli_memory_propose",
+      requestId,
+      sessionId: caller.sessionId,
+      repoFullName: this.repoOf(caller.sessionId),
+      title: proposal.title,
+      body: proposal.body,
+      scope: proposal.scope,
+    });
+    const result = await promise;
+    if (result.error !== null || result.proposalId === null) {
+      throw new MemoryRequestError(`The memory proposal was not accepted: ${result.error ?? "no proposal id returned"}`);
+    }
+    return result.proposalId;
+  }
+
+  private canSend(): boolean {
+    return this.sender !== null && this.deps.isRelayConnected();
+  }
+
+  private send(msg: CliMemorySearchMsg | CliMemoryProposeMsg): void {
+    this.sender?.(msg);
+  }
+
+  private repoOf(sessionId: string | null): string | null {
+    if (!sessionId) return null;
+    return this.store.getForSession(sessionId)?.repoFullName ?? this.deps.getDetectedRepo(sessionId) ?? null;
+  }
+}

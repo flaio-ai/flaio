@@ -38,6 +38,32 @@ function statusToDetailed(status: AgentStatus): DetailedStatus {
 
 let nextId = 1;
 
+/** Extras for the spawn of a session without a ticket (team memory: Flaio MCP config, system prompt). */
+export interface SessionSpawnExtras {
+  mcpConfigPath?: string;
+  settingsPath?: string;
+  appendSystemPrompt?: string;
+  /** Called once when the session is killed, or when the spawn fails. */
+  dispose?: () => void;
+}
+
+export type SessionSpawnExtender = (session: {
+  id: string;
+  cwd: string;
+  driver: BaseDriver;
+  mode: "interactive" | "print";
+}) => SessionSpawnExtras | null;
+
+let sessionSpawnExtender: SessionSpawnExtender | null = null;
+
+/**
+ * Seam for src/memory: called by start() (not by ticket runs, resume or
+ * continue) to add extras to the spawn of a plain session. One extender.
+ */
+export function setSessionSpawnExtender(extender: SessionSpawnExtender | null): void {
+  sessionSpawnExtender = extender;
+}
+
 /** Agent CLI session identity reported by the agent itself (hooks / status line). */
 /** Where the agent's cursor is, and whether the terminal view should draw it. */
 export interface CursorState {
@@ -92,6 +118,9 @@ export class AgentSession extends EventEmitter {
   // Analytics
   private sessionSpan: Sentry.Span | null = null;
   private sessionStartTime: number | null = null;
+
+  /** Cleanup of the spawn extras (see setSessionSpawnExtender). */
+  private disposeSpawnExtras: (() => void) | null = null;
 
   constructor(
     private driver: BaseDriver,
@@ -256,6 +285,8 @@ export class AgentSession extends EventEmitter {
     mode?: "interactive" | "print";
     allowedTools?: string[];
     model?: string;
+    /** false = spawn without the session spawn extras (a caller that brings its own MCP config). */
+    spawnExtras?: boolean;
   }): Promise<void> {
     this.sessionSpan = startTransaction("agent-session", "session.lifecycle");
     this.sessionStartTime = Date.now();
@@ -264,24 +295,33 @@ export class AgentSession extends EventEmitter {
     // Start sideband before spawning so the temp dir is ready
     await startSpanAsync("sideband.start", "session.setup", () => this.sideband.start());
 
-    const config = this.driver.buildSpawnArgs({
-      cwd: this.cwd,
-      prompt: options?.prompt,
-      mode: options?.mode,
-      allowedTools: options?.allowedTools,
-      model: options?.model,
-    });
+    const extras = options?.spawnExtras === false ? null : this.resolveSpawnExtras(options?.mode ?? "interactive");
+    try {
+      const config = this.driver.buildSpawnArgs({
+        cwd: this.cwd,
+        prompt: options?.prompt,
+        mode: options?.mode,
+        allowedTools: options?.allowedTools,
+        model: options?.model,
+        ...(extras?.mcpConfigPath ? { mcpConfigPath: extras.mcpConfigPath } : {}),
+        ...(extras?.settingsPath ? { settingsPath: extras.settingsPath } : {}),
+        ...(extras?.appendSystemPrompt ? { appendSystemPrompt: extras.appendSystemPrompt } : {}),
+      });
 
-    this.pty.spawn({
-      command: config.command,
-      args: config.args,
-      cwd: this.cwd,
-      env: { ...config.env, ...this.sideband.getSpawnEnv() },
-      // The user's own session: may keep the provider key its driver needs.
-      inheritSecretEnv: this.driver.inheritedSecretEnv,
-      cols: this.xterm.cols,
-      rows: this.xterm.rows,
-    });
+      this.pty.spawn({
+        command: config.command,
+        args: config.args,
+        cwd: this.cwd,
+        env: { ...config.env, ...this.sideband.getSpawnEnv() },
+        // The user's own session: may keep the provider key its driver needs.
+        inheritSecretEnv: this.driver.inheritedSecretEnv,
+        cols: this.xterm.cols,
+        rows: this.xterm.rows,
+      });
+    } catch (err) {
+      this.releaseSpawnExtras();
+      throw err;
+    }
 
     this.screenBuffer.start(() => this.xterm.extractGrid());
     this.startStatusChecking();
@@ -333,6 +373,28 @@ export class AgentSession extends EventEmitter {
     });
 
     return config;
+  }
+
+  /** Ask the registered extender for spawn extras; a failing extender never blocks the session. */
+  private resolveSpawnExtras(mode: "interactive" | "print"): SessionSpawnExtras | null {
+    if (!sessionSpawnExtender) return null;
+    try {
+      const extras = sessionSpawnExtender({ id: this.id, cwd: this.cwd, driver: this.driver, mode });
+      this.disposeSpawnExtras = extras?.dispose ?? null;
+      return extras;
+    } catch {
+      return null;
+    }
+  }
+
+  private releaseSpawnExtras(): void {
+    const dispose = this.disposeSpawnExtras;
+    this.disposeSpawnExtras = null;
+    try {
+      dispose?.();
+    } catch {
+      // best effort
+    }
   }
 
   async resume(sessionId: string, prompt?: string): Promise<void> {
@@ -414,6 +476,7 @@ export class AgentSession extends EventEmitter {
     this.sideband.removeAllListeners();
     this.sideband.stop();
     sessionMetadataStore.remove(this.id);
+    this.releaseSpawnExtras();
     this.setStatus("exited");
     this.removeAllListeners();
   }

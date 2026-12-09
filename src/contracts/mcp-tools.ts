@@ -367,10 +367,6 @@ export const FLAIO_MCP_PENDING_TOOLS: readonly FlaioMcpToolName[] = [
 
   // Stream F (handoff): src/handoff
   "handoff_session",
-
-  // Stream E (team memory): src/memory
-  "search_team_memory",
-  "propose_memory",
 ];
 
 /** The tools of `toolset` an agent is offered today: the toolset minus the pending tools. */

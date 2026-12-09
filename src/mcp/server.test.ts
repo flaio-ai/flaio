@@ -38,7 +38,16 @@ describe("Flaio MCP server", () => {
     // The toolset minus the tools that have no handler yet (FLAIO_MCP_PENDING_TOOLS).
     expect(tools.map((t) => t.name).sort()).toEqual(offeredTools("ticket").sort());
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan"],
+      [
+        "ask_question",
+        "complete_phase",
+        "get_ticket_context",
+        "propose_memory",
+        "record_decision",
+        "report_progress",
+        "search_team_memory",
+        "submit_plan",
+      ],
     );
     expect(tools.map((t) => t.name)).not.toContain("submit_review");
     for (const t of tools) expect(t.description).toBeTruthy();
