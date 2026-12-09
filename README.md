@@ -159,14 +159,15 @@ The `tickets` commands need `flaio login`.
 
 ### Sessions
 
-| Key                    | Action                               |
-| ---------------------- | ------------------------------------ |
-| `Ctrl+T`               | New session                          |
-| `Ctrl+W`               | Close the active session             |
-| `Ctrl+N` / `Ctrl+Down` | Next session                         |
-| `Ctrl+P` / `Ctrl+Up`   | Previous session                     |
-| `Alt+1` to `Alt+9`     | Jump to a session by number          |
-| `Alt+A`                | Adopt an agent started outside Flaio |
+| Key                    | Action                                       |
+| ---------------------- | -------------------------------------------- |
+| `Ctrl+T`               | New session                                  |
+| `Ctrl+W`               | Close the active session                     |
+| `Ctrl+N` / `Ctrl+Down` | Next session                                 |
+| `Ctrl+P` / `Ctrl+Up`   | Previous session                             |
+| `Alt+1` to `Alt+9`     | Jump to a session by number                  |
+| `Alt+A`                | Adopt an agent started outside Flaio         |
+| `Alt+H`                | Hand off the active session to another agent |
 
 ### Scrolling
 
@@ -291,7 +292,6 @@ Planned, not available today:
 - A supervisor agent that coordinates other agents
 - Scheduled runs
 - Shared team memory across agents and sessions
-- Handoff of work from one agent to another
 - A dashboard for team leads
 
 Also not available today: Discord and Telegram connectors, and ticket jobs for Codex, Copilot CLI and Gemini CLI.

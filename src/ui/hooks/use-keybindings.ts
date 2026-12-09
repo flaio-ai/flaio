@@ -13,6 +13,7 @@ interface KeybindingActions {
   onToggleSettings: () => void;
   onToggleHelp: () => void;
   onAdoptAgent: () => void;
+  onHandoff?: () => void;
 }
 
 export function useKeybindings(actions: KeybindingActions): void {
@@ -86,6 +87,12 @@ export function useKeybindings(actions: KeybindingActions): void {
     // Alt+A: Adopt standalone agent (ESC prefix or macOS Option+A = å)
     if ((key.meta && input === "a") || input === "å") {
       actions.onAdoptAgent();
+      return;
+    }
+
+    // Alt+H: Hand off the active session to another agent (ESC prefix or macOS Option+H = ˙)
+    if ((key.meta && input === "h") || input === "˙") {
+      actions.onHandoff?.();
       return;
     }
 

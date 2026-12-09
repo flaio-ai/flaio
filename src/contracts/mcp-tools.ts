@@ -364,9 +364,6 @@ export const FLAIO_MCP_PENDING_TOOLS: readonly FlaioMcpToolName[] = [
   "list_schedules",
   "cancel_schedule",
   "notify_user",
-
-  // Stream F (handoff): src/handoff
-  "handoff_session",
 ];
 
 /** The tools of `toolset` an agent is offered today: the toolset minus the pending tools. */

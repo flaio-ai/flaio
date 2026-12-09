@@ -5,6 +5,8 @@ import { NewSessionDialog } from "./ui/components/new-session-dialog.js";
 import { SettingsPanel } from "./ui/components/settings-panel.js";
 import { HelpModal } from "./ui/components/help-modal.js";
 import { AdoptAgentDialog } from "./ui/components/adopt-agent-dialog.js";
+import { HandoffDialog } from "./handoff/handoff-dialog.js";
+import { registerHandoffTool } from "./handoff/mcp-tool.js";
 import type { DetectedAgent } from "./agents/agent-detector.js";
 import { useTerminalSize } from "./ui/hooks/use-terminal-size.js";
 import { useKeybindings } from "./ui/hooks/use-keybindings.js";
@@ -26,6 +28,7 @@ export function App(): React.ReactElement {
   const [showSettings, setShowSettings] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showAdoptDialog, setShowAdoptDialog] = useState(false);
+  const [handoffSourceId, setHandoffSourceId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sessionStartError, setSessionStartError] = useState<string | null>(null);
   const { columns, rows: rawRows } = useTerminalSize();
@@ -41,6 +44,8 @@ export function App(): React.ReactElement {
     startAgentDetector();
     return () => stopAgentDetector();
   }, []);
+
+  useEffect(() => registerHandoffTool(), []);
 
   useEffect(() => {
     startConnectors().catch((err) => {
@@ -61,6 +66,7 @@ export function App(): React.ReactElement {
   const portalConnected = usePortalConnected(activeSessionId);
 
   const toggleHelp = useCallback(() => setShowHelp((v) => !v), []);
+  const closeHandoff = useCallback(() => setHandoffSourceId(null), []);
 
   // Auto-dismiss the connector error banner after 5 seconds
   useEffect(() => {
@@ -78,6 +84,7 @@ export function App(): React.ReactElement {
     onToggleSettings: useCallback(() => setShowSettings((v) => !v), []),
     onToggleHelp: toggleHelp,
     onAdoptAgent: useCallback(() => setShowAdoptDialog(true), []),
+    onHandoff: useCallback(() => setHandoffSourceId(appStore.getState().activeSessionId), []),
   });
 
   // Compute actual pane dimensions for the PTY/xterm
@@ -95,7 +102,7 @@ export function App(): React.ReactElement {
 
   useRawInput(
     activeInstance,
-    !showNewSession && !showSettings && !showHelp && !showAdoptDialog,
+    !showNewSession && !showSettings && !showHelp && !showAdoptDialog && !handoffSourceId,
     paneWidth,
     paneRows,
     paneLeft,
@@ -152,6 +159,10 @@ export function App(): React.ReactElement {
           onAdopt={handleAdoptAgent}
           onCancel={() => setShowAdoptDialog(false)}
         />
+      ) : handoffSourceId ? (
+        <Box flexDirection="column" alignItems="center" justifyContent="center" width={columns} height={rows}>
+          <HandoffDialog sourceSessionId={handoffSourceId} onClose={closeHandoff} />
+        </Box>
       ) : showNewSession ? (
         <Box
           flexDirection="column"
