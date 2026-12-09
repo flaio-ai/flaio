@@ -4,7 +4,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FLAIO_MCP_TOOLSETS, type FlaioMcpToolset } from "../contracts/mcp-tools.js";
+import { offeredTools, type FlaioMcpToolset } from "../contracts/mcp-tools.js";
 import { ticketPhaseBus } from "../contracts/ticket-phase-bus.js";
 import { HookServer } from "../hooks/hook-server.js";
 import { readWorkspace, writeBrief } from "../workspace/ticket-workspace.js";
@@ -35,7 +35,11 @@ describe("Flaio MCP server", () => {
   it("registers exactly the contract tools", async () => {
     const { client } = await connect(async () => ({ ok: true }));
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual([...FLAIO_MCP_TOOLSETS.ticket].sort());
+    // The toolset minus the tools that have no handler yet (FLAIO_MCP_PENDING_TOOLS).
+    expect(tools.map((t) => t.name).sort()).toEqual(offeredTools("ticket").sort());
+    expect(tools.map((t) => t.name).sort()).toEqual(
+      ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan"],
+    );
     expect(tools.map((t) => t.name)).not.toContain("submit_review");
     for (const t of tools) expect(t.description).toBeTruthy();
   });

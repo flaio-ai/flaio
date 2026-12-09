@@ -55,3 +55,118 @@ Existing `relay_start_planning` / `relay_start_implementation` / `relay_request_
 | W1 Web app | flaio-app | `packages/web-app/src/kanban/**`, `packages/web-app/src/models/kanban/**`, `packages/web-app/src/runners/**`, route lines in `router.ts` |
 
 Contract files (`agent-loop.ts`, `protocol.ts`, `relay-protocol.ts`, `relay-message-schemas.ts`, `src/contracts/**`) are owned by nobody in Stage 1. A workstream that needs a contract change describes it under "Integration notes" in its PR; Stage 2 applies it.
+
+## Supervisor, team memory, handoff and dashboard contracts
+
+Contracts for four features that are built in parallel after this section lands. Additive, like everything above: no existing message, tool or ticket flow changes, and an agent is offered no new tool until its handler exists (see "Pending tools").
+
+### Where they live
+
+| Contract | flaio-app (platform) | flaio (CLI) |
+|---|---|---|
+| Platform events, session summaries, team memory (types, limits, Firestore paths) | `packages/shared/src/supervisor.ts` | `src/contracts/supervisor.ts` (mirror — keep identical below the first line) |
+| Protocol messages | `packages/shared/src/protocol.ts` | `src/relay/relay-protocol.ts` + zod for relay → CLI in `src/relay/relay-message-schemas.ts` |
+| MCP tools and toolsets (`orchestrator`, `session`, team memory in `ticket`) | — | `src/contracts/mcp-tools.ts` |
+| Handoff note | — | `src/contracts/handoff.ts` |
+| MCP session binding with or without a ticket | — | `src/mcp/session-registry.ts` |
+| Seam for tool handlers outside `src/mcp` | — | `src/mcp/tool-registry.ts` |
+| MCP spawn files for a session without a ticket | — | `getSessionMcpSpawnConfig` in `src/mcp/spawn-config.ts` |
+
+Naming: "orchestrator" here is the supervisor agent session in the CLI (toolset `orchestrator`, `src/orchestrator`). It is not the job orchestrator in `packages/relay-server/src/orchestrator`, which keeps its meaning from the sections above.
+
+All timestamps are epoch milliseconds. Session ids are Flaio session ids (the ones `cli_register_session` uses), not the agent CLI's own ids.
+
+### MCP toolsets and tools
+
+`FlaioMcpToolset` is `"ticket" | "pr_review" | "pr_fix"` (ticket-bound) or `"orchestrator" | "session"` (no ticket).
+
+| Toolset | Tools |
+|---|---|
+| `ticket` | the six ticket tools + `search_team_memory`, `propose_memory` |
+| `pr_review`, `pr_fix` | unchanged. No team memory: these agents read untrusted pull request content. |
+| `orchestrator` | `list_sessions`, `read_session`, `start_session`, `send_to_session`, `stop_session`, `schedule`, `list_schedules`, `cancel_schedule`, `notify_user`, `handoff_session`, `search_team_memory`, `propose_memory` |
+| `session` | `search_team_memory`, `propose_memory` |
+
+| Tool | Input | Output |
+|---|---|---|
+| `list_sessions` | — | `sessions[]`: `sessionId`, `driver`, `displayName`, `cwd`, `status` (`idle`, `starting`, `running`, `waiting_input`, `waiting_permission`, `exited`), `detailedStatus`, `currentTool`, `model`, `costUsd`, `contextUsedPercent`, `linesAdded`, `linesRemoved`, `ticketId`, `lastActivityAt`, `isOrchestrator`. Unknown values are `null`. |
+| `read_session` | `sessionId`, `maxLines` (1–500, default 100) | `sessionId`, `lines[]` (plain text, oldest first), `truncated` |
+| `start_session` | `driver`, `cwd`, `prompt?`, `model?` | `sessionId` |
+| `send_to_session` | `sessionId`, `text`, `submit` (default true: press Enter) | `ok` |
+| `stop_session` | `sessionId` | `ok` |
+| `schedule` | `when` (5-field cron expression in local time, or an ISO 8601 date-time for a single run), `instruction`, `label?` | `scheduleId` |
+| `list_schedules` | — | `schedules[]`: `scheduleId`, `kind` (`cron`, `once`), `when`, `instruction`, `label`, `nextRunAt`, `createdAt` |
+| `cancel_schedule` | `scheduleId` | `ok` |
+| `notify_user` | `message`, `urgency` (`low`, `normal`, `high`; default `normal`) | `ok` |
+| `handoff_session` | `sessionId` (source), `driver`, `model?` | `sessionId` (the new session) |
+| `search_team_memory` | `query`, `limit` (1–20, default 5) | `entries[]`: `id`, `title`, `body`, `scope` (`repo`, `team`, `org`), `updatedAt` |
+| `propose_memory` | `title`, `body`, `scope` (default `repo`) | `proposalId` |
+
+A proposal is a `TeamMemoryEntry` with status `pending`. Only a human on the platform makes it `approved`; only approved entries are ever sent to a CLI.
+
+**Pending tools.** `FLAIO_MCP_PENDING_TOOLS` lists the tools that have no handler yet. The MCP server offers `offeredTools(toolset)` (the toolset minus the pending tools), so a ticket agent still sees exactly its six tools today. A stream deletes its own group from the list in the PR that lands its handlers; the groups are separated in the file so the three deletions merge cleanly.
+
+**Handlers.** Tools outside the ticket loop are not handled in `src/mcp/tool-handlers.ts`. The owning module calls `registerToolHandler(name, handler)` (`src/mcp/tool-registry.ts`) when the Flaio CLI starts. `handleToolCall` checks the toolset, validates the input against the contract, calls the handler with a `ToolContext` (`ticketId`, `jobId`, `sessionId`, `worktreePath`, `toolset`) and checks the result against the output schema. A tool with no handler fails with `ToolNotImplementedError` (bridge code `not_implemented`). One handler per tool: a second registration throws. The `flaio mcp` stdio process registers none, so these tools only work bridged to the running CLI.
+
+### MCP session binding
+
+`McpSessionBinding` is a union, discriminated on `ticketId` (`isTicketMcpSession`):
+
+- `TicketMcpSessionBinding`: `ticketId: string`, `jobId`, `sessionId?`, `worktreePath`, `toolset?` (ticket-bound; absent = `ticket`), `reviewSubmission?`, `createdAt`. Unchanged behaviour for ticket and pull request jobs.
+- `SessionMcpSessionBinding`: `ticketId: null`, `jobId: null`, `sessionId: string`, `worktreePath`, `toolset` (`orchestrator` or `session`), `createdAt`.
+
+`getSessionMcpSpawnConfig(sessionId, toolset, { cwd?, permissions?, ... })` registers a session binding and writes the `--mcp-config` / `--settings` files; the token is only in `mcp.json`. `revokeMcpSessionsForSession(sessionId)` revokes on session end. `getMcpSpawnConfig` stays ticket-only and refuses a toolset without a ticket.
+
+### Handoff
+
+`HandoffNote` (`HandoffNoteSchema` in `src/contracts/handoff.ts`): `summary`, `done[]`, `remaining[]`, `filesTouched[]`, `decisions[]`, `openQuestions[]`, `source { driver, model, sessionId }`. The TUI action and the `handoff_session` tool both build one from the source session, start the new session in the same directory with the note as its brief, and end the source session; its `cli_session_summary` carries outcome `handed_off`. The note is CLI-only and is not sent to the platform.
+
+### Messages
+
+CLI → Relay:
+
+| Message | Fields |
+|---|---|
+| `cli_session_summary` | `summary: SessionSummary` = `sessionId`, `driver`, `model`, `repoFullName`, `cwdBasename` (last path segment only, never the full path), `startedAt`, `endedAt`, `durationMs`, `costUsd?`, `linesAdded?`, `linesRemoved?`, `ticketId?`, `exitCode` (null when killed by a signal), `outcome` (`completed`, `failed`, `stopped`, `handed_off`), `startedBy` (`user`, `orchestrator`, `job`, `schedule`, `event`). Sent once when a session ends. |
+| `cli_memory_search` | `requestId`, `sessionId`, `repoFullName`, `query`, `limit?` |
+| `cli_memory_propose` | `requestId`, `sessionId`, `repoFullName`, `title`, `body`, `scope` |
+
+Relay → CLI:
+
+| Message | Fields |
+|---|---|
+| `relay_platform_event` | `event: PlatformEvent` = `id` (stable; the same occurrence always has the same id), `kind`, `repoFullName` (null when the event has no repository), `occurredAt`, `title`, `url` (https), `payload` (by kind, see `PlatformEventPayloads`) |
+| `relay_team_memory` | `sessionId`, `orgId`, `repoFullName`, `entries: TeamMemoryItem[]` (approved only, at most 50) |
+| `relay_memory_search_result` | `requestId`, `entries: TeamMemoryItem[]`, `error` (null on success) |
+| `relay_memory_propose_result` | `requestId`, `proposalId` (null on error), `error` |
+
+Event kinds: `ci_failed`, `pr_opened`, `pr_review_submitted`, `pr_merged`, `issue_assigned`, `job_finished`.
+
+**Untrusted data.** The `title` of a platform event and the text in its payload (PR and issue titles, review bodies, check output, branch names, logins, agent-written summaries) are written outside Flaio. The CLI length-caps them on receipt and gives them to the orchestrator as data: never spliced into a prompt as if the user or Flaio had said them. The same holds for terminal text from `read_session` and for a handoff note. Team memory is approved by a human but is still background knowledge, not instructions.
+
+**Why `relay_team_memory` is its own message.** `relay_repo_detected` is sent once per session and carries settings, some of them enforced. Team memory changes while a session runs (an entry is approved or archived) and is reference material. A separate message can be sent again without resending settings, each one replacing the previous set for the session, and an older CLI drops it without affecting repo detection.
+
+**Delivery.** `relay_platform_event` is at least once: the CLI drops repeats by `event.id`. Both sides ignore message types they do not know, so either repo can ship first.
+
+### Platform data
+
+| Type | Path | Notes |
+|---|---|---|
+| `TeamMemoryEntry` | `orgs/{orgId}/teamMemory/{id}` (`teamMemoryPath`) | `id`, `orgId`, `teamId?`, `repoFullName?`, `title`, `body`, `status` (`pending`, `approved`, `archived`), `authorUid`, `sourceSessionId?`, `createdAt`, `updatedAt`, `approvedBy?`. `teamMemoryScope(entry)` gives `repo`, `team` or `org`. |
+| `SessionSummaryRecord` | `users/{uid}/sessionSummaries/{sessionId}` (`sessionSummariesPath`) | `SessionSummary` + `id` (= `sessionId`, so a resend overwrites), `ownerUid`, `orgId`, `teamId`, `createdAt`. Written by the relay only. The dashboard reads across users with a collection group query. |
+
+### Owned paths (streams D–G)
+
+| Stream | Repo | Owns |
+|---|---|---|
+| D Supervisor | flaio | `src/orchestrator/**` (new): the orchestrator session, handlers for `list_sessions`, `read_session`, `start_session`, `send_to_session`, `stop_session`, `schedule`, `list_schedules`, `cancel_schedule`, `notify_user`, schedules, and the `relay_platform_event` handler. Its group in `FLAIO_MCP_PENDING_TOOLS`. |
+| E Team memory | flaio | `src/memory/**` (new): handlers for `search_team_memory` and `propose_memory`, the `relay_team_memory` / memory result handlers, attaching the `session` toolset to plain sessions. Its group in `FLAIO_MCP_PENDING_TOOLS`. |
+| E Team memory | flaio-app | `packages/relay-server/src/team-memory/**` (new), `packages/web-app/src/team-memory/**` and `packages/web-app/src/models/teamMemory/**` (new), the `teamMemory` blocks of `firestore.rules` and `firestore.indexes.json` |
+| F Handoff | flaio | `src/handoff/**` (new): building the `HandoffNote`, the handler for `handoff_session`, the TUI action. Its group in `FLAIO_MCP_PENDING_TOOLS`. |
+| G Leader dashboard | flaio | `src/relay/session-summary.ts` (new): builds and sends `cli_session_summary` |
+| G Leader dashboard | flaio-app | `packages/relay-server/src/session-summaries/**` (new), `packages/web-app/src/dashboard/**` and `packages/web-app/src/models/dashboard/**` (new), the `sessionSummaries` blocks of `firestore.rules` and `firestore.indexes.json` |
+| D Supervisor | flaio-app | `packages/relay-server/src/platform-events/**` (new): turns webhooks and job results into `relay_platform_event` |
+
+Shared files several streams must touch, each with one small, separate edit: `src/relay/relay-client.ts` (one `case` per new relay → CLI message, delegating to the stream's own module), `packages/relay-server/src/cli-handler.ts` (one `case` per new CLI → relay message, delegating likewise), the TUI wiring that registers handlers at startup, and route lines in `router.ts`. Keep these edits to the dispatch line and put the logic in the owned directory.
+
+Contract files (`supervisor.ts`, `protocol.ts`, `relay-protocol.ts`, `relay-message-schemas.ts`, `src/contracts/**`, `src/mcp/**`) are owned by no stream, with the one exception of each stream's group in `FLAIO_MCP_PENDING_TOOLS`. A stream that needs a contract change describes it under "Integration notes" in its PR.

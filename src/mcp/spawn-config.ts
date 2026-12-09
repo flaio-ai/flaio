@@ -13,7 +13,12 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { FLAIO_MCP_SERVER_NAME, type FlaioMcpToolset } from "../contracts/mcp-tools.js";
+import {
+  FLAIO_MCP_SERVER_NAME,
+  isTicketBoundToolset,
+  type FlaioMcpToolset,
+  type SessionBoundToolset,
+} from "../contracts/mcp-tools.js";
 import { getHookSocketPath } from "../hooks/hook-server.js";
 import { registerMcpSession, revokeMcpSession } from "./session-registry.js";
 
@@ -47,7 +52,8 @@ export interface McpSpawnOptions {
   cliEntry?: string;
   /**
    * Tools the session may call (FLAIO_MCP_TOOLSET for the MCP process, and
-   * enforced by the CLI per token). Default: the ticket tools.
+   * enforced by the CLI per token). Default: the ticket tools. Must be a
+   * ticket-bound toolset: sessions without a ticket do not go through here.
    */
   toolset?: FlaioMcpToolset;
   /**
@@ -156,11 +162,15 @@ export function buildStopHookSettingsJson(opts: McpSpawnOptions = {}): Record<st
  *   // on exit: disposeMcpSpawnConfig(cfg)
  */
 export function getMcpSpawnConfig(ticketId: string, jobId: string | null, opts: McpSpawnOptions = {}): McpSpawnConfig {
+  const toolset = opts.toolset;
+  if (!isTicketBoundToolset(toolset)) {
+    throw new Error(`The ${toolset} toolset has no ticket: getMcpSpawnConfig only serves ticket and pull request jobs`);
+  }
   const token = registerMcpSession({
     ticketId,
     jobId,
     worktreePath: opts.worktreePath ?? null,
-    ...(opts.toolset && opts.toolset !== "ticket" ? { toolset: opts.toolset } : {}),
+    ...(toolset && toolset !== "ticket" ? { toolset } : {}),
   });
 
   const safeId = ticketId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40);
@@ -184,6 +194,61 @@ export function getMcpSpawnConfig(ticketId: string, jobId: string | null, opts: 
   if (opts.worktreePath) env.FLAIO_TICKET_WORKTREE = opts.worktreePath;
 
   return { mcpConfigPath, settingsPath, env, token, dir };
+}
+
+export type SessionMcpSpawnOptions = Pick<McpSpawnOptions, "socketPath" | "nodePath" | "cliEntry" | "permissions"> & {
+  /** Working directory of the session; otherwise the MCP process cwd is used. */
+  cwd?: string;
+};
+
+/** Build the `--mcp-config` JSON object of a session without a ticket (Claude Code format). */
+export function buildSessionMcpConfigJson(
+  sessionId: string,
+  toolset: SessionBoundToolset,
+  token: string,
+  opts: SessionMcpSpawnOptions = {},
+): { mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }> } {
+  const { command, args } = nodeInvocation(opts.cliEntry ?? resolveCliEntry(), opts.nodePath);
+  const env: Record<string, string> = {
+    FLAIO_MCP_TOKEN: token,
+    FLAIO_HOOK_SOCKET: opts.socketPath ?? getHookSocketPath(),
+    FLAIO_MCP_TOOLSET: toolset,
+    FLAIO_SESSION_ID: sessionId,
+  };
+  return { mcpServers: { [FLAIO_MCP_SERVER_NAME]: { command, args: [...args, "mcp"], env } } };
+}
+
+/**
+ * Register an MCP session for an agent session that has no ticket (the
+ * orchestrator, or a plain interactive session) and write the spawn files.
+ * The token is bound to the Flaio session id and the toolset; it lives only in
+ * mcp.json, never in the agent's own env. No ticket Stop hook, and no ticket
+ * env: `env` is empty and is returned so callers treat both variants alike.
+ * On exit: disposeMcpSpawnConfig(cfg).
+ */
+export function getSessionMcpSpawnConfig(
+  sessionId: string,
+  toolset: SessionBoundToolset,
+  opts: SessionMcpSpawnOptions = {},
+): McpSpawnConfig {
+  const token = registerMcpSession({ ticketId: null, jobId: null, sessionId, toolset, worktreePath: opts.cwd ?? null });
+
+  const safeId = sessionId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `flaio-mcp-${safeId}-`));
+  fs.chmodSync(dir, 0o700);
+
+  const mcpConfigPath = path.join(dir, "mcp.json");
+  fs.writeFileSync(
+    mcpConfigPath,
+    JSON.stringify(buildSessionMcpConfigJson(sessionId, toolset, token, opts), null, 2) + "\n",
+    { mode: 0o600 },
+  );
+
+  const settingsPath = path.join(dir, "settings.json");
+  const settings = buildAgentSettingsJson({ stopHook: false, ...(opts.permissions ? { permissions: opts.permissions } : {}) });
+  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600 });
+
+  return { mcpConfigPath, settingsPath, env: {}, token, dir };
 }
 
 /** Revoke the token and delete the temp files. Safe to call twice. */

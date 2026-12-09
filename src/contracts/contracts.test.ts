@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { RelayToCliMsgSchema } from "../relay/relay-message-schemas.js";
 import {
   CompletePhaseInput,
+  FLAIO_MCP_CORE_TOOLS,
   FLAIO_MCP_PR_TOOLS,
   FLAIO_MCP_TOOLS,
-  FLAIO_MCP_TOOLSETS,
   SubmitPlanInput,
   SubmitReviewInput,
+  offeredTools,
   toolsetAllows,
 } from "./mcp-tools.js";
 import { DECISIONS, jobSubjectKey, type PrReviewSubmission } from "./agent-loop.js";
@@ -71,12 +72,14 @@ describe("Stage 0 contracts", () => {
   });
 
   it("defines the MCP tools: the six ticket tools plus submit_review", () => {
-    expect(Object.keys(FLAIO_MCP_TOOLS).sort()).toEqual(
+    expect([...FLAIO_MCP_CORE_TOOLS].sort()).toEqual(
       ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan", "submit_review"],
     );
-    expect([...FLAIO_MCP_TOOLSETS.ticket].sort()).toEqual(
+    // What a ticket agent is offered: unchanged until the team memory handlers land.
+    expect(offeredTools("ticket").sort()).toEqual(
       ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan"],
     );
+    expect(offeredTools(undefined)).toEqual(offeredTools("ticket"));
     expect(toolsetAllows(undefined, "submit_review")).toBe(false);
     expect(toolsetAllows("pr_review", "submit_review")).toBe(true);
     expect(toolsetAllows("pr_review", "submit_plan")).toBe(false);

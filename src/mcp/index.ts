@@ -3,11 +3,13 @@
 // does not pull in the MCP SDK.
 export {
   getMcpSpawnConfig,
+  getSessionMcpSpawnConfig,
   disposeMcpSpawnConfig,
   buildMcpConfigJson,
   buildStopHookSettingsJson,
   type McpSpawnConfig,
   type McpSpawnOptions,
+  type SessionMcpSpawnOptions,
 } from "./spawn-config.js";
 export {
   registerMcpSession,
@@ -15,7 +17,25 @@ export {
   updateMcpSession,
   revokeMcpSession,
   revokeMcpSessionsForTicket,
+  revokeMcpSessionsForSession,
+  isTicketMcpSession,
   type McpSessionBinding,
+  type TicketMcpSessionBinding,
+  type SessionMcpSessionBinding,
+  type NewMcpSessionBinding,
 } from "./session-registry.js";
 export { handleMcpToolCall, type McpToolCallPayload, type McpToolCallResult } from "./bridge.js";
-export { handleToolCall, ToolInputError, type ToolContext, type ToolDeps } from "./tool-handlers.js";
+export {
+  handleToolCall,
+  ToolInputError,
+  ToolNotImplementedError,
+  NoTicketBoundError,
+  type ToolContext,
+  type ToolDeps,
+} from "./tool-handlers.js";
+export {
+  registerToolHandler,
+  type ExtensionToolHandler,
+  type ToolInput,
+  type ToolResult,
+} from "./tool-registry.js";

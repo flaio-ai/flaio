@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
 
 // ---------------------------------------------------------------------------
 // Zod schemas for runtime validation of Relay → CLI messages.
@@ -285,6 +286,126 @@ const RelayCancelJobSchema = z.object({
   reason: z.string(),
 });
 
+// Supervisor, team memory and dashboard. Mirrors RelayPlatformEventMsg,
+// RelayTeamMemoryMsg, RelayMemorySearchResultMsg and RelayMemoryProposeResultMsg
+// (types in contracts/supervisor.ts). Text from outside Flaio is length-capped
+// here; it stays untrusted data for whoever reads it.
+
+const eventText = z.string().max(PLATFORM_EVENT_LIMITS.text);
+const eventName = z.string().max(PLATFORM_EVENT_LIMITS.name);
+
+const platformEventBase = {
+  id: z.string().min(1).max(200),
+  repoFullName: z.string().max(200).nullable(),
+  occurredAt: z.number(),
+  title: z.string().max(PLATFORM_EVENT_LIMITS.title),
+  url: z.string().max(PLATFORM_EVENT_LIMITS.url).regex(/^https:\/\//),
+};
+
+export const PlatformEventSchema = z.discriminatedUnion("kind", [
+  z.object({
+    ...platformEventBase,
+    kind: z.literal("ci_failed"),
+    payload: z.object({
+      prNumber: z.number().int().nullable(),
+      branch: eventName,
+      headSha: z.string().max(64),
+      checkName: eventName,
+      conclusion: z.enum(["failure", "timed_out", "cancelled", "action_required"]),
+      summary: eventText.nullable(),
+    }),
+  }),
+  z.object({
+    ...platformEventBase,
+    kind: z.literal("pr_opened"),
+    payload: z.object({
+      prNumber: z.number().int(),
+      prTitle: eventName,
+      author: eventName,
+      headRef: eventName,
+      baseRef: eventName,
+      draft: z.boolean(),
+    }),
+  }),
+  z.object({
+    ...platformEventBase,
+    kind: z.literal("pr_review_submitted"),
+    payload: z.object({
+      prNumber: z.number().int(),
+      reviewer: eventName,
+      state: z.enum(["approved", "changes_requested", "commented"]),
+      body: eventText.nullable(),
+    }),
+  }),
+  z.object({
+    ...platformEventBase,
+    kind: z.literal("pr_merged"),
+    payload: z.object({
+      prNumber: z.number().int(),
+      mergedBy: eventName.nullable(),
+      mergeSha: z.string().max(64).nullable(),
+      baseRef: eventName,
+    }),
+  }),
+  z.object({
+    ...platformEventBase,
+    kind: z.literal("issue_assigned"),
+    payload: z.object({
+      issueNumber: z.number().int(),
+      issueTitle: eventName,
+      assignee: eventName,
+      ticketId: z.string().nullable(),
+    }),
+  }),
+  z.object({
+    ...platformEventBase,
+    kind: z.literal("job_finished"),
+    payload: z.object({
+      jobId: z.string(),
+      jobKind: JobKindSchema,
+      ticketId: z.string(),
+      status: z.enum(["done", "failed", "cancelled"]),
+      result: z.enum(["success", "needs_info", "failed"]).nullable(),
+      summary: eventText.nullable(),
+    }),
+  }),
+]);
+
+const RelayPlatformEventSchema = z.object({
+  type: z.literal("relay_platform_event"),
+  event: PlatformEventSchema,
+});
+
+export const TeamMemoryItemSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().max(TEAM_MEMORY_LIMITS.title),
+  body: z.string().max(TEAM_MEMORY_LIMITS.body),
+  scope: z.enum(["repo", "team", "org"]),
+  updatedAt: z.number(),
+});
+
+const RelayTeamMemorySchema = z.object({
+  type: z.literal("relay_team_memory"),
+  sessionId: z.string(),
+  orgId: z.string(),
+  repoFullName: z.string().max(200),
+  entries: z.array(TeamMemoryItemSchema).max(TEAM_MEMORY_LIMITS.syncMax),
+});
+
+const RelayMemorySearchResultSchema = z.object({
+  type: z.literal("relay_memory_search_result"),
+  requestId: z.string(),
+  entries: z.array(TeamMemoryItemSchema).max(TEAM_MEMORY_LIMITS.searchMax),
+  error: z.string().nullable(),
+});
+
+const RelayMemoryProposeResultSchema = z.object({
+  type: z.literal("relay_memory_propose_result"),
+  requestId: z.string(),
+  proposalId: z.string().nullable(),
+  error: z.string().nullable(),
+});
+
 export const RelayToCliMsgSchema = z.discriminatedUnion("type", [
   RelayAuthOkSchema,
   RelayAuthFailSchema,
@@ -309,4 +430,8 @@ export const RelayToCliMsgSchema = z.discriminatedUnion("type", [
   RelayUserSettingsSchema,
   RelayRunJobSchema,
   RelayCancelJobSchema,
+  RelayPlatformEventSchema,
+  RelayTeamMemorySchema,
+  RelayMemorySearchResultSchema,
+  RelayMemoryProposeResultSchema,
 ]);
