@@ -6,7 +6,7 @@ Built with [Ink](https://github.com/vadimdemedes/ink) (React for CLIs), [node-pt
 
 ![Version](https://img.shields.io/badge/version-0.1.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
+![Node](https://img.shields.io/badge/node-%3E%3D22.22-brightgreen)
 
 ## Features
 
@@ -64,7 +64,7 @@ Hooks communicate via Unix socket IPC (`/tmp/flaio/hooks.sock`) with newline-del
 ## Installation
 
 ### Prerequisites
-- Node.js >= 18
+- Node.js >= 22.22
 - At least one supported AI CLI agent installed:
   - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) — `npm install -g @anthropic-ai/claude-code`
   - [Gemini CLI](https://github.com/google-gemini/gemini-cli) — `npm install -g @google/gemini-cli`

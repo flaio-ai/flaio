@@ -6,6 +6,9 @@ import { originalNodeEnv } from "../node-env.js";
 const SENTRY_DSN =
   "https://7c3de148f81b5fe42bc502f155e57014@o4511000120393728.ingest.de.sentry.io/4511000599789648";
 
+/** Header / query-parameter name fragments Sentry 10 scrubbed by default. */
+const SENSITIVE_KEY_PARTS = ["forwarded", "-ip", "remote-", "via", "-user"];
+
 function isCrashReportsEnabled(): boolean {
   if (process.env.FLAIO_CRASH_REPORTS === "off") return false;
   const { config } = settingsStore.getState();
@@ -23,6 +26,23 @@ export function initSentry(): void {
     // the user's environment actually had.
     environment: originalNodeEnv ?? "production",
     tracesSampleRate: 1.0,
+    // Sentry 11 collects much more by default (user info, cookies, HTTP
+    // bodies, ...). This CLI runs on users' machines and makes authenticated
+    // requests, so pin collection to what Sentry 10 sent by default.
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: {
+        request: { deny: SENSITIVE_KEY_PARTS },
+        response: { deny: SENSITIVE_KEY_PARTS },
+      },
+      httpBodies: [],
+      urlQueryParams: { deny: SENSITIVE_KEY_PARTS },
+      genAI: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
+      graphQL: { document: false, variables: false },
+    },
     beforeSend(event) {
       const mem = process.memoryUsage();
       event.extra = {
