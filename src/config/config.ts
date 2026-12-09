@@ -13,20 +13,6 @@ const SlackConfigSchema = z.object({
   timeout: z.number().default(DEFAULTS.connectors.slack.timeout),
 });
 
-const DiscordConfigSchema = z.object({
-  enabled: z.boolean().default(false),
-  botToken: z.string().optional(),
-  channelId: z.string().optional(),
-  timeout: z.number().default(DEFAULTS.connectors.discord.timeout),
-});
-
-const TelegramConfigSchema = z.object({
-  enabled: z.boolean().default(false),
-  botToken: z.string().optional(),
-  chatId: z.union([z.string(), z.number()]).optional(),
-  timeout: z.number().default(DEFAULTS.connectors.telegram.timeout),
-});
-
 const RelayConfigSchema = z.object({
   enabled: z.boolean().default(DEFAULTS.relay.enabled),
   authToken: z.string().optional(),
@@ -59,10 +45,11 @@ const TelemetryConfigSchema = z.object({
   crashReports: z.boolean().default(true),
 });
 
+// z.object() strips unknown keys, so settings files that still carry the
+// removed `connectors.discord` / `connectors.telegram` blocks keep loading;
+// those keys are ignored and dropped the next time the config is saved.
 const ConnectorsSchema = z.object({
   slack: SlackConfigSchema.default(() => SlackConfigSchema.parse({})),
-  discord: DiscordConfigSchema.default(() => DiscordConfigSchema.parse({})),
-  telegram: TelegramConfigSchema.default(() => TelegramConfigSchema.parse({})),
 });
 
 const ModelInfoSchema = z.object({ id: z.string(), displayName: z.string() });
@@ -89,8 +76,6 @@ const AppConfigSchema = z.object({
 
 export type AppConfig = z.infer<typeof AppConfigSchema>;
 export type SlackConfig = z.infer<typeof SlackConfigSchema>;
-export type DiscordConfig = z.infer<typeof DiscordConfigSchema>;
-export type TelegramConfig = z.infer<typeof TelegramConfigSchema>;
 export type RelayConfig = z.infer<typeof RelayConfigSchema>;
 export type WorktreeConfig = z.infer<typeof WorktreeConfigSchema>;
 

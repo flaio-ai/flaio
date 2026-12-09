@@ -18,12 +18,6 @@ export const DEFAULTS = {
       pollInterval: 2000,
       timeout: 300000,
     },
-    discord: {
-      timeout: 300000,
-    },
-    telegram: {
-      timeout: 300000,
-    },
   },
   relay: {
     enabled: false,
