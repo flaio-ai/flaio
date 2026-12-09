@@ -58,10 +58,59 @@ function styleSpan(span: Span, text: string): string {
 }
 
 /**
- * Render one terminal row as a single ANSI-styled string, at most `maxWidth`
- * columns wide.
+ * How the cell under the cursor is styled: a solid block, like a terminal's
+ * own block cursor. A cell that is already an inverse block gets its inverse
+ * dropped instead, so the cursor still stands out from its neighbours.
  */
-export function spanLineToAnsi(line: SpanLine, maxWidth: number): string {
+function cursorStyle(span: Span): Span {
+  if (span.inverse && !span.fg && !span.bg) return { ...span, inverse: false };
+  return { ...span, fg: DEFAULT_BG, bg: DEFAULT_FG, inverse: false, dim: false };
+}
+
+const BLANK: Span = {
+  text: " ",
+  fg: undefined,
+  bg: undefined,
+  bold: false,
+  italic: false,
+  underline: false,
+  dim: false,
+  inverse: false,
+  strikethrough: false,
+};
+
+/** Style `text` (part of `span`, starting at column `startCol`) with the cursor drawn at `cursorX`. */
+function styleSpanWithCursor(span: Span, text: string, startCol: number, cursorX: number): string {
+  let before = "";
+  let at = "";
+  let after = "";
+  let col = startCol;
+  for (const { segment } of segmenter.segment(text)) {
+    const w = stringWidth(segment);
+    if (at === "" && col + w <= cursorX) before += segment;
+    // A double-width character is under the cursor on either of its columns
+    else if (at === "" && w > 0) at = segment;
+    else if (after === "" && w === 0 && at !== "") at += segment;
+    else after += segment;
+    col += w;
+  }
+  let out = "";
+  if (before) out += styleSpan(span, before);
+  if (at) out += styleSpan(cursorStyle(span), at);
+  if (after) out += styleSpan(span, after);
+  return out;
+}
+
+/**
+ * Render one terminal row as a single ANSI-styled string, at most `maxWidth`
+ * columns wide. When `cursorX` is given, the cell in that column is drawn as
+ * the cursor — also when it lies past the end of the row's text.
+ */
+export function spanLineToAnsi(line: SpanLine, maxWidth: number, cursorX?: number): string {
+  const cursor =
+    cursorX === undefined || cursorX < 0 || maxWidth <= 0
+      ? undefined
+      : Math.min(cursorX, maxWidth - 1);
   let out = "";
   let remaining = maxWidth;
   for (const span of line) {
@@ -69,8 +118,19 @@ export function spanLineToAnsi(line: SpanLine, maxWidth: number): string {
     if (span.text === "") continue;
     const text = truncateToWidth(span.text, remaining);
     if (text === "") break;
-    remaining -= stringWidth(text);
-    out += styleSpan(span, text);
+    const startCol = maxWidth - remaining;
+    const width = stringWidth(text);
+    remaining -= width;
+    if (cursor !== undefined && cursor >= startCol && cursor < startCol + width) {
+      out += styleSpanWithCursor(span, text, startCol, cursor);
+    } else {
+      out += styleSpan(span, text);
+    }
+  }
+  const used = maxWidth - remaining;
+  if (cursor !== undefined && cursor >= used) {
+    // The cursor sits in the blank area after the row's (trimmed) text
+    out += " ".repeat(cursor - used) + styleSpan(cursorStyle(BLANK), " ");
   }
   return out;
 }

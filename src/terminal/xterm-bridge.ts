@@ -15,6 +15,22 @@ export interface Cell {
 
 export type CellGrid = Cell[][];
 
+/** Terminal modes the hosted program has set, which decide how input is routed to it. */
+export interface TerminalModes {
+  /** The program is on the alternate screen, which has no scrollback. */
+  alternateScreen: boolean;
+  /** The program asked for mouse reports (DECSET 9/1000/1002/1003). */
+  mouseTracking: boolean;
+  /** The program asked for SGR-encoded mouse reports (DECSET 1006). */
+  sgrMouse: boolean;
+  /** Arrow keys are sent as SS3 (ESC O A) instead of CSI (ESC [ A). */
+  applicationCursorKeys: boolean;
+}
+
+// DEC private modes tracked here because xterm's public API does not expose them
+const DECTCEM = 25; // cursor visible
+const SGR_MOUSE = 1006;
+
 // Bit masks for packed fg integer
 const FG_CM_MASK = 0x3000000; // bits 24-25: color mode
 const FG_CM_SHIFT = 24;
@@ -96,6 +112,9 @@ export class XtermBridge {
   private gridBuffer: CellGrid = [];
   private gridCols = 0;
   private gridRows = 0;
+  /** DECTCEM state: false once the program hides its cursor with CSI ? 25 l. */
+  private cursorShown = true;
+  private sgrMouse = false;
 
   constructor(cols: number = 120, rows: number = 40, scrollback: number = 5_000) {
     this.terminal = new Terminal({
@@ -110,6 +129,24 @@ export class XtermBridge {
     this.flushWriteBuffer = typeof wb?._innerWrite === "function"
       ? wb._innerWrite.bind(wb)
       : null;
+
+    // Observe the DEC private modes we need. Returning false leaves the
+    // sequence to xterm's own handler.
+    const trackModes = (enabled: boolean) => (params: (number | number[])[]): boolean => {
+      for (const param of params) {
+        if (param === DECTCEM) this.cursorShown = enabled;
+        else if (param === SGR_MOUSE) this.sgrMouse = enabled;
+      }
+      return false;
+    };
+    this.terminal.parser.registerCsiHandler({ prefix: "?", final: "h" }, trackModes(true));
+    this.terminal.parser.registerCsiHandler({ prefix: "?", final: "l" }, trackModes(false));
+    // RIS (ESC c) resets every mode
+    this.terminal.parser.registerEscHandler({ final: "c" }, () => {
+      this.cursorShown = true;
+      this.sgrMouse = false;
+      return false;
+    });
 
     this.allocateGrid(cols, rows);
   }
@@ -204,7 +241,9 @@ export class XtermBridge {
         const ext = (cell as any).extended;
         const extVal: number = ext?._ext ?? 0;
 
-        target.char = cell.getChars() || " ";
+        // The second column of a double-width character is a zero-width cell:
+        // it contributes no text, so a row's text stays as wide as its columns.
+        target.char = cell.getWidth() === 0 ? "" : cell.getChars() || " ";
         target.fg = extractColor(fgPacked, FG_CM_MASK, FG_CM_SHIFT);
         target.bg = extractColor(bgPacked, BG_CM_MASK, BG_CM_SHIFT);
         target.bold = (fgPacked & FG_BOLD) !== 0;
@@ -225,6 +264,27 @@ export class XtermBridge {
 
   get cursorY(): number {
     return this.terminal.buffer.active.cursorY;
+  }
+
+  /** Whether the program wants its cursor shown (DECTCEM). */
+  get cursorVisible(): boolean {
+    return this.cursorShown;
+  }
+
+  /** Whether the viewport is scrolled back into history, away from the live screen. */
+  get isScrolledBack(): boolean {
+    const buffer = this.terminal.buffer.active;
+    return buffer.viewportY < buffer.baseY;
+  }
+
+  get modes(): TerminalModes {
+    const modes = this.terminal.modes;
+    return {
+      alternateScreen: this.terminal.buffer.active.type === "alternate",
+      mouseTracking: modes.mouseTrackingMode !== "none",
+      sgrMouse: this.sgrMouse,
+      applicationCursorKeys: modes.applicationCursorKeysMode,
+    };
   }
 
   get cols(): number {

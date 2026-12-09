@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import chalk from "chalk";
+import { beforeAll, describe, expect, it } from "vitest";
 import { stripAnsi } from "../strip-ansi.js";
 import type { Span } from "./screen-buffer.js";
 import { spanLineToAnsi, truncateToWidth } from "./span-ansi.js";
@@ -50,5 +51,77 @@ describe("spanLineToAnsi", () => {
 
   it("renders an empty row as an empty string", () => {
     expect(spanLineToAnsi([], 80)).toBe("");
+  });
+});
+
+describe("spanLineToAnsi cursor", () => {
+  // The cursor is styling only, so the tests need chalk to emit colors
+  beforeAll(() => {
+    chalk.level = 3;
+  });
+
+  /** The cursor block: black text on a white background. */
+  const block = (text: string): string => chalk.bgWhite(chalk.black(text));
+
+  it("leaves a row without a cursor untouched", () => {
+    const line = [span("hello")];
+    expect(spanLineToAnsi(line, 80, undefined)).toBe(spanLineToAnsi(line, 80));
+    expect(spanLineToAnsi(line, 80)).toBe("hello");
+  });
+
+  it("draws the cursor as a block over the cell it is on", () => {
+    expect(spanLineToAnsi([span("hello")], 80, 1)).toBe(`h${block("e")}llo`);
+  });
+
+  it("finds the cursor cell across spans, keeping each span's own style", () => {
+    const line = [span("ab", { bold: true }), span("cd", { fg: "#ff0000" })];
+    const out = spanLineToAnsi(line, 80, 3);
+    expect(out).toBe(chalk.bold("ab") + chalk.hex("#ff0000")("c") + block("d"));
+    expect(stripAnsi(out)).toBe("abcd");
+  });
+
+  it("replaces the cell's own colors and dimming so the block is always visible", () => {
+    const line = [span("x", { fg: "#333333", dim: true })];
+    expect(spanLineToAnsi(line, 80, 0)).toBe(block("x"));
+  });
+
+  it("drops the inverse of an already-inverse cell so the cursor still stands out", () => {
+    const line = [span("abc", { inverse: true })];
+    const inv = (text: string): string => chalk.bgWhite(chalk.black(text));
+    expect(spanLineToAnsi(line, 80, 1)).toBe(`${inv("a")}b${inv("c")}`);
+  });
+
+  it("draws the cursor past the trimmed end of the row", () => {
+    expect(spanLineToAnsi([span("hi")], 80, 5)).toBe(`hi   ${block(" ")}`);
+  });
+
+  it("draws the cursor on an empty row", () => {
+    expect(spanLineToAnsi([], 80, 0)).toBe(block(" "));
+    expect(spanLineToAnsi([span("")], 80, 2)).toBe(`  ${block(" ")}`);
+  });
+
+  it("keeps the cursor inside the pane", () => {
+    // xterm reports x === cols while a wrap is pending
+    expect(spanLineToAnsi([span("abcde")], 5, 5)).toBe(`abcd${block("e")}`);
+    const out = spanLineToAnsi([span("ab")], 5, 9);
+    expect(out).toBe(`ab  ${block(" ")}`);
+    expect(stripAnsi(out)).toHaveLength(5);
+  });
+
+  it("covers a double-width character from either of its columns", () => {
+    const line = [span("a日本b")];
+    const expected = `a${block("日")}本b`;
+    expect(spanLineToAnsi(line, 80, 1)).toBe(expected);
+    expect(spanLineToAnsi(line, 80, 2)).toBe(expected);
+    expect(spanLineToAnsi(line, 80, 3)).toBe(`a日${block("本")}b`);
+  });
+
+  it("keeps combining marks with the character under the cursor", () => {
+    const line = [span("ae\u0301z")];
+    expect(spanLineToAnsi(line, 80, 1)).toBe(`a${block("e\u0301")}z`);
+  });
+
+  it("ignores a negative cursor column", () => {
+    expect(spanLineToAnsi([span("hi")], 80, -1)).toBe("hi");
   });
 });
