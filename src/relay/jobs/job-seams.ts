@@ -102,7 +102,7 @@ export interface McpSpawnContext {
   worktreePath: string;
   /** Pull request jobs: the tools the session may call (default: the ticket tools). */
   toolset?: FlaioMcpToolset;
-  /** Pull request jobs: agent permission rules for the settings file. */
+  /** Agent permission rules for the settings file (PR jobs: prAgentPermissions; ticket jobs: ticketAgentPermissions). */
   permissions?: { allow: string[]; deny: string[] };
   /** false: no ticket Stop hook in the settings file (PR jobs). */
   stopHook?: boolean;

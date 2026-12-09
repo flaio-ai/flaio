@@ -10,6 +10,7 @@ import type { AgentStatus, BaseDriver, TicketSpawnConfig, TicketSpawnOptions } f
 import type { CliToRelayMsg, RelayRunJobMsg } from "../relay-protocol.js";
 import { TicketTracker } from "../ticket-tracker.js";
 import { FINISHED_OUTCOMES_MAX, JobRunner, type JobAgentSession } from "./job-runner.js";
+import { TicketGitError, type TicketBranchState, type TicketGitOps, type TicketPushResult } from "./ticket-git.js";
 import {
   mapRequestChanges,
   mapStartImplementation,
@@ -78,7 +79,7 @@ interface Harness {
   clock: { now: number };
   mcpCalls: [string, string][];
   /** One entry per getMcpSpawnConfig call: worktree + dispose/rebind spies. */
-  mcpConfigs: { worktreePath: string; disposed: number; rebound: string[] }[];
+  mcpConfigs: { worktreePath: string; disposed: number; rebound: string[]; permissions?: { allow: string[]; deny: string[] } }[];
   ofType<T extends CliToRelayMsg["type"]>(type: T): Extract<CliToRelayMsg, { type: T }>[];
   last(): FakeSession;
 }
@@ -86,7 +87,7 @@ interface Harness {
 let tmp: string;
 let harness: Harness;
 
-function makeHarness(opts: { mcpPath?: string; failStart?: boolean } = {}): Harness {
+function makeHarness(opts: { mcpPath?: string; failStart?: boolean; ticketGit?: TicketGitOps } = {}): Harness {
   const driver = new ClaudeDriver();
   const sent: CliToRelayMsg[] = [];
   const sessions: FakeSession[] = [];
@@ -101,7 +102,13 @@ function makeHarness(opts: { mcpPath?: string; failStart?: boolean } = {}): Harn
   const runner = new JobRunner({
     send: (m) => sent.push(m),
     resolveCwd: (cwd) => cwd,
-    resolveWorktree: async (resolvedCwd) => ({ effectiveCwd: resolvedCwd, worktreePath: null, branchName: "ticket/t1" }),
+    // With ticket git wired the job runs in a dedicated ticket worktree.
+    resolveWorktree: async (resolvedCwd) => ({
+      effectiveCwd: resolvedCwd,
+      worktreePath: opts.ticketGit ? resolvedCwd : null,
+      branchName: "ticket/t1",
+    }),
+    ticketGit: opts.ticketGit,
     getDriver: (name) => (name === "claude" ? driver : undefined),
     createSession: (_driverName, cwd) => {
       const s = new FakeSession(`session-${++sessionIdx}`, driver, cwd);
@@ -126,7 +133,7 @@ function makeHarness(opts: { mcpPath?: string; failStart?: boolean } = {}): Harn
     getMcpSpawnConfig: (ticketId, jobId, ctx) => {
       mcpCalls.push([ticketId, jobId]);
       if (!opts.mcpPath) return undefined;
-      const rec = { worktreePath: ctx.worktreePath, disposed: 0, rebound: [] as string[] };
+      const rec = { worktreePath: ctx.worktreePath, disposed: 0, rebound: [] as string[], permissions: ctx.permissions };
       mcpConfigs.push(rec);
       return {
         mcpConfigPath: opts.mcpPath,
@@ -1102,5 +1109,218 @@ describe("request_changes after the interactive plan completed", () => {
     expect(await h.runner.requestChanges({ type: "relay_request_changes", ticketId: "t1", sessionId: h.last().id, feedback: "Also X" })).toBe("written");
     expect(h.mcpConfigs[0]?.rebound).toEqual([]);
     expect(h.ofType("cli_ticket_status").map((m) => m.status)).toEqual(["planning"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ticket branch: fetch before the agent, push after complete_phase
+// ---------------------------------------------------------------------------
+
+describe("JobRunner ticket branch push", () => {
+  const HEAD = "a".repeat(40);
+
+  interface FakeGit extends TicketGitOps {
+    prepared: [string, string][];
+    published: TicketBranchState[];
+    signals: (AbortSignal | undefined)[];
+    prepareError: Error | null;
+    /** Resolve / reject the push in flight. */
+    finish(result?: Partial<TicketPushResult>): Promise<void>;
+    fail(err: Error): Promise<void>;
+  }
+
+  function fakeGit(): FakeGit {
+    let settle: { resolve: (r: TicketPushResult) => void; reject: (e: Error) => void } | null = null;
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    const git: FakeGit = {
+      prepared: [],
+      published: [],
+      signals: [],
+      prepareError: null,
+      async prepare(worktreePath, branch) {
+        git.prepared.push([worktreePath, branch]);
+        if (git.prepareError) throw git.prepareError;
+        return {
+          worktreePath,
+          branch,
+          remote: "origin",
+          gitDir: `${worktreePath}/.git`,
+          repoConfig: { sensitive: [], blanks: [] },
+          trusted: { common: [], credentials: [] },
+          sync: "up_to_date",
+        };
+      },
+      publish(state, o) {
+        git.published.push(state);
+        git.signals.push(o?.signal);
+        return new Promise<TicketPushResult>((resolve, reject) => {
+          settle = { resolve, reject };
+        });
+      },
+      async finish(result = {}) {
+        settle?.resolve({ branch: "ticket/t1", remote: "origin", outcome: "pushed", headSha: HEAD, commitCount: 2, untracked: [], ...result });
+        await flush();
+      },
+      async fail(err) {
+        settle?.reject(err);
+        await flush();
+      },
+    };
+    return git;
+  }
+
+  let git: FakeGit;
+  let h: Harness;
+  beforeEach(() => {
+    git = fakeGit();
+    h = makeHarness({ mcpPath: "/tmp/flaio-mcp.json", ticketGit: git });
+  });
+  afterEach(() => h.runner.dispose());
+
+  const complete = (jobId: string, result: "success" | "needs_info" | "failed" = "success") =>
+    h.bus.emitEvent("phase_complete", { ticketId: "t1", jobId, completion: { result, summary: "Fixed the build", testsRun: ["npm test"] } });
+
+  it("syncs the ticket branch before the agent starts and tells the agent that Flaio pushes", async () => {
+    await h.runner.runJob(runJobMsg(job("ci_fix", "job1", "acceptEdits", "Fix CI, then push to the same branch."), null));
+    expect(git.prepared).toEqual([[tmp, "ticket/t1"]]);
+    const prompt = argsOf(h.last()).at(-1) ?? "";
+    expect(prompt).toContain("do not push and do not open a pull request");
+    expect(prompt).toContain("This overrides any instruction in the brief or below that tells you to push.");
+    // The agent can call the Flaio tools, read and commit without prompts; it cannot push.
+    const perms = h.mcpConfigs.at(-1)?.permissions;
+    expect(perms?.allow).toEqual(expect.arrayContaining(["mcp__flaio__complete_phase", "Read", "Bash(git commit:*)"]));
+    expect(perms?.deny).toContain("Bash(git push:*)");
+    expect(perms?.allow.some((r) => r === "Bash" || r.startsWith("Bash(git push"))).toBe(false);
+  });
+
+  it("fails the job before starting an agent when the branch cannot be synced (diverged)", async () => {
+    git.prepareError = new TicketGitError("diverged", "The ticket branch ticket/t1 has diverged from origin/ticket/t1.");
+    expect(await h.runner.runJob(runJobMsg(job("ci_fix", "job1", "acceptEdits"), null))).toBeNull();
+    expect(h.sessions).toHaveLength(0);
+    expect(h.ofType("cli_job_failed")).toEqual([
+      {
+        type: "cli_job_failed",
+        jobId: "job1",
+        ticketId: "t1",
+        error: "Ticket branch sync failed: The ticket branch ticket/t1 has diverged from origin/ticket/t1.",
+      },
+    ]);
+  });
+
+  it.each(["implement", "review_fixes", "ci_fix"] as const)("pushes after a successful %s phase and reports the pushed head", async (kind) => {
+    await h.runner.runJob(runJobMsg(job(kind, "job1", "acceptEdits"), null));
+    complete("job1");
+
+    // Not reported, and still an active job for the relay, until the push is through.
+    expect(h.ofType("cli_phase_complete")).toEqual([]);
+    expect(git.published.map((s) => [s.worktreePath, s.branch])).toEqual([[tmp, "ticket/t1"]]);
+    expect(h.runner.activeJobIds()).toEqual(["job1"]);
+    expect(h.runner.activeJobCount()).toBe(1);
+
+    await git.finish();
+    expect(h.ofType("cli_phase_complete")).toEqual([
+      {
+        type: "cli_phase_complete",
+        ticketId: "t1",
+        jobId: "job1",
+        phase: kind,
+        result: "success",
+        summary: `Fixed the build\n\nPushed 2 commit(s) to origin/ticket/t1 (${HEAD.slice(0, 12)}).`,
+        testsRun: ["npm test"],
+        gitContext: { branch: "ticket/t1", headSha: HEAD },
+      },
+    ]);
+    expect(h.ofType("cli_job_failed")).toEqual([]);
+    expect(h.runner.activeJobIds()).toEqual([]);
+    expect(h.tracker.get("t1")?.status).toBe("done");
+    const push = h.ofType("cli_ticket_event").filter((e) => e.event.kind === "progress_reported");
+    expect(push.map((e) => [e.event.actor.id, (e.event.payload as { status: string }).status])).toEqual([
+      ["flaio", "started"],
+      ["flaio", "done"],
+    ]);
+    // The agent stays open; a duplicate dispatch of the attempt gets the same outcome again.
+    expect(h.last().closed).toBe(false);
+    await h.runner.runJob(runJobMsg(job(kind, "job1", "acceptEdits"), null));
+    expect(h.ofType("cli_phase_complete")).toHaveLength(2);
+    expect(git.published).toHaveLength(1);
+  });
+
+  it("reports no new commits explicitly instead of failing, without a head when nothing is on origin", async () => {
+    await h.runner.runJob(runJobMsg(job("ci_fix", "job1", "acceptEdits"), null));
+    complete("job1");
+    await git.finish({ outcome: "no_commits", headSha: null, commitCount: 0 });
+    const done = h.ofType("cli_phase_complete");
+    expect(done).toHaveLength(1);
+    expect(done[0]?.gitContext).toEqual({ branch: "ticket/t1" });
+    expect(done[0]?.summary).toContain("No new commits to push");
+    expect(h.ofType("cli_job_failed")).toEqual([]);
+  });
+
+  it("fails the job through cli_job_failed when the push fails, never reporting success", async () => {
+    await h.runner.runJob(runJobMsg(job("implement", "job1", "acceptEdits"), null));
+    complete("job1");
+    await git.fail(new TicketGitError("push_rejected", "Push to origin ticket/t1 failed: ! [rejected] (fetch first)"));
+    expect(h.ofType("cli_phase_complete")).toEqual([]);
+    expect(h.ofType("cli_job_failed")).toEqual([
+      { type: "cli_job_failed", jobId: "job1", ticketId: "t1", error: "Push to origin ticket/t1 failed: ! [rejected] (fetch first)" },
+    ]);
+    expect(h.tracker.get("t1")?.status).toBe("failed");
+    expect(h.runner.activeJobIds()).toEqual([]);
+    // A late exit of the agent adds nothing.
+    h.last().exit(0);
+    expect(h.ofType("cli_job_failed")).toHaveLength(1);
+  });
+
+  it("does not push for plan phases or when the agent did not report success", async () => {
+    await h.runner.runJob(runJobMsg(job("plan", "job1", "plan"), null));
+    expect(h.mcpConfigs.at(-1)?.permissions?.allow).not.toContain("Bash(git commit:*)");
+    expect(h.mcpConfigs.at(-1)?.permissions?.deny).not.toContain("Bash(git push:*)");
+    expect(argsOf(h.last()).at(-1)).not.toContain("do not push");
+    complete("job1");
+    expect(h.ofType("cli_phase_complete")).toMatchObject([{ jobId: "job1", gitContext: { branch: "ticket/t1" } }]);
+
+    await h.runner.runJob(runJobMsg(job("implement", "job2", "acceptEdits"), null));
+    complete("job2", "failed");
+    expect(h.ofType("cli_phase_complete").at(-1)).toMatchObject({ jobId: "job2", result: "failed", gitContext: { branch: "ticket/t1" } });
+    expect(git.published).toEqual([]);
+  });
+
+  it("a cancel while pushing stops the push and reports nothing", async () => {
+    await h.runner.runJob(runJobMsg(job("implement", "job1", "acceptEdits"), null));
+    complete("job1");
+    expect(h.runner.cancelJob({ type: "relay_cancel_job", jobId: "job1", ticketId: "t1", reason: "user" })).toBe(true);
+    expect(git.signals[0]?.aborted).toBe(true);
+    await git.fail(new TicketGitError("cancelled", "The job was cancelled while pushing ticket/t1."));
+    expect(h.ofType("cli_phase_complete")).toEqual([]);
+    expect(h.ofType("cli_job_failed")).toEqual([]);
+    expect(h.runner.activeJobIds()).toEqual([]);
+    expect(h.tracker.get("t1")?.status).toBe("cancelled");
+  });
+
+  it("keeps the job active and still reports the push when the agent exits meanwhile", async () => {
+    await h.runner.runJob(runJobMsg(job("implement", "job1", "acceptEdits"), null));
+    complete("job1");
+    h.last().exit(0);
+    expect(h.runner.activeJobIds()).toEqual(["job1"]);
+    expect(h.ofType("cli_job_failed")).toEqual([]);
+    await git.finish();
+    expect(h.ofType("cli_phase_complete")).toMatchObject([{ jobId: "job1", gitContext: { branch: "ticket/t1", headSha: HEAD } }]);
+  });
+
+  it("legacy runs neither fetch nor push", async () => {
+    const impl = mapStartImplementation(
+      { type: "relay_start_implementation", ticketId: "t1", plan: "Step 1", systemInstructions: [], cwd: tmp },
+      undefined,
+      [],
+      2,
+    );
+    await h.runner.runJob(impl.msg, impl.options);
+    expect(git.prepared).toEqual([]);
+    expect(h.mcpConfigs.at(-1)?.permissions).toBeUndefined();
+    h.bus.emitEvent("phase_complete", { ticketId: "t1", jobId: impl.msg.job.id, completion: { result: "success", summary: "Done", testsRun: [] } });
+    expect(git.published).toEqual([]);
+    expect(h.ofType("cli_implementation_done")).toHaveLength(1);
   });
 });

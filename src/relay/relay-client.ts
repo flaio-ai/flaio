@@ -30,6 +30,7 @@ import { appStore, getSessionInstance } from "../store/app-store.js";
 import { settingsStore } from "../store/settings-store.js";
 import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
 import { JobRunner } from "./jobs/job-runner.js";
+import { flaioTicketGit } from "./jobs/ticket-git.js";
 import { buildRunnerRegisterMsg } from "./runner-info.js";
 import { cleanupTickets, DAY_MS } from "./ticket-cleanup.js";
 import type { McpSpawnConfigProvider, TicketWorkspaceWriter } from "./jobs/job-seams.js";
@@ -1031,6 +1032,8 @@ export class RelayClient extends EventEmitter {
       },
       tracker: ticketTracker,
       idleTimeoutMs: () => settingsStore.getState().config.agents.ticketIdleTimeoutMs,
+      // The agent commits, Flaio pushes: sync the ticket branch before a job, push it after.
+      ticketGit: flaioTicketGit,
     });
   }
 

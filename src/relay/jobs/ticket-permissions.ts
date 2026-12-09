@@ -1,0 +1,64 @@
+// ---------------------------------------------------------------------------
+// Permission rules for ticket job agents (Claude Code `permissions.allow` /
+// `permissions.deny`, written into the job's --settings file).
+//
+// A ticket agent runs interactively in the job's permission mode. Without
+// rules every Flaio MCP call, every read outside the worktree and every git
+// command raises a prompt, and a job nobody answers goes `stuck` after the
+// idle timeout. The allow-list covers only what every ticket job needs:
+//
+//   - the Flaio MCP tools of the ticket toolset;
+//   - read / search tools (Flaio's own state and credential stores stay denied);
+//   - git commands that only read, and for code-changing jobs `git add` /
+//     `git commit`.
+//
+// Deliberately not allowed (they still prompt): any other shell command
+// (tests, builds, package managers), network tools, and editing outside what
+// the permission mode grants. `git push` is denied when Flaio pushes the
+// branch itself: the agent commits, Flaio pushes.
+//
+// Pull request jobs do not use this file (see prAgentPermissions).
+// ---------------------------------------------------------------------------
+
+import type { AgentPermissionMode, JobKind } from "../../contracts/agent-loop.js";
+import { FLAIO_MCP_TOOLSETS } from "../../contracts/mcp-tools.js";
+import { isPlanKind } from "./job-prompts.js";
+import { mcpToolName, SECRET_PATH_DENY } from "./pr-job-prompts.js";
+
+const READ_TOOLS = ["Read", "Glob", "Grep"];
+
+/** git subcommands that only read the repository. */
+const GIT_READ_COMMANDS = ["status", "diff", "log", "show", "blame", "ls-files", "rev-parse", "branch --show-current"];
+/** git subcommands a code-changing job needs to record its work. */
+const GIT_COMMIT_COMMANDS = ["add", "commit"];
+/** The agent never pushes when Flaio does (prefix forms of `git push`). */
+const GIT_PUSH_DENY = ["Bash(git push:*)"];
+
+function bashRule(command: string): string {
+  return `Bash(git ${command}:*)`;
+}
+
+export interface TicketAgentPermissions {
+  allow: string[];
+  deny: string[];
+}
+
+/** True for jobs whose agent changes code (and therefore commits). */
+export function isCodeChangingJob(job: { kind: JobKind; permissionMode: AgentPermissionMode }): boolean {
+  if (isPlanKind(job.kind)) return false;
+  // answer_resume continues the phase that asked: read-only when that was a plan phase.
+  return job.permissionMode !== "plan";
+}
+
+/** Permission rules for the agent of a ticket job. */
+export function ticketAgentPermissions(
+  job: { kind: JobKind; permissionMode: AgentPermissionMode },
+  opts: { flaioPushes?: boolean } = {},
+): TicketAgentPermissions {
+  const mcp = FLAIO_MCP_TOOLSETS.ticket.map(mcpToolName);
+  const git = [...GIT_READ_COMMANDS, ...(isCodeChangingJob(job) ? GIT_COMMIT_COMMANDS : [])].map(bashRule);
+  return {
+    allow: [...mcp, ...READ_TOOLS, ...git],
+    deny: [...SECRET_PATH_DENY, ...(opts.flaioPushes ? GIT_PUSH_DENY : [])],
+  };
+}
