@@ -1,4 +1,4 @@
-import { monitorEventLoopDelay } from "node:perf_hooks";
+import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { trackCliEvent } from "./posthog.js";
 import { captureException } from "./sentry.js";
 
@@ -31,6 +31,12 @@ export function startResourceMonitor(): void {
   eventLoopHistogram.enable();
 
   sampleTimer = setInterval(() => {
+    // Node never evicts user-timing entries. Nothing in the CLI reads them, so
+    // drop whatever a dependency recorded (React's development build adds one
+    // per component render) before it can accumulate.
+    performance.clearMeasures();
+    performance.clearMarks();
+
     const mem = process.memoryUsage();
     const cpu = process.cpuUsage(lastCpuUsage);
     lastCpuUsage = process.cpuUsage();

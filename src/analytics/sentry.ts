@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/node";
 import { settingsStore } from "../store/settings-store.js";
 import { trackCliEvent } from "./posthog.js";
+import { originalNodeEnv } from "../node-env.js";
 
 const SENTRY_DSN =
   "https://7c3de148f81b5fe42bc502f155e57014@o4511000120393728.ingest.de.sentry.io/4511000599789648";
@@ -18,7 +19,9 @@ export function initSentry(): void {
   // accumulates memory indefinitely. Use dev:debug-heap for profiling.
   Sentry.init({
     dsn: SENTRY_DSN,
-    environment: process.env.NODE_ENV ?? "production",
+    // The entry point forces NODE_ENV while React loads, so report the value
+    // the user's environment actually had.
+    environment: originalNodeEnv ?? "production",
     tracesSampleRate: 1.0,
     beforeSend(event) {
       const mem = process.memoryUsage();

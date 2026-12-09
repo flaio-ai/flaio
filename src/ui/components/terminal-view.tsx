@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Box, Text } from "ink";
-import type { ScreenContent, SpanLine, Span } from "../../terminal/screen-buffer.js";
+import { Box, Text, Transform } from "ink";
+import type { ScreenContent, SpanLine } from "../../terminal/screen-buffer.js";
+import { spanLineToAnsi } from "../../terminal/span-ansi.js";
 import type { AgentSession } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
 import { useSpinner } from "../hooks/use-spinner.js";
@@ -12,70 +13,52 @@ interface TerminalViewProps {
   height: number;
 }
 
-// Default terminal colors for inverse rendering — when inverse is set
-// but fg/bg are undefined, we need real values so the swap is visible
-const DEFAULT_FG = "white";
-const DEFAULT_BG = "black";
+// Ink measures every <Text> node's content and caches the result in a
+// module-level Map it never evicts, so rendering terminal output as <Text>
+// children leaks one entry per distinct string ever shown. Each row therefore
+// renders this one constant string, and <Transform> swaps in the real,
+// ANSI-styled content after layout — which never reaches that cache.
+const ROW_PLACEHOLDER = " ";
 
-function renderSpan(span: Span, key: number): React.ReactElement | null {
-  if (span.text === "") return null;
-
-  let fg = span.fg;
-  let bg = span.bg;
-
-  if (span.inverse) {
-    // Swap fg/bg, substituting defaults so the inverse is actually visible
-    const realFg = fg ?? DEFAULT_FG;
-    const realBg = bg ?? DEFAULT_BG;
-    fg = realBg;
-    bg = realFg;
+/**
+ * The screen buffer builds fresh span arrays on every flush, so compare rows by
+ * value — otherwise every row would re-render on every frame.
+ */
+function linesEqual(a: SpanLine, b: SpanLine): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (!x || !y) return false;
+    if (
+      x.text !== y.text ||
+      x.fg !== y.fg ||
+      x.bg !== y.bg ||
+      x.bold !== y.bold ||
+      x.italic !== y.italic ||
+      x.underline !== y.underline ||
+      x.dim !== y.dim ||
+      x.inverse !== y.inverse ||
+      x.strikethrough !== y.strikethrough
+    ) {
+      return false;
+    }
   }
-
-  return (
-    <Text
-      key={key}
-      color={fg}
-      backgroundColor={bg}
-      bold={span.bold}
-      italic={span.italic}
-      underline={span.underline}
-      dimColor={span.dim}
-      strikethrough={span.strikethrough}
-    >
-      {span.text}
-    </Text>
-  );
+  return true;
 }
 
-const TerminalLine = React.memo(function TerminalLine({
-  line,
-}: {
-  line: SpanLine;
-}): React.ReactElement {
-  return (
-    <Box flexDirection="row" height={1}>
-      {line.length === 0 ? (
-        <Text> </Text>
-      ) : (
-        line.map((span, i) => renderSpan(span, i))
-      )}
-    </Box>
-  );
-});
-
-/** Build a stable cache key for a SpanLine so React.memo can skip unchanged rows. */
-function lineKey(line: SpanLine): string {
-  if (line.length === 0) return "empty";
-  let k = "";
-  for (const span of line) {
-    k += span.text;
-    if (span.bold) k += "B";
-    if (span.fg) k += span.fg;
-    if (span.bg) k += span.bg;
-    k += "|";
-  }
-  return k;
-}
+const TerminalLine = React.memo(
+  function TerminalLine({ line, width }: { line: SpanLine; width: number }): React.ReactElement {
+    const ansi = spanLineToAnsi(line, width);
+    return (
+      <Box flexDirection="row" height={1}>
+        <Transform transform={() => ansi}>{ROW_PLACEHOLDER}</Transform>
+      </Box>
+    );
+  },
+  (prev, next) => prev.width === next.width && linesEqual(prev.line, next.line),
+);
 
 /** Spinner overlay shown while a session is booting up. */
 function StartingOverlay({
@@ -186,7 +169,9 @@ export function TerminalView({
         </Box>
       )}
       {paddedLines.map((line, i) => (
-        <TerminalLine key={`${i}:${lineKey(line)}`} line={line} />
+        // Key by row index so a changed line updates in place. Keying by
+        // content remounted the whole row (and its Yoga nodes) on every change.
+        <TerminalLine key={i} line={line} width={width} />
       ))}
     </Box>
   );
