@@ -138,7 +138,7 @@ export class AgentSession extends EventEmitter {
       }
     });
 
-    this.pty.on("exit", (code) => {
+    this.pty.on("exit", (code, signal) => {
       this.stopStatusChecking();
 
       // End session span and track exit
@@ -153,7 +153,7 @@ export class AgentSession extends EventEmitter {
       this._detailedStatus = { state: "exited" };
       this._currentTool = undefined;
       this.emit("detailed_status", this._detailedStatus, undefined);
-      this.emit("exit", code);
+      this.emit("exit", code, signal);
     });
 
     this.screenBuffer.onChange((content) => {

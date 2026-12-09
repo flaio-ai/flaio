@@ -32,6 +32,7 @@ import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
 import { JobRunner } from "./jobs/job-runner.js";
 import { flaioTicketGit } from "./jobs/ticket-git.js";
 import { buildRunnerRegisterMsg } from "./runner-info.js";
+import { startSessionSummaries } from "./session-summary.js";
 import { cleanupTickets, DAY_MS } from "./ticket-cleanup.js";
 import type { McpSpawnConfigProvider, TicketWorkspaceWriter } from "./jobs/job-seams.js";
 import {
@@ -1023,7 +1024,7 @@ export class RelayClient extends EventEmitter {
       getDriver: (name) => getDriver(name),
       // Print-mode runs: minimal scrollback (raw output is captured separately)
       createSession: (driverName, cwd, { print }) =>
-        appStore.getState().createSession(driverName, cwd, undefined, undefined, print ? 1 : undefined),
+        appStore.getState().createSession(driverName, cwd, undefined, undefined, print ? 1 : undefined, "job"),
       getSession: (sessionId) => getSessionInstance(sessionId),
       closeSession: (sessionId) => appStore.getState().closeSession(sessionId),
       announceSession: (session, meta) => {
@@ -1267,6 +1268,9 @@ export class RelayClient extends EventEmitter {
     for (const s of appStore.getState().sessions) {
       await this.trackSession(s.id);
     }
+
+    // Before the subscription below, so a summary leaves ahead of cli_unregister_session.
+    startSessionSummaries((msg) => this.send(msg));
 
     this.storeUnsub = appStore.subscribe((state, prevState) => {
       // Skip if session list reference unchanged (status/metadata-only updates)

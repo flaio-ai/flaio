@@ -4,6 +4,7 @@ import { getDriver } from "../agents/agent-registry.js";
 import { AgentDetector, type DetectedAgent } from "../agents/agent-detector.js";
 import type { AgentStatus } from "../agents/drivers/base-driver.js";
 import type { DetailedStatus } from "../agents/sideband/status-resolver.js";
+import type { SessionStarter } from "../contracts/supervisor.js";
 
 export interface SessionState {
   id: string;
@@ -33,6 +34,12 @@ export interface SessionState {
   totalLinesRemoved?: number;
   /** Process exit code (0 = clean, non-zero = error/crash) */
   exitCode?: number;
+  /** Signal that killed the process, when it did not exit on its own */
+  exitSignal?: number;
+  /** What started the session (absent = the user) */
+  startedBy?: SessionStarter;
+  /** epoch ms the session was created */
+  startedAt?: number;
 }
 
 export interface AppState {
@@ -42,7 +49,7 @@ export interface AppState {
   detectedAgents: DetectedAgent[];
 
   // Actions
-  createSession: (driverName: string, cwd: string, cols?: number, rows?: number, scrollback?: number) => AgentSession | null;
+  createSession: (driverName: string, cwd: string, cols?: number, rows?: number, scrollback?: number, startedBy?: SessionStarter) => AgentSession | null;
   closeSession: (sessionId: string) => void;
   switchSession: (sessionId: string) => void;
   nextSession: () => void;
@@ -82,7 +89,7 @@ export const appStore = createStore<AppState>((set, get) => ({
   sidebarVisible: true,
   detectedAgents: [],
 
-  createSession: (driverName: string, cwd: string, cols?: number, rows?: number, scrollback?: number): AgentSession | null => {
+  createSession: (driverName: string, cwd: string, cols?: number, rows?: number, scrollback?: number, startedBy: SessionStarter = "user"): AgentSession | null => {
     const driver = getDriver(driverName);
     if (!driver) return null;
 
@@ -108,11 +115,11 @@ export const appStore = createStore<AppState>((set, get) => ({
       });
     });
 
-    session.on("exit", (code?: number) => {
+    session.on("exit", (code?: number, signal?: number) => {
       // Store the exit code before closing
       set((prev) => ({
         sessions: prev.sessions.map((s) =>
-          s.id === session.id ? { ...s, exitCode: code } : s,
+          s.id === session.id ? { ...s, exitCode: code, exitSignal: signal || undefined } : s,
         ),
       }));
       get().closeSession(session.id);
@@ -124,6 +131,8 @@ export const appStore = createStore<AppState>((set, get) => ({
       displayName: driver.displayName,
       cwd,
       status: "idle",
+      startedBy,
+      startedAt: Date.now(),
     };
 
     const prevActiveId = get().activeSessionId;
@@ -313,10 +322,10 @@ export const appStore = createStore<AppState>((set, get) => ({
     });
 
     // Auto-close adopted sessions after a brief delay so user can see final output
-    session.on("exit", (code?: number) => {
+    session.on("exit", (code?: number, signal?: number) => {
       set((prev) => ({
         sessions: prev.sessions.map((s) =>
-          s.id === session.id ? { ...s, exitCode: code } : s,
+          s.id === session.id ? { ...s, exitCode: code, exitSignal: signal || undefined } : s,
         ),
       }));
       get().updateSessionStatus(session.id, "exited");
@@ -331,6 +340,8 @@ export const appStore = createStore<AppState>((set, get) => ({
       displayName: driver.displayName,
       cwd,
       status: "starting",
+      startedBy: "user",
+      startedAt: Date.now(),
     };
 
     const prevActiveId = get().activeSessionId;

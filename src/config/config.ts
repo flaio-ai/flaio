@@ -25,6 +25,7 @@ const RelayConfigSchema = z.object({
   e2eEncryption: z.boolean().default(DEFAULTS.relay.e2eEncryption),
   relayUrl: z.string().default(DEFAULTS.relay.relayUrl),
   authUrl: z.string().default(DEFAULTS.relay.authUrl),
+  sendSessionSummaries: z.boolean().default(DEFAULTS.relay.sendSessionSummaries),
 });
 
 const WorktreeConfigSchema = z.object({

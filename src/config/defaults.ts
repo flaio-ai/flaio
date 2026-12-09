@@ -27,5 +27,7 @@ export const DEFAULTS = {
     e2eEncryption: true,
     relayUrl: "wss://api.flaio.ai",
     authUrl: "https://flaio.ai/auth/cli",
+    /** Send a content-free summary (cli_session_summary) when a session in an organisation's repository ends. */
+    sendSessionSummaries: true,
   },
 } as const;
