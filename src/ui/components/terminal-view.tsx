@@ -47,35 +47,48 @@ function renderSpan(span: Span, key: number): React.ReactElement | null {
   );
 }
 
-const TerminalLine = React.memo(function TerminalLine({
-  line,
-}: {
-  line: SpanLine;
-}): React.ReactElement {
-  return (
-    <Box flexDirection="row" height={1}>
-      {line.length === 0 ? (
-        <Text> </Text>
-      ) : (
-        line.map((span, i) => renderSpan(span, i))
-      )}
-    </Box>
-  );
-});
-
-/** Build a stable cache key for a SpanLine so React.memo can skip unchanged rows. */
-function lineKey(line: SpanLine): string {
-  if (line.length === 0) return "empty";
-  let k = "";
-  for (const span of line) {
-    k += span.text;
-    if (span.bold) k += "B";
-    if (span.fg) k += span.fg;
-    if (span.bg) k += span.bg;
-    k += "|";
+/**
+ * The screen buffer builds fresh span arrays on every flush, so compare rows by
+ * value — otherwise every row would re-render on every frame.
+ */
+function linesEqual(a: SpanLine, b: SpanLine): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (!x || !y) return false;
+    if (
+      x.text !== y.text ||
+      x.fg !== y.fg ||
+      x.bg !== y.bg ||
+      x.bold !== y.bold ||
+      x.italic !== y.italic ||
+      x.underline !== y.underline ||
+      x.dim !== y.dim ||
+      x.inverse !== y.inverse ||
+      x.strikethrough !== y.strikethrough
+    ) {
+      return false;
+    }
   }
-  return k;
+  return true;
 }
+
+const TerminalLine = React.memo(
+  function TerminalLine({ line }: { line: SpanLine }): React.ReactElement {
+    return (
+      <Box flexDirection="row" height={1}>
+        {line.length === 0 ? (
+          <Text> </Text>
+        ) : (
+          line.map((span, i) => renderSpan(span, i))
+        )}
+      </Box>
+    );
+  },
+  (prev, next) => linesEqual(prev.line, next.line),
+);
 
 /** Spinner overlay shown while a session is booting up. */
 function StartingOverlay({
@@ -186,7 +199,9 @@ export function TerminalView({
         </Box>
       )}
       {paddedLines.map((line, i) => (
-        <TerminalLine key={`${i}:${lineKey(line)}`} line={line} />
+        // Key by row index so a changed line updates in place. Keying by
+        // content remounted the whole row (and its Yoga nodes) on every change.
+        <TerminalLine key={i} line={line} />
       ))}
     </Box>
   );
