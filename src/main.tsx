@@ -30,6 +30,7 @@ import {
 import { parseSettingValue, setNestedValue, checkLatestVersion } from "./cli-utils.js";
 import { listTickets, getTicket, updateTicket } from "./api/ticket-client.js";
 import { appStore } from "./store/app-store.js";
+import { getAllDrivers } from "./agents/agent-registry.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf-8"));
@@ -508,7 +509,7 @@ ticketsCmd
   .option("--column <column>", "Move to column")
   .option("--plan <plan>", "Set plan text")
   .option("--cwd <path>", "Set working directory")
-  .option("--agent <agent>", "Set agent driver (claude, gemini)")
+  .option("--agent <agent>", `Set agent driver (${getAllDrivers().map((d) => d.name).join(", ")})`)
   .option("--model <model>", "Set model")
   .option("--implementation-details <details>", "Set implementation details")
   .option("--json", "Output updated ticket as JSON")

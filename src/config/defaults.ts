@@ -18,12 +18,19 @@ export const DEFAULTS = {
       pollInterval: 2000,
       timeout: 300000,
     },
-    discord: {
-      timeout: 300000,
-    },
-    telegram: {
-      timeout: 300000,
-    },
+  },
+  orchestrator: {
+    enabled: false,
+    driver: "claude",
+    allowedDirs: [] as readonly string[],
+    wakeOn: [
+      "session_waiting_input",
+      "session_waiting_permission",
+      "session_exited",
+      "session_stuck",
+      "phase_complete",
+    ] as readonly string[],
+    dailyWakeLimit: 50,
   },
   relay: {
     enabled: false,
@@ -33,5 +40,7 @@ export const DEFAULTS = {
     e2eEncryption: true,
     relayUrl: "wss://api.flaio.ai",
     authUrl: "https://flaio.ai/auth/cli",
+    /** Send a content-free summary (cli_session_summary) when a session in an organisation's repository ends. */
+    sendSessionSummaries: true,
   },
 } as const;

@@ -9,7 +9,7 @@ export interface SettingsState {
   save: () => void;
   update: (patch: Partial<AppConfig>) => void;
   updateConnector: (
-    name: "slack" | "discord" | "telegram",
+    name: "slack",
     patch: Record<string, unknown>,
   ) => void;
   updateUi: (patch: Record<string, unknown>) => void;

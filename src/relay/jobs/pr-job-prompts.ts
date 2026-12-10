@@ -29,7 +29,7 @@ const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
 /** Never available to a PR agent, whatever the user's or the repo's settings say. */
 const ALWAYS_DENIED = ["Bash", "WebFetch", "WebSearch", "Task"];
 /** Flaio's own state (relay token, tickets.json, settings) stays unreadable even if a driver ignores the cwd confinement. */
-const SECRET_PATH_DENY = [
+export const SECRET_PATH_DENY = [
   "Read(~/.config/flaio/**)",
   "Read(~/.config/agent-manager/**)",
   "Read(~/.ssh/**)",
