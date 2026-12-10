@@ -10,6 +10,7 @@
 
 import { isSafeAgentArg, type AgentStatus, type BaseDriver } from "../agents/drivers/base-driver.js";
 import type { HandoffNote } from "../contracts/handoff.js";
+import type { SessionStarter } from "../contracts/supervisor.js";
 import { buildHandoffBrief, buildHandoffSpawn, type HandoffSpawn } from "./brief.js";
 import {
   buildHandoffNote,
@@ -74,6 +75,8 @@ export interface HandoffOptions {
   signal?: AbortSignal;
   /** How long the source agent gets to write the note. */
   noteTimeoutMs?: number;
+  /** What starts the new session, for its session summary. Default: the user (the TUI dialog). */
+  startedBy?: SessionStarter;
   /** Passed to the note builder (tests shorten the polling). */
   note?: Pick<BuildNoteOptions, "pollMs" | "settleMs" | "submitDelayMs" | "nonce" | "createScreen" | "skipAgent">;
 }
@@ -95,6 +98,8 @@ export interface StartHandoffSession {
   rows: number;
   spawn: HandoffSpawn;
   focus: boolean;
+  /** What starts the session (absent = the user). */
+  startedBy?: SessionStarter;
 }
 
 export interface HandoffDeps {
@@ -267,6 +272,7 @@ export async function runHandoff(
         rows: session.rows,
         spawn: buildHandoffSpawn(brief, model),
         focus: options.focus ?? true,
+        ...(options.startedBy ? { startedBy: options.startedBy } : {}),
       });
     } catch (err) {
       throw new HandoffError("start_failed", err instanceof Error ? err.message : String(err));

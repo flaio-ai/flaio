@@ -6,7 +6,6 @@ import { SettingsPanel } from "./ui/components/settings-panel.js";
 import { HelpModal } from "./ui/components/help-modal.js";
 import { AdoptAgentDialog } from "./ui/components/adopt-agent-dialog.js";
 import { HandoffDialog } from "./handoff/handoff-dialog.js";
-import { registerHandoffTool } from "./handoff/mcp-tool.js";
 import type { DetectedAgent } from "./agents/agent-detector.js";
 import { useTerminalSize } from "./ui/hooks/use-terminal-size.js";
 import { useKeybindings } from "./ui/hooks/use-keybindings.js";
@@ -44,8 +43,6 @@ export function App(): React.ReactElement {
     startAgentDetector();
     return () => stopAgentDetector();
   }, []);
-
-  useEffect(() => registerHandoffTool(), []);
 
   useEffect(() => {
     startConnectors().catch((err) => {

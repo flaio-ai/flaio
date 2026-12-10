@@ -9,6 +9,8 @@ import { PortalServer } from "../portal/portal-server.js";
 import { RelayClient } from "../relay/relay-client.js";
 import { wireTicketIntegrations } from "../relay/jobs/ticket-integration.js";
 import { initTeamMemory } from "../memory/index.js";
+import { wireSessionOutcomes } from "../relay/session-outcomes.js";
+import { startOrchestrator, stopOrchestrator } from "../orchestrator/index.js";
 import { setRelayLoggedIn, clearSessionState } from "../relay/relay-store.js";
 import { installHooks } from "../hooks/install.js";
 import {
@@ -98,8 +100,12 @@ export const relayClient = new RelayClient();
 // Ticket jobs: real ticket workspace (brief/questions) + Flaio MCP server.
 wireTicketIntegrations(relayClient);
 initTeamMemory();
+// A source session a handoff stops reports `handed_off` in its summary.
+wireSessionOutcomes();
 
 let started = false;
+/** The teardown in flight, when stopConnectors() is running. */
+let stopping: Promise<void> | null = null;
 let unsubSettings: (() => void) | null = null;
 let unsubSessions: (() => void) | null = null;
 
@@ -159,6 +165,7 @@ export async function startConnectors(): Promise<void> {
   wireSessionNotifications();
   await syncSlackFromConfig();
   wireConfigReactivity();
+  await startOrchestrator({ postNotification: (n) => connectorManager.postNotification(n) });
 
   // Start relay if enabled and authenticated
   await syncRelayFromConfig();
@@ -168,9 +175,19 @@ export async function startConnectors(): Promise<void> {
 /**
  * Tear down everything cleanly.
  */
-export async function stopConnectors(): Promise<void> {
-  if (!started) return;
+export function stopConnectors(): Promise<void> {
+  // The app's unmount and the exit path both call this: the second caller
+  // waits for the same teardown instead of returning while it still runs.
+  if (stopping) return stopping;
+  if (!started) return Promise.resolve();
   started = false;
+  stopping = teardownConnectors().finally(() => {
+    stopping = null;
+  });
+  return stopping;
+}
+
+async function teardownConnectors(): Promise<void> {
 
   if (debounceTimer) {
     clearTimeout(debounceTimer);
@@ -203,7 +220,9 @@ export async function stopConnectors(): Promise<void> {
   connectorErrors.clear();
   lastSlackFields = null;
 
-  await relayClient.stop();
+  stopOrchestrator();
+  // The CLI is quitting: sessions still open get their summary first.
+  await relayClient.stop({ shuttingDown: true });
   await portalServer.stop();
   await connectorManager.disconnectAll();
   publishConnectorStatuses();

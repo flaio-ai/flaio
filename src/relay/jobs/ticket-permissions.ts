@@ -9,7 +9,10 @@
 //
 //   - the Flaio MCP tools of the ticket loop (get_ticket_context …
 //     complete_phase). Other tools of the ticket toolset are not pre-allowed
-//     here: they keep the agent's normal permission prompt;
+//     here: they keep the agent's normal permission prompt, with one
+//     exception: search_team_memory, when this Flaio offers it to the agent.
+//     It only reads notes a human approved. propose_memory sends agent-written
+//     text to the platform and stays on the normal prompt;
 //   - read / search tools (Flaio's own state and credential stores stay denied);
 //   - git commands that only read, and for code-changing jobs `git add` /
 //     `git commit`.
@@ -45,6 +48,12 @@ const GIT_COMMIT_COMMANDS = ["add", "commit"];
 /** The agent never pushes when Flaio does (prefix forms of `git push`). */
 const GIT_PUSH_DENY = ["Bash(git push:*)"];
 
+/**
+ * Tools of the ticket toolset from outside the ticket loop that only read, so
+ * a ticket agent may call them without a prompt, when it is offered them.
+ */
+export const TICKET_READ_ONLY_EXTENSION_TOOLS: readonly FlaioMcpToolName[] = ["search_team_memory"];
+
 function bashRule(command: string): string {
   return `Bash(git ${command}:*)`;
 }
@@ -64,9 +73,20 @@ export function isCodeChangingJob(job: { kind: JobKind; permissionMode: AgentPer
 /** Permission rules for the agent of a ticket job. */
 export function ticketAgentPermissions(
   job: { kind: JobKind; permissionMode: AgentPermissionMode },
-  opts: { flaioPushes?: boolean } = {},
+  opts: {
+    flaioPushes?: boolean;
+    /**
+     * The tools this Flaio offers the job's agent (servableTools("ticket")).
+     * Unknown (a runner without the registry, tests): the ticket loop tools only.
+     */
+    offeredTools?: readonly FlaioMcpToolName[];
+  } = {},
 ): TicketAgentPermissions {
-  const mcp = TICKET_LOOP_TOOLS.map(mcpToolName);
+  const offered = opts.offeredTools ?? [];
+  const readOnlyExtras = TICKET_READ_ONLY_EXTENSION_TOOLS.filter(
+    (tool) => offered.includes(tool) && FLAIO_MCP_TOOLSETS.ticket.includes(tool),
+  );
+  const mcp = [...TICKET_LOOP_TOOLS, ...readOnlyExtras].map(mcpToolName);
   const git = [...GIT_READ_COMMANDS, ...(isCodeChangingJob(job) ? GIT_COMMIT_COMMANDS : [])].map(bashRule);
   return {
     allow: [...mcp, ...READ_TOOLS, ...git],

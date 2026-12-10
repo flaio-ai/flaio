@@ -1,5 +1,6 @@
 import { useInput, useApp } from "ink";
 import { appStore } from "../../store/app-store.js";
+import { orchestratorStore } from "../../orchestrator/orchestrator-store.js";
 
 // macOS Option key sends Unicode chars instead of ESC prefix (US English layout)
 // Option+1 through Option+9:
@@ -93,6 +94,12 @@ export function useKeybindings(actions: KeybindingActions): void {
     // Alt+H: Hand off the active session to another agent (ESC prefix or macOS Option+H = ˙)
     if ((key.meta && input === "h") || input === "˙") {
       actions.onHandoff?.();
+      return;
+    }
+
+    // Alt+L: Toggle the orchestrator activity feed (ESC prefix or macOS Option+L = ¬)
+    if ((key.meta && input === "l") || input === "¬") {
+      orchestratorStore.getState().toggleFeed();
       return;
     }
 

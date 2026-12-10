@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type * as Sentry from "@sentry/node";
 import { PtyManager } from "../terminal/pty-manager.js";
@@ -90,7 +91,17 @@ function agentInfoFromHookRaw(raw: Record<string, unknown> | undefined): AgentSe
 }
 
 export class AgentSession extends EventEmitter {
+  /**
+   * Short local id (`session-N`), unique only inside this Flaio process: the
+   * UI, the MCP tools, the portal and relay session registration use it.
+   */
   readonly id: string;
+  /**
+   * Globally unique id of this session, created with it. Used where a session
+   * is recorded outside this process (the session summary sent to the
+   * platform), because `id` starts again at session-1 on every Flaio run.
+   */
+  readonly reportId: string = randomUUID();
   readonly driverName: string;
   readonly cwd: string;
 

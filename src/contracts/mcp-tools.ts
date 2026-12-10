@@ -137,12 +137,17 @@ export const ReadSessionOutput = z.object({
   truncated: z.boolean(),
 });
 
+/** Longest first prompt of start_session: the same bound as text typed with send_to_session. */
+export const START_SESSION_PROMPT_MAX = 16_000;
+/** Longest model id a tool accepts (the platform stores at most this many characters of a model id). */
+export const MODEL_ID_MAX = 200;
+
 export const StartSessionInput = z.object({
   driver: z.string().min(1).max(64),
   cwd: z.string().min(1).max(4096),
   /** First prompt for the agent. */
-  prompt: z.string().min(1).optional(),
-  model: z.string().min(1).optional(),
+  prompt: z.string().min(1).max(START_SESSION_PROMPT_MAX).optional(),
+  model: z.string().min(1).max(MODEL_ID_MAX).optional(),
 });
 export const SessionIdOutput = z.object({ sessionId: z.string() });
 
@@ -198,7 +203,7 @@ export const HandoffSessionInput = z.object({
   sessionId: z.string().min(1),
   /** Driver of the new session. */
   driver: z.string().min(1).max(64),
-  model: z.string().min(1).optional(),
+  model: z.string().min(1).max(MODEL_ID_MAX).optional(),
 });
 
 // ---- Team memory tools -------------------------------------------------------
@@ -276,6 +281,11 @@ export type FlaioMcpCoreToolName = (typeof FLAIO_MCP_CORE_TOOLS)[number];
 
 /** Tools whose handlers are attached at runtime through src/mcp/tool-registry.ts. */
 export type FlaioMcpExtensionToolName = Exclude<FlaioMcpToolName, FlaioMcpCoreToolName>;
+
+/** True for the tools src/mcp handles itself: they work in every process, with or without a Flaio CLI. */
+export function isFlaioMcpCoreTool(tool: FlaioMcpToolName): tool is FlaioMcpCoreToolName {
+  return (FLAIO_MCP_CORE_TOOLS as readonly FlaioMcpToolName[]).includes(tool);
+}
 
 export const FLAIO_MCP_ORCHESTRATOR_TOOLS = [
   "list_sessions",
@@ -355,21 +365,28 @@ export function isTicketBoundToolset(toolset: FlaioMcpToolset | null | undefined
  */
 export const FLAIO_MCP_PENDING_TOOLS: readonly FlaioMcpToolName[] = [
   // Stream D (supervisor): src/orchestrator
-  "list_sessions",
-  "read_session",
-  "start_session",
-  "send_to_session",
-  "stop_session",
   "schedule",
   "list_schedules",
   "cancel_schedule",
-  "notify_user",
 ];
 
-/** The tools of `toolset` an agent is offered today: the toolset minus the pending tools. */
+/**
+ * The most an agent of `toolset` can be offered by this build: the toolset
+ * minus the pending tools. What one `flaio mcp` process really offers is
+ * narrower: only the tools the Flaio CLI it is attached to can serve for the
+ * session (servableTools in src/mcp/tool-registry.ts, passed in
+ * FLAIO_MCP_TOOLS_ENV), and only the core tools when it runs standalone.
+ */
 export function offeredTools(toolset: FlaioMcpToolset | null | undefined): FlaioMcpToolName[] {
   return FLAIO_MCP_TOOLSETS[toolset ?? "ticket"].filter((tool) => !FLAIO_MCP_PENDING_TOOLS.includes(tool));
 }
+
+/**
+ * Env var of the `flaio mcp` process: the comma-separated tools the Flaio CLI
+ * that wrote the MCP config can serve for this session. Written next to the
+ * session token; without both, the process offers the core tools only.
+ */
+export const FLAIO_MCP_TOOLS_ENV = "FLAIO_MCP_TOOLS";
 
 /** True when `tool` belongs to `toolset` (no toolset = the ticket tools, the pre-PR behaviour). */
 export function toolsetAllows(toolset: FlaioMcpToolset | null | undefined, tool: FlaioMcpToolName): boolean {
