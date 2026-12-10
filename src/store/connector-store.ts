@@ -10,6 +10,7 @@ import { RelayClient } from "../relay/relay-client.js";
 import { wireTicketIntegrations } from "../relay/jobs/ticket-integration.js";
 import { initTeamMemory } from "../memory/index.js";
 import { wireSessionOutcomes } from "../relay/session-outcomes.js";
+import { startOrchestrator, stopOrchestrator } from "../orchestrator/index.js";
 import { setRelayLoggedIn, clearSessionState } from "../relay/relay-store.js";
 import { installHooks } from "../hooks/install.js";
 import {
@@ -164,6 +165,7 @@ export async function startConnectors(): Promise<void> {
   wireSessionNotifications();
   await syncSlackFromConfig();
   wireConfigReactivity();
+  await startOrchestrator({ postNotification: (n) => connectorManager.postNotification(n) });
 
   // Start relay if enabled and authenticated
   await syncRelayFromConfig();
@@ -218,6 +220,7 @@ async function teardownConnectors(): Promise<void> {
   connectorErrors.clear();
   lastSlackFields = null;
 
+  stopOrchestrator();
   // The CLI is quitting: sessions still open get their summary first.
   await relayClient.stop({ shuttingDown: true });
   await portalServer.stop();

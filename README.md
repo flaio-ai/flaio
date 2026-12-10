@@ -67,6 +67,10 @@ Slack is the only messaging connector that is wired today.
 
 `flaio portal` connects a second terminal on the same machine to a session of the running app. It mirrors the screen, forwards input and supports scrolling. The main app shows `⇄` in the header while a portal is connected.
 
+### Orchestrator (optional, off by default)
+
+A pinned supervisor session on your own agent CLI that can see your other sessions, start, message and stop them, hand a task to another agent, and notify you. It is woken with one batched prompt when a session starts waiting, exits or stalls. It only starts sessions in directories you allow, never answers another session's permission prompt, and logs everything it does. See [docs/orchestrator.md](docs/orchestrator.md).
+
 ### Tickets and jobs
 
 Jobs come from the Flaio platform over the relay connection. For each ticket job the CLI:
@@ -195,6 +199,7 @@ The `tickets` commands need `flaio login`.
 | `Ctrl+S` | Settings                                      |
 | `Ctrl+B` | Toggle the sidebar                            |
 | `Ctrl+G` | Help (`?` also works when no session is open) |
+| `Alt+L`  | Show or hide the orchestrator activity feed   |
 | `Esc`    | Close a panel or dialog                       |
 
 ### Application
@@ -204,7 +209,7 @@ The `tickets` commands need `flaio login`.
 | `Ctrl+Q` | Quit and close all sessions                            |
 | `Ctrl+C` | Sent to the agent; quits Flaio when no session is open |
 
-On macOS, `Alt` is the Option key. Flaio recognises Option+1 to Option+9, Option+A and Option+H on a US English layout, or set your terminal to send Option as Esc.
+On macOS, `Alt` is the Option key. Flaio recognises Option+1 to Option+9, Option+A, Option+H and Option+L on a US English layout, or set your terminal to send Option as Esc.
 
 ## Slack setup
 
@@ -269,6 +274,13 @@ Settings live in `~/.config/flaio/settings.json` (file mode `0600`) and are vali
   "memory": {
     "enabled": true, // team memory tools and notes for agents
   },
+  "orchestrator": {
+    "enabled": false, // off by default: it spends your tokens. See docs/orchestrator.md
+    "driver": "claude",
+    "allowedDirs": [], // where it may start sessions
+    "wakeOn": ["session_waiting_input", "session_waiting_permission", "session_exited", "session_stuck", "phase_complete"],
+    "dailyWakeLimit": 50,
+  },
 }
 ```
 
@@ -305,8 +317,7 @@ flaio settings set telemetry.crashReports false
 
 Planned, not available today:
 
-- A supervisor agent that coordinates other agents
-- Scheduled runs
+- Scheduled runs and platform events (CI, pull requests) for the orchestrator
 - A dashboard for team leads
 
 Also not available today: Discord and Telegram connectors, and ticket jobs for Codex, Copilot CLI and Gemini CLI.

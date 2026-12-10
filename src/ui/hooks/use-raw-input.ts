@@ -12,7 +12,7 @@ const FOCUS_IN = "\x1b[I";
 const FOCUS_OUT = "\x1b[O";
 
 // macOS Option key produces Unicode chars instead of ESC prefix (US English layout)
-const MAC_OPT_INTERCEPT = new Set(["¡", "™", "£", "¢", "∞", "§", "¶", "•", "ª", "å", "˙"]);
+const MAC_OPT_INTERCEPT = new Set(["¡", "™", "£", "¢", "∞", "§", "¶", "•", "ª", "å", "˙", "¬"]);
 
 /**
  * Forward raw stdin bytes to the active agent's PTY.
@@ -143,6 +143,7 @@ export function useRawInput(
         if (second >= 0x31 && second <= 0x39) return; // Alt+1-9
         if (second === 0x61) return; // Alt+A (adopt)
         if (second === 0x68) return; // Alt+H (handoff)
+        if (second === 0x6c) return; // Alt+L (orchestrator activity feed)
       }
       // macOS Option key Unicode chars (US English layout)
       if (MAC_OPT_INTERCEPT.has(str)) return;

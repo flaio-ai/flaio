@@ -365,15 +365,9 @@ export function isTicketBoundToolset(toolset: FlaioMcpToolset | null | undefined
  */
 export const FLAIO_MCP_PENDING_TOOLS: readonly FlaioMcpToolName[] = [
   // Stream D (supervisor): src/orchestrator
-  "list_sessions",
-  "read_session",
-  "start_session",
-  "send_to_session",
-  "stop_session",
   "schedule",
   "list_schedules",
   "cancel_schedule",
-  "notify_user",
 ];
 
 /**

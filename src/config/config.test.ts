@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseConfig } from "./config.js";
+import { ORCHESTRATOR_EVENT_KINDS } from "../orchestrator/events.js";
 
 // config.ts resolves its paths from os.homedir() at import time, so each test
 // points HOME at a temp dir and imports a fresh copy of the module.
@@ -77,5 +79,110 @@ describe("loadConfig with legacy connector keys", () => {
     expect(saved.connectors.slack.botToken).toBe("xoxb-test");
     expect(saved.ui.sidebarWidth).toBe(31);
     expect(saved.relay.autoConnect).toBe(false);
+  });
+});
+
+/** A settings file as written before the orchestrator existed. */
+const LEGACY_SETTINGS = {
+  ui: { sidebarWidth: 30, narrowBreakpoint: 100, targetFps: 30, showCost: true },
+  connectors: {
+    slack: { enabled: true, botToken: "xoxb-test", channelId: "C1", pollInterval: 2000, timeout: 300000 },
+    discord: { enabled: false, timeout: 300000 },
+    telegram: { enabled: false, timeout: 300000 },
+  },
+  agents: { statusCheckInterval: 1000, detectorInterval: 5000, models: {} },
+  relay: { enabled: true, authToken: "tok", autoConnect: true, defaultShareMode: "read-write", maxReplayBufferKB: 100, e2eEncryption: true },
+  worktree: { planning: false, interactivePlanning: false, implementation: true },
+  telemetry: { enabled: false, crashReports: true },
+};
+
+const ORCHESTRATOR_DEFAULTS = {
+  enabled: false,
+  driver: "claude",
+  allowedDirs: [],
+  wakeOn: ["session_waiting_input", "session_waiting_permission", "session_exited", "session_stuck", "phase_complete"],
+  dailyWakeLimit: 50,
+};
+
+describe("orchestrator config", () => {
+  it("is off by default, with defaults that parse for an empty config", () => {
+    const config = parseConfig({});
+    expect(config.orchestrator).toEqual(ORCHESTRATOR_DEFAULTS);
+    expect(config.orchestrator.model).toBeUndefined();
+  });
+
+  it("wakes on every local event kind by default", () => {
+    expect([...parseConfig({}).orchestrator.wakeOn].sort()).toEqual([...ORCHESTRATOR_EVENT_KINDS].sort());
+  });
+
+  it("a legacy settings file parses unchanged and gets the orchestrator defaults", () => {
+    const config = parseConfig(LEGACY_SETTINGS);
+    expect(config.orchestrator).toEqual(ORCHESTRATOR_DEFAULTS);
+    expect(config.ui.sidebarWidth).toBe(30);
+    expect(config.connectors.slack.botToken).toBe("xoxb-test");
+    expect(config.relay.authToken).toBe("tok");
+    expect(config.telemetry.enabled).toBe(false);
+  });
+
+  it("fills in the fields a partial orchestrator block leaves out", () => {
+    const config = parseConfig({ ...LEGACY_SETTINGS, orchestrator: { enabled: true, allowedDirs: ["~/code"] } });
+    expect(config.orchestrator).toEqual({ ...ORCHESTRATOR_DEFAULTS, enabled: true, allowedDirs: ["~/code"] });
+  });
+
+  it("keeps a full orchestrator block, including kinds this version does not know", () => {
+    const orchestrator = {
+      enabled: true,
+      driver: "codex",
+      model: "gpt-5",
+      allowedDirs: ["/work/a", "/work/b"],
+      wakeOn: ["session_exited", "ci_failed"],
+      dailyWakeLimit: 5,
+    };
+    expect(parseConfig({ orchestrator }).orchestrator).toEqual(orchestrator);
+  });
+
+  it("rejects a negative or fractional wake limit", () => {
+    expect(() => parseConfig({ orchestrator: { dailyWakeLimit: -1 } })).toThrow();
+    expect(() => parseConfig({ orchestrator: { dailyWakeLimit: 1.5 } })).toThrow();
+    expect(parseConfig({ orchestrator: { dailyWakeLimit: 0 } }).orchestrator.dailyWakeLimit).toBe(0);
+  });
+
+  it("does not share default arrays between parses", () => {
+    const a = parseConfig({});
+    a.orchestrator.allowedDirs.push("/x");
+    a.orchestrator.wakeOn.length = 0;
+    expect(parseConfig({}).orchestrator).toEqual(ORCHESTRATOR_DEFAULTS);
+  });
+});
+
+describe("loadConfig with a legacy settings file on disk", () => {
+  const realHome = process.env.HOME;
+  let home: string | null = null;
+
+  afterEach(() => {
+    process.env.HOME = realHome;
+    if (home) fs.rmSync(home, { recursive: true, force: true });
+    home = null;
+    vi.resetModules();
+  });
+
+  it("loads it, keeps its values and leaves the file as it was", async () => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "flaio-config-home-"));
+    const file = path.join(home, ".config", "flaio", "settings.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const text = JSON.stringify(LEGACY_SETTINGS, null, 2) + "\n";
+    fs.writeFileSync(file, text);
+
+    process.env.HOME = home;
+    vi.resetModules();
+    const fresh = await import("./config.js");
+    expect(fresh.getConfigPath()).toBe(file);
+    const config = fresh.loadConfig();
+    expect(config.orchestrator).toEqual(ORCHESTRATOR_DEFAULTS);
+    expect(config.connectors.slack.channelId).toBe("C1");
+    expect(config.ui.showCost).toBe(true);
+    expect(fs.readFileSync(file, "utf-8")).toBe(text);
+    // Loading creates no orchestrator files or playbook.
+    expect(fs.readdirSync(path.dirname(file))).toEqual(["settings.json"]);
   });
 });

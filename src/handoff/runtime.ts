@@ -18,9 +18,10 @@ import {
   type StartHandoffSession,
 } from "./handoff.js";
 
-// The orchestrator session is owned by another module, which tells handoff how
-// to recognise it. Until it does, no session counts as the orchestrator here
-// (the handoff_session tool still refuses to hand off its own caller).
+// The orchestrator session is owned by src/orchestrator, which tells handoff
+// how to recognise it when it starts (startOrchestrator). Until it does, no
+// session counts as the orchestrator here (the handoff_session tool still
+// refuses to hand off its own caller).
 let orchestratorCheck: (sessionId: string) => boolean = () => false;
 
 /** Tell handoff which session is the orchestrator (it is never handed off). Returns a function that restores the previous check. */
@@ -35,7 +36,7 @@ export function setOrchestratorSessionCheck(check: (sessionId: string) => boolea
 async function startSession(request: StartHandoffSession): Promise<string> {
   const store = appStore.getState();
   const previousActive = store.activeSessionId;
-  const session = store.createSession(request.driverName, request.cwd, request.cols, request.rows);
+  const session = store.createSession(request.driverName, request.cwd, request.cols, request.rows, undefined, request.startedBy ?? "user");
   if (!session) throw new Error("driver not found");
   try {
     if (request.spawn.kind === "system_prompt") await session.startTicket(request.spawn.options);
