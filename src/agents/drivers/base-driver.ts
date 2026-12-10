@@ -95,6 +95,24 @@ export const NO_TICKET_CAPABILITIES: TicketCapabilities = Object.freeze({
 });
 
 /**
+ * What a driver's buildSpawnArgs honours for the user's own sessions (no
+ * ticket). Separate from TicketCapabilities: a driver can take an MCP config
+ * for a ticket run and still have no safe way to add one to a user's session
+ * (OpenCode would need the user's whole config home replaced).
+ */
+export interface SessionSpawnCapabilities {
+  /** buildSpawnArgs honours `mcpConfigPath` (and `settingsPath`). */
+  mcpConfig: boolean;
+  /** buildSpawnArgs honours `appendSystemPrompt`. */
+  appendSystemPrompt: boolean;
+}
+
+export const NO_SESSION_SPAWN_CAPABILITIES: SessionSpawnCapabilities = Object.freeze({
+  mcpConfig: false,
+  appendSystemPrompt: false,
+});
+
+/**
  * Values from a job that end up as agent CLI arguments (driver name, model):
  * a conservative character set, never starting with "-" (so they can never be
  * read as a flag). Checked where a job is accepted and again where argv is built.
@@ -124,6 +142,9 @@ export abstract class BaseDriver {
 
   /** Ticket-run capabilities; drivers override what they support. */
   readonly ticketCapabilities: TicketCapabilities = NO_TICKET_CAPABILITIES;
+
+  /** Extras buildSpawnArgs accepts for a session without a ticket; drivers override what they support. */
+  readonly sessionSpawnCapabilities: SessionSpawnCapabilities = NO_SESSION_SPAWN_CAPABILITIES;
 
   /**
    * Provider keys (normally scrubbed from every agent env) that this driver's
@@ -177,6 +198,12 @@ export abstract class BaseDriver {
     mode?: "interactive" | "print";
     allowedTools?: string[];
     model?: string;
+    /** Flaio MCP config for the session; only passed when sessionSpawnCapabilities.mcpConfig. */
+    mcpConfigPath?: string;
+    /** Agent settings file that goes with mcpConfigPath (permission rules), when there is one. */
+    settingsPath?: string;
+    /** Extra system prompt text; only passed when sessionSpawnCapabilities.appendSystemPrompt. */
+    appendSystemPrompt?: string;
   }): SpawnConfig;
 
   /** Build spawn arguments to resume an existing session */

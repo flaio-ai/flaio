@@ -12,6 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { FLAIO_MCP_TOOLS, toolsetAllows, type FlaioMcpToolName, type FlaioMcpToolset } from "../contracts/mcp-tools.js";
+import { getToolHandler } from "./tool-registry.js";
 import type { TicketPhaseBusEvent, TicketPhaseBusEvents } from "../contracts/ticket-phase-bus.js";
 import {
   appendDecision,
@@ -23,9 +24,12 @@ import {
 } from "../workspace/ticket-workspace.js";
 
 export interface ToolContext {
-  ticketId: string;
+  /** Ticket of the session; null for the orchestrator and plain sessions. */
+  ticketId: string | null;
   jobId: string | null;
-  /** Ticket worktree holding .flaio/ticket/. */
+  /** Flaio session the call comes from, when the binding names one (always for sessions without a ticket). */
+  sessionId?: string | null;
+  /** Ticket worktree holding .flaio/ticket/ (the session's working directory when there is no ticket). */
   worktreePath: string;
   /** Tools this session may call (absent = the ticket tools). */
   toolset?: FlaioMcpToolset | null;
@@ -63,6 +67,22 @@ export class ToolNotAllowedError extends Error {
   }
 }
 
+/** The tool is in the contract but nothing handles it in this process (see src/mcp/tool-registry.ts). */
+export class ToolNotImplementedError extends Error {
+  constructor(readonly tool: string) {
+    super(`The ${tool} tool is not implemented in this Flaio version`);
+    this.name = "ToolNotImplementedError";
+  }
+}
+
+/** A ticket tool was called by a session that has no ticket. */
+export class NoTicketBoundError extends Error {
+  constructor(readonly tool: string) {
+    super(`The ${tool} tool needs a Flaio ticket, and this session has none`);
+    this.name = "NoTicketBoundError";
+  }
+}
+
 export function isFlaioMcpToolName(name: string): name is FlaioMcpToolName {
   return Object.prototype.hasOwnProperty.call(FLAIO_MCP_TOOLS, name);
 }
@@ -95,15 +115,42 @@ export async function handleToolCall<N extends FlaioMcpToolName>(
 ): Promise<ToolOutput<N>> {
   const now = deps.now ?? Date.now;
   const emit: BusEmit = deps.emit ?? (() => {});
-  const base = { ticketId: ctx.ticketId, jobId: ctx.jobId };
   if (!toolsetAllows(ctx.toolset, name)) throw new ToolNotAllowedError(name, ctx.toolset ?? "ticket");
+
+  // Tools without a ticket (orchestrator, team memory): handled by whoever
+  // registered for them; nothing below applies.
+  switch (name) {
+    case "list_sessions":
+    case "read_session":
+    case "start_session":
+    case "send_to_session":
+    case "stop_session":
+    case "schedule":
+    case "list_schedules":
+    case "cancel_schedule":
+    case "notify_user":
+    case "handoff_session":
+    case "search_team_memory":
+    case "propose_memory": {
+      const input = parseInput(name, rawInput);
+      const handler = getToolHandler(name);
+      if (!handler) throw new ToolNotImplementedError(name);
+      return checkOutput(name, await handler(ctx, input));
+    }
+    default:
+      break;
+  }
+
+  // Ticket and pull request tools.
+  if (ctx.ticketId === null) throw new NoTicketBoundError(name);
+  const base = { ticketId: ctx.ticketId, jobId: ctx.jobId };
 
   switch (name) {
     case "get_ticket_context": {
       parseInput("get_ticket_context", rawInput);
       const ws = await readWorkspace(ctx.worktreePath);
       return checkOutput(name, {
-        ticketId: ctx.ticketId,
+        ticketId: base.ticketId,
         briefMarkdown: ws.brief ?? "",
         planMarkdown: ws.plan,
         decisionsMarkdown: ws.decisions,

@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import { jobSubjectKey, type Job, type PrFixInput, type PrJobSubject } from "../../contracts/agent-loop.js";
+import type { SessionOutcome } from "../../contracts/supervisor.js";
 import type { TicketPhaseBusEvents } from "../../contracts/ticket-phase-bus.js";
 import type { AgentStatus, BaseDriver } from "../../agents/drivers/base-driver.js";
 import { stripAnsi } from "../../strip-ansi.js";
@@ -102,6 +103,8 @@ export interface PrJobRunnerDeps {
   createSession(driverName: string, cwd: string, opts: { print: boolean }): JobAgentSession | null;
   getSession(sessionId: string): JobAgentSession | null;
   closeSession(sessionId: string): void;
+  /** How the job's session ends, for its session summary (JobRunnerDeps.markSessionOutcome). */
+  markSessionOutcome?(sessionId: string, outcome: SessionOutcome | null): void;
   announceSession(session: JobAgentSession, meta: { interactive: boolean; command: string }): void;
   workspace(): TicketWorkspaceWriter;
   mcpProvider(): McpSpawnConfigProvider;
@@ -641,6 +644,12 @@ export class PrJobRunner {
   private end(run: PrRun, msg: JobEndMsg): void {
     if (run.finished) return;
     run.finished = true;
+    // A review agent that lingers after submit_review, or one that timed out,
+    // is closed by teardown(): its summary follows the job, not the kill.
+    if (run.session && this.deps.getSession(run.session.id)) {
+      const succeeded = msg.type === "cli_phase_complete" && msg.result === "success";
+      this.deps.markSessionOutcome?.(run.session.id, succeeded ? "completed" : "failed");
+    }
     this.deps.rememberFinished(run.job);
     this.deps.sendJobEnd(run.job, msg);
   }

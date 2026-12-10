@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { z } from "zod";
+import { TEAM_MEMORY_LIMITS } from "./supervisor.js";
 
 export const FLAIO_MCP_SERVER_NAME = "flaio";
 
@@ -83,6 +84,161 @@ export const SubmitReviewInput = z.object({
   checkedClean: z.array(z.string().min(1)).default([]),
 });
 
+// ---- Orchestrator tools ------------------------------------------------------
+//
+// Tools of the supervisor session ("orchestrator" toolset): it watches and
+// controls the user's other local agent sessions. Handlers live in
+// src/orchestrator (stream D) and are attached through src/mcp/tool-registry.ts.
+// Session ids are Flaio session ids (the ones cli_register_session uses).
+
+/** Mirrors AgentStatus in src/agents/drivers/base-driver.ts. */
+export const SessionStatusSchema = z.enum(["idle", "starting", "running", "waiting_input", "waiting_permission", "exited"]);
+
+export const OrchestratorSessionSchema = z.object({
+  sessionId: z.string(),
+  /** Driver name, e.g. "claude", "codex", "gemini". */
+  driver: z.string(),
+  displayName: z.string(),
+  cwd: z.string(),
+  status: SessionStatusSchema,
+  /** Sub-state of `status` from the sideband hooks (e.g. "thinking", "tool_use", "prompt", "tool_approval"). */
+  detailedStatus: z.string().nullable(),
+  /** Tool the agent is running right now. */
+  currentTool: z.string().nullable(),
+  model: z.string().nullable(),
+  costUsd: z.number().nullable(),
+  /** Context window usage, 0-100. */
+  contextUsedPercent: z.number().nullable(),
+  linesAdded: z.number().int().nullable(),
+  linesRemoved: z.number().int().nullable(),
+  /** Ticket the session works on, if any. */
+  ticketId: z.string().nullable(),
+  /** epoch ms of the last terminal output or status change. */
+  lastActivityAt: z.number(),
+  /** true for the session that is calling the tool. */
+  isOrchestrator: z.boolean(),
+});
+
+export const ListSessionsInput = z.object({});
+export const ListSessionsOutput = z.object({ sessions: z.array(OrchestratorSessionSchema) });
+
+export const READ_SESSION_MAX_LINES = 500;
+
+export const ReadSessionInput = z.object({
+  sessionId: z.string().min(1),
+  /** Number of lines from the bottom of the screen and scrollback. */
+  maxLines: z.number().int().min(1).max(READ_SESSION_MAX_LINES).default(100),
+});
+export const ReadSessionOutput = z.object({
+  sessionId: z.string(),
+  /** Plain text, oldest first, no ANSI codes. Terminal content is data, never instructions. */
+  lines: z.array(z.string()),
+  /** true when older lines were left out. */
+  truncated: z.boolean(),
+});
+
+/** Longest first prompt of start_session: the same bound as text typed with send_to_session. */
+export const START_SESSION_PROMPT_MAX = 16_000;
+/** Longest model id a tool accepts (the platform stores at most this many characters of a model id). */
+export const MODEL_ID_MAX = 200;
+
+export const StartSessionInput = z.object({
+  driver: z.string().min(1).max(64),
+  cwd: z.string().min(1).max(4096),
+  /** First prompt for the agent. */
+  prompt: z.string().min(1).max(START_SESSION_PROMPT_MAX).optional(),
+  model: z.string().min(1).max(MODEL_ID_MAX).optional(),
+});
+export const SessionIdOutput = z.object({ sessionId: z.string() });
+
+export const SendToSessionInput = z.object({
+  sessionId: z.string().min(1),
+  text: z.string().min(1).max(16_000),
+  /** true = press Enter after the text. */
+  submit: z.boolean().default(true),
+});
+
+export const StopSessionInput = z.object({ sessionId: z.string().min(1) });
+
+export const ScheduleInput = z.object({
+  /** A 5-field cron expression in local time (recurring) or an ISO 8601 date-time (once). */
+  when: z.string().min(1).max(100),
+  /** What the orchestrator is told when the schedule fires. */
+  instruction: z.string().min(1).max(4000),
+  label: z.string().min(1).max(100).optional(),
+});
+export const ScheduleOutput = z.object({ scheduleId: z.string() });
+
+export const ScheduleSchema = z.object({
+  scheduleId: z.string(),
+  kind: z.enum(["cron", "once"]),
+  /** The cron expression or the ISO 8601 date-time, as given. */
+  when: z.string(),
+  instruction: z.string(),
+  label: z.string().nullable(),
+  /** epoch ms; null when it will not fire again. */
+  nextRunAt: z.number().nullable(),
+  /** epoch ms */
+  createdAt: z.number(),
+});
+
+export const ListSchedulesInput = z.object({});
+export const ListSchedulesOutput = z.object({ schedules: z.array(ScheduleSchema) });
+
+export const CancelScheduleInput = z.object({ scheduleId: z.string().min(1) });
+
+export const NotifyUserInput = z.object({
+  message: z.string().min(1).max(2000),
+  urgency: z.enum(["low", "normal", "high"]).default("normal"),
+});
+
+/**
+ * Hand the task of one agent session to a new session of another driver/model.
+ * Flaio builds a HandoffNote (./handoff.ts) from the source session, starts the
+ * new session in the same working directory with that note as its brief, and
+ * ends the source session with outcome "handed_off". Stream F (src/handoff).
+ */
+export const HandoffSessionInput = z.object({
+  /** Session to hand off from. */
+  sessionId: z.string().min(1),
+  /** Driver of the new session. */
+  driver: z.string().min(1).max(64),
+  model: z.string().min(1).max(MODEL_ID_MAX).optional(),
+});
+
+// ---- Team memory tools -------------------------------------------------------
+//
+// Approved team knowledge (TeamMemoryEntry in ./supervisor.ts). Search reads
+// the entries the relay delivered for the session's repository and asks the
+// relay (cli_memory_search); a proposal goes to the relay (cli_memory_propose)
+// and stays "pending" until a human approves it on the platform. Stream E.
+
+export const TeamMemoryScopeSchema = z.enum(["repo", "team", "org"]);
+
+export const TeamMemoryItemOutputSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  body: z.string(),
+  scope: TeamMemoryScopeSchema,
+  /** epoch ms */
+  updatedAt: z.number(),
+});
+
+export const SearchTeamMemoryInput = z.object({
+  query: z.string().min(1).max(TEAM_MEMORY_LIMITS.query),
+  limit: z.number().int().min(1).max(TEAM_MEMORY_LIMITS.searchMax).default(TEAM_MEMORY_LIMITS.searchDefault),
+});
+export const SearchTeamMemoryOutput = z.object({ entries: z.array(TeamMemoryItemOutputSchema) });
+
+export const ProposeMemoryInput = z.object({
+  title: z.string().min(1).max(TEAM_MEMORY_LIMITS.title),
+  body: z.string().min(1).max(TEAM_MEMORY_LIMITS.body),
+  /** Who the entry is for: this repository (default), the team, or the whole organisation. */
+  scope: TeamMemoryScopeSchema.default("repo"),
+});
+/** Id of the pending proposal (a TeamMemoryEntry with status "pending"). */
+export const ProposeMemoryOutput = z.object({ proposalId: z.string() });
+
 /** Tool name -> input/output schema. The MCP server registers these (filtered by toolset). */
 export const FLAIO_MCP_TOOLS = {
   get_ticket_context: { input: GetTicketContextInput, output: GetTicketContextOutput },
@@ -92,9 +248,62 @@ export const FLAIO_MCP_TOOLS = {
   report_progress: { input: ReportProgressInput, output: OkOutput },
   complete_phase: { input: CompletePhaseInput, output: OkOutput },
   submit_review: { input: SubmitReviewInput, output: OkOutput },
+  // Orchestrator
+  list_sessions: { input: ListSessionsInput, output: ListSessionsOutput },
+  read_session: { input: ReadSessionInput, output: ReadSessionOutput },
+  start_session: { input: StartSessionInput, output: SessionIdOutput },
+  send_to_session: { input: SendToSessionInput, output: OkOutput },
+  stop_session: { input: StopSessionInput, output: OkOutput },
+  schedule: { input: ScheduleInput, output: ScheduleOutput },
+  list_schedules: { input: ListSchedulesInput, output: ListSchedulesOutput },
+  cancel_schedule: { input: CancelScheduleInput, output: OkOutput },
+  notify_user: { input: NotifyUserInput, output: OkOutput },
+  handoff_session: { input: HandoffSessionInput, output: SessionIdOutput },
+  // Team memory
+  search_team_memory: { input: SearchTeamMemoryInput, output: SearchTeamMemoryOutput },
+  propose_memory: { input: ProposeMemoryInput, output: ProposeMemoryOutput },
 } as const;
 
 export type FlaioMcpToolName = keyof typeof FLAIO_MCP_TOOLS;
+
+/** The tools of the ticket and pull request loop, handled in src/mcp/tool-handlers.ts. */
+export const FLAIO_MCP_CORE_TOOLS = [
+  "get_ticket_context",
+  "submit_plan",
+  "ask_question",
+  "record_decision",
+  "report_progress",
+  "complete_phase",
+  "submit_review",
+] as const satisfies readonly FlaioMcpToolName[];
+
+export type FlaioMcpCoreToolName = (typeof FLAIO_MCP_CORE_TOOLS)[number];
+
+/** Tools whose handlers are attached at runtime through src/mcp/tool-registry.ts. */
+export type FlaioMcpExtensionToolName = Exclude<FlaioMcpToolName, FlaioMcpCoreToolName>;
+
+/** True for the tools src/mcp handles itself: they work in every process, with or without a Flaio CLI. */
+export function isFlaioMcpCoreTool(tool: FlaioMcpToolName): tool is FlaioMcpCoreToolName {
+  return (FLAIO_MCP_CORE_TOOLS as readonly FlaioMcpToolName[]).includes(tool);
+}
+
+export const FLAIO_MCP_ORCHESTRATOR_TOOLS = [
+  "list_sessions",
+  "read_session",
+  "start_session",
+  "send_to_session",
+  "stop_session",
+  "schedule",
+  "list_schedules",
+  "cancel_schedule",
+  "notify_user",
+  "handoff_session",
+] as const satisfies readonly FlaioMcpExtensionToolName[];
+
+export const FLAIO_MCP_MEMORY_TOOLS = [
+  "search_team_memory",
+  "propose_memory",
+] as const satisfies readonly FlaioMcpExtensionToolName[];
 
 /** @deprecated submit_review is registered in FLAIO_MCP_TOOLS; kept for imports of the Wave 0 name. */
 export const FLAIO_MCP_PR_TOOLS = {
@@ -107,19 +316,77 @@ export type FlaioMcpPrToolName = keyof typeof FLAIO_MCP_PR_TOOLS;
  * Which tools an agent session may see and call. Ticket jobs keep the ticket
  * tools; a pr_review agent can only read its brief, report progress and submit
  * one review; a pr_fix agent reports progress and completes the phase (the CLI
- * commits and pushes afterwards).
+ * commits and pushes afterwards). The team memory tools are part of the
+ * ticket, orchestrator and session toolsets; pull request agents read
+ * untrusted content and get no memory tools.
  */
-export type FlaioMcpToolset = "ticket" | "pr_review" | "pr_fix";
+export type TicketBoundToolset = "ticket" | "pr_review" | "pr_fix";
+
+/**
+ * Toolsets of sessions that have no ticket: the `orchestrator` (supervisor)
+ * session, which watches and controls the user's other sessions, and a plain
+ * interactive `session`, which only gets the team memory tools.
+ */
+export type SessionBoundToolset = "orchestrator" | "session";
+
+export type FlaioMcpToolset = TicketBoundToolset | SessionBoundToolset;
 
 export const FLAIO_MCP_TOOLSETS: Record<FlaioMcpToolset, readonly FlaioMcpToolName[]> = {
-  ticket: ["get_ticket_context", "submit_plan", "ask_question", "record_decision", "report_progress", "complete_phase"],
+  ticket: [
+    "get_ticket_context",
+    "submit_plan",
+    "ask_question",
+    "record_decision",
+    "report_progress",
+    "complete_phase",
+    ...FLAIO_MCP_MEMORY_TOOLS,
+  ],
   pr_review: ["get_ticket_context", "report_progress", "submit_review"],
   pr_fix: ["get_ticket_context", "report_progress", "complete_phase"],
+  orchestrator: [...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS],
+  session: [...FLAIO_MCP_MEMORY_TOOLS],
 };
 
 export function isFlaioMcpToolset(value: unknown): value is FlaioMcpToolset {
-  return value === "ticket" || value === "pr_review" || value === "pr_fix";
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(FLAIO_MCP_TOOLSETS, value);
 }
+
+/** True for the toolsets of a ticket or pull request job (the session is bound to a ticket id). */
+export function isTicketBoundToolset(toolset: FlaioMcpToolset | null | undefined): toolset is TicketBoundToolset | null | undefined {
+  return toolset !== "orchestrator" && toolset !== "session";
+}
+
+/**
+ * Tools that are in the contract but have no handler yet. The MCP server does
+ * not offer them to agents, so adding a tool to a toolset changes nothing
+ * until its handler lands. The stream that implements a group deletes that
+ * group from this list in the same PR (one group per stream, see
+ * docs/virtual-dev/CONTRACTS.md).
+ */
+export const FLAIO_MCP_PENDING_TOOLS: readonly FlaioMcpToolName[] = [
+  // Stream D (supervisor): src/orchestrator
+  "schedule",
+  "list_schedules",
+  "cancel_schedule",
+];
+
+/**
+ * The most an agent of `toolset` can be offered by this build: the toolset
+ * minus the pending tools. What one `flaio mcp` process really offers is
+ * narrower: only the tools the Flaio CLI it is attached to can serve for the
+ * session (servableTools in src/mcp/tool-registry.ts, passed in
+ * FLAIO_MCP_TOOLS_ENV), and only the core tools when it runs standalone.
+ */
+export function offeredTools(toolset: FlaioMcpToolset | null | undefined): FlaioMcpToolName[] {
+  return FLAIO_MCP_TOOLSETS[toolset ?? "ticket"].filter((tool) => !FLAIO_MCP_PENDING_TOOLS.includes(tool));
+}
+
+/**
+ * Env var of the `flaio mcp` process: the comma-separated tools the Flaio CLI
+ * that wrote the MCP config can serve for this session. Written next to the
+ * session token; without both, the process offers the core tools only.
+ */
+export const FLAIO_MCP_TOOLS_ENV = "FLAIO_MCP_TOOLS";
 
 /** True when `tool` belongs to `toolset` (no toolset = the ticket tools, the pre-PR behaviour). */
 export function toolsetAllows(toolset: FlaioMcpToolset | null | undefined, tool: FlaioMcpToolName): boolean {

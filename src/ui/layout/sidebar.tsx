@@ -1,7 +1,7 @@
 import React from "react";
-import path from "node:path";
 import { Box, Text } from "ink";
-import { AgentTab } from "../components/agent-tab.js";
+import { SessionOverviewRow } from "../components/session-overview-row.js";
+import { OrchestratorFeed } from "../components/orchestrator-feed.js";
 import { StandaloneAgents } from "../components/standalone-agents.js";
 import type { SessionState } from "../../store/app-store.js";
 import type { DetectedAgent } from "../../agents/agent-detector.js";
@@ -19,6 +19,11 @@ export function Sidebar({
   width,
   detectedAgents,
 }: SidebarProps): React.ReactElement {
+  // The orchestrator is pinned first; every row keeps its store position as its number (Alt+N).
+  const rows = sessions
+    .map((session, index) => ({ session, index }))
+    .sort((a, b) => Number(!!b.session.isOrchestrator) - Number(!!a.session.isOrchestrator));
+
   return (
     <Box
       flexDirection="column"
@@ -26,6 +31,7 @@ export function Sidebar({
       borderStyle="round"
       borderColor="gray"
       paddingX={0}
+      overflow="hidden"
     >
       <Box paddingX={1} marginBottom={1}>
         <Text bold color="cyan">
@@ -38,19 +44,18 @@ export function Sidebar({
           <Text dimColor>No sessions</Text>
         </Box>
       ) : (
-        sessions.map((session, index) => (
-          <AgentTab
+        rows.map(({ session, index }) => (
+          <SessionOverviewRow
             key={session.id}
-            name={path.basename(session.cwd)}
-            status={session.status}
-            isActive={session.id === activeSessionId}
+            session={session}
             index={index}
+            isActive={session.id === activeSessionId}
             width={width - 2}
-            exitCode={session.exitCode}
           />
         ))
       )}
 
+      <OrchestratorFeed width={width - 2} />
       <Box flexGrow={1} />
       <StandaloneAgents agents={detectedAgents} width={width - 4} />
     </Box>
