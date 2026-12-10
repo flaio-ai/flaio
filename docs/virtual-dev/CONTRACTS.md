@@ -135,7 +135,7 @@ CLI → Relay:
 | `cli_memory_search` | `requestId`, `sessionId`, `repoFullName`, `query`, `limit?` |
 | `cli_memory_propose` | `requestId`, `sessionId`, `repoFullName`, `title`, `body`, `scope` |
 
-`SessionSummary.sessionId` is a UUID the CLI creates with the session, not the id `cli_register_session` uses: that one (`session-N`) starts again at 1 on every CLI run, and the platform stores a summary under its session id, so a later run would overwrite an earlier one. The UUID appears in no other message.
+`SessionSummary.sessionId` is a UUID the CLI creates with the session, not the id `cli_register_session` uses: that one (`session-N`) starts again at 1 on every CLI run, so it cannot name a session across runs. The platform stores a summary under `{sessionId}_{startedAt}`, which also keeps the summaries of an older CLI (local ids) apart. The UUID appears in no other message.
 
 Outcome: `completed` is a clean exit, or a job session Flaio closed after its phase completed successfully (and, for a code-changing phase, was pushed); `failed` a non-zero exit, a signal, or a job whose phase or push failed; `handed_off` the source of a handoff that stopped it; `stopped` everything else that was closed without exiting, including sessions open when the CLI quits.
 

@@ -25,8 +25,9 @@
 //
 // Identity: `summary.sessionId` is the session's `reportId`, a UUID created
 // with the session. The local id (`session-N`) starts again at 1 on every
-// Flaio run, and the platform stores a summary under its session id, so
-// local ids would make a later run overwrite the summaries of an earlier one.
+// Flaio run, so it cannot name a session across runs: summaries of different
+// runs would share an id (and overwrote each other on platforms that stored
+// them under the session id alone).
 // Everything inside this process (this module's own maps, markSessionOutcome,
 // the relay's session registration) keeps using the local id.
 //
