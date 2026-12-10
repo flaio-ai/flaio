@@ -1,16 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { FLAIO_MCP_TOOLSETS } from "../../contracts/mcp-tools.js";
 import { buildAgentSettingsJson } from "../../mcp/spawn-config.js";
 import { buildJobPrompt, FLAIO_PUSHES_NOTE } from "./job-prompts.js";
 import { prAgentPermissions } from "./pr-job-prompts.js";
-import { isCodeChangingJob, ticketAgentPermissions } from "./ticket-permissions.js";
+import { isCodeChangingJob, ticketAgentPermissions, TICKET_LOOP_TOOLS } from "./ticket-permissions.js";
 
 describe("ticketAgentPermissions", () => {
   const implement = { kind: "implement", permissionMode: "acceptEdits" } as const;
 
   it("allows the ticket MCP tools, read / search tools and git read + commit commands", () => {
     const perms = ticketAgentPermissions(implement, { flaioPushes: true });
-    for (const tool of FLAIO_MCP_TOOLSETS.ticket) expect(perms.allow).toContain(`mcp__flaio__${tool}`);
+    expect([...TICKET_LOOP_TOOLS]).toEqual([
+      "get_ticket_context",
+      "submit_plan",
+      "ask_question",
+      "record_decision",
+      "report_progress",
+      "complete_phase",
+    ]);
+    for (const tool of TICKET_LOOP_TOOLS) expect(perms.allow).toContain(`mcp__flaio__${tool}`);
+    // Tools other modules add to the ticket toolset keep the normal permission prompt.
+    expect(perms.allow.filter((rule) => rule.startsWith("mcp__flaio__"))).toHaveLength(TICKET_LOOP_TOOLS.length);
+    expect(perms.allow).not.toContain("mcp__flaio__propose_memory");
+    expect(perms.allow).not.toContain("mcp__flaio__search_team_memory");
     expect(perms.allow).not.toContain("mcp__flaio__submit_review");
     expect(perms.allow).toEqual(expect.arrayContaining(["Read", "Glob", "Grep"]));
     expect(perms.allow).toEqual(

@@ -7,7 +7,9 @@
 // command raises a prompt, and a job nobody answers goes `stuck` after the
 // idle timeout. The allow-list covers only what every ticket job needs:
 //
-//   - the Flaio MCP tools of the ticket toolset;
+//   - the Flaio MCP tools of the ticket loop (get_ticket_context …
+//     complete_phase). Other tools of the ticket toolset are not pre-allowed
+//     here: they keep the agent's normal permission prompt;
 //   - read / search tools (Flaio's own state and credential stores stay denied);
 //   - git commands that only read, and for code-changing jobs `git add` /
 //     `git commit`.
@@ -21,11 +23,20 @@
 // ---------------------------------------------------------------------------
 
 import type { AgentPermissionMode, JobKind } from "../../contracts/agent-loop.js";
-import { FLAIO_MCP_TOOLSETS } from "../../contracts/mcp-tools.js";
+import { FLAIO_MCP_CORE_TOOLS, FLAIO_MCP_TOOLSETS, type FlaioMcpToolName } from "../../contracts/mcp-tools.js";
 import { isPlanKind } from "./job-prompts.js";
 import { mcpToolName, SECRET_PATH_DENY } from "./pr-job-prompts.js";
 
 const READ_TOOLS = ["Read", "Glob", "Grep"];
+
+/**
+ * The ticket loop tools: the tools of the ticket toolset that src/mcp handles
+ * itself. Tools added to the toolset by other modules (team memory) are left
+ * out, so adding a tool to the toolset never pre-allows it by accident.
+ */
+export const TICKET_LOOP_TOOLS: readonly FlaioMcpToolName[] = FLAIO_MCP_TOOLSETS.ticket.filter((tool) =>
+  (FLAIO_MCP_CORE_TOOLS as readonly FlaioMcpToolName[]).includes(tool),
+);
 
 /** git subcommands that only read the repository. */
 const GIT_READ_COMMANDS = ["status", "diff", "log", "show", "blame", "ls-files", "rev-parse", "branch --show-current"];
@@ -55,7 +66,7 @@ export function ticketAgentPermissions(
   job: { kind: JobKind; permissionMode: AgentPermissionMode },
   opts: { flaioPushes?: boolean } = {},
 ): TicketAgentPermissions {
-  const mcp = FLAIO_MCP_TOOLSETS.ticket.map(mcpToolName);
+  const mcp = TICKET_LOOP_TOOLS.map(mcpToolName);
   const git = [...GIT_READ_COMMANDS, ...(isCodeChangingJob(job) ? GIT_COMMIT_COMMANDS : [])].map(bashRule);
   return {
     allow: [...mcp, ...READ_TOOLS, ...git],
