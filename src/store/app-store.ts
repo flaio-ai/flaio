@@ -43,6 +43,8 @@ export interface SessionState {
   startedBy?: SessionStarter;
   /** epoch ms the session was created */
   startedAt?: number;
+  /** True for the pinned orchestrator session (src/orchestrator). */
+  isOrchestrator?: boolean;
 }
 
 export interface AppState {

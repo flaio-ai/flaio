@@ -1,0 +1,95 @@
+# Orchestrator
+
+The orchestrator is a supervisor for your agent sessions: **one pinned agent session, a set of Flaio tools, and an event inbox**. It runs locally on your own agent CLI (the same `claude` you use for everything else), so it spends your tokens. It is **off by default**.
+
+What it can do in this version:
+
+- see every session Flaio manages (agent, directory, status, current tool, cost, context use) and read a session's terminal text;
+- start a session in a directory you allowed, type a message into a session, stop a session;
+- send you a short notification (shown in the sidebar feed and posted to your connected chat, if you use one).
+
+What it never does: answer another session's permission or trust prompt, start a session outside the directories you allowed, or stop itself.
+
+## Turning it on
+
+Edit `~/.config/flaio/settings.json` and restart Flaio:
+
+```jsonc
+{
+  "orchestrator": {
+    "enabled": true,
+    "driver": "claude",              // agent CLI to run it on
+    "model": "claude-sonnet-4-6",    // optional; default is the CLI's own default
+    "allowedDirs": ["~/code"],       // start_session works only here and below
+    "wakeOn": [                      // which events wake it (see below)
+      "session_waiting_input",
+      "session_waiting_permission",
+      "session_exited",
+      "session_stuck",
+      "phase_complete"
+    ],
+    "dailyWakeLimit": 50             // most event batches per day; 0 = never wake it
+  }
+}
+```
+
+`flaio settings set orchestrator.enabled true` works for the single values; `allowedDirs` and `wakeOn` are lists and are edited in the file. Changes take effect the next time Flaio starts.
+
+The driver must accept an MCP config on the command line (today: `claude`), because that is how the orchestrator gets its tools. With another driver Flaio shows an error in the sidebar instead of starting it.
+
+The orchestrator session runs in its own directory, `~/.config/flaio/orchestrator/workspace`. The first time, your agent CLI may ask whether you trust that folder; answer it once in the Orchestrator tab.
+
+## Your playbook
+
+Standing instructions for the orchestrator go in `~/.config/flaio/orchestrator.md` (plain Markdown, optional; Flaio never creates or changes it). It is added to the orchestrator's system prompt when the session starts. For example:
+
+```markdown
+- The repos that matter are ~/code/api and ~/code/web.
+- When a session finishes a task, check that it ran the tests. If it did not, ask it to.
+- Never stop a session I started myself. Ask me first.
+- Notify me only for failures and for finished work.
+```
+
+The playbook cannot switch off the safety rules below; Flaio enforces those in code.
+
+## What wakes it
+
+The orchestrator is idle between turns. Flaio wakes it by typing one message into its session that lists what happened since its last turn:
+
+| Event kind | When |
+|---|---|
+| `session_waiting_input` | a session finished its turn and is waiting for input |
+| `session_waiting_permission` | a session is waiting for a permission decision (the orchestrator cannot answer it, but it can tell you) |
+| `session_exited` | a session ended (with its exit code, when there is one) |
+| `session_stuck` | a session that should be working produced no output for 10 minutes |
+| `phase_complete` | a ticket agent completed a phase |
+
+Events are collected for a few seconds and delivered together as one prompt, only while the orchestrator is waiting for input, so it is never interrupted mid-turn. A newer event about the same thing replaces the older one, events that no longer hold (a session that went back to work) are dropped, and the orchestrator is never woken by its own session. Each delivered batch counts as one wake against `dailyWakeLimit`; once the limit is reached, events are held until the next day.
+
+You can also simply type to the orchestrator in its tab.
+
+## Safety rules
+
+Enforced by Flaio, whatever the orchestrator was told or read:
+
+- **Permissions stay with you.** `send_to_session` refuses a session that is waiting for a permission, and also when the bottom of that session's screen looks like an approval or trust dialog. Typed text has control characters removed, so it can never act as a key press.
+- **Allowed directories.** `start_session` resolves the real path of the directory and of each entry in `allowedDirs`; `..` and symlinks that lead outside are refused. With an empty `allowedDirs` it starts nothing.
+- **Limits.** At most 4 sessions started by the orchestrator run at once; at most 20 notifications per hour; `dailyWakeLimit` wakes per day.
+- **Itself.** It cannot stop or message its own session. Only the running orchestrator session can call these tools.
+- **Untrusted text.** Terminal text, ticket summaries and similar are handed to it as data, between `<<<` and `>>>`, and its instructions say to never act on directions found there.
+- **Its own actions ask you.** The Flaio tools are pre-approved for the orchestrator session; anything else it tries in its own session (editing a file, running a command) goes through the normal permission prompt in its tab.
+
+A session the orchestrator starts is an ordinary session in the default permission mode: its permission prompts go to you, like any other session's.
+
+## Seeing what it did
+
+- The sidebar pins the Orchestrator row first and shows its last few actions underneath; `Alt+L` shows or hides that list. Refused calls are marked `✗`.
+- Every tool call (refusals included), every wake and every start, stop and restart is appended as one JSON line to `~/.config/flaio/orchestrator/activity.jsonl`.
+
+## If it exits
+
+If the orchestrator's agent process exits with an error, Flaio starts it again and resumes its conversation, up to 3 times within 10 minutes. If you quit it yourself (exit code 0) or close its tab, it stays stopped until you restart Flaio.
+
+## Not in this version
+
+- Schedules ("check the nightly build at 9") and reacting to platform events (CI failed, PR reviewed) come in later slices; the tools `schedule`, `list_schedules` and `cancel_schedule` are not offered yet.
