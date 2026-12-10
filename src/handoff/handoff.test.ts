@@ -627,6 +627,10 @@ describe("runHandoff", () => {
     expect(result.sourceStopped).toBe(true);
     expect(deps.stopped).toEqual(["session-1"]);
     expect(seen).toEqual(["session-1->new-1"]);
+    // From the dialog the user starts the new session; a caller can say otherwise.
+    expect(deps.started[0].startedBy).toBeUndefined();
+    await runHandoff(deps, "session-1", "codex", { startedBy: "orchestrator" });
+    expect(deps.started[1].startedBy).toBe("orchestrator");
     expect(getHandoffRecord("session-1")).toMatchObject({ targetSessionId: "new-1", targetDriver: "codex" });
   });
 
@@ -791,6 +795,8 @@ describe("handoff_session MCP tool", () => {
     expect(result).toEqual({ ok: true, result: { sessionId: "new-1" } });
     // The orchestrator's tab keeps the focus and the source keeps running.
     expect(deps.started[0]).toMatchObject({ driverName: "codex", cwd: "/repo", focus: false });
+    // The new session's summary says the orchestrator started it.
+    expect(deps.started[0].startedBy).toBe("orchestrator");
     expect(deps.started[0].spawn.options.model).toBe("gpt-x");
     expect(deps.stopped).toEqual([]);
 

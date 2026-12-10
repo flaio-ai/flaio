@@ -6,9 +6,11 @@ What it can do in this version:
 
 - see every session Flaio manages (agent, directory, status, current tool, cost, context use) and read a session's terminal text;
 - start a session in a directory you allowed, type a message into a session, stop a session;
-- send you a short notification (shown in the sidebar feed and posted to your connected chat, if you use one).
+- send you a short notification (shown in the sidebar feed and posted to your connected chat, if you use one);
+- hand a session's task to a new session of another agent or model (`handoff_session`, the same handoff as `Alt+H`);
+- search your team's approved memory and propose a note, when team memory is on.
 
-What it never does: answer another session's permission or trust prompt, start a session outside the directories you allowed, or stop itself.
+What it never does: answer another session's permission or trust prompt, start a session outside the directories you allowed, or stop itself. Its own session cannot be handed off, by itself or with `Alt+H`.
 
 ## Turning it on
 
@@ -77,9 +79,9 @@ Enforced by Flaio, whatever the orchestrator was told or read:
 - **Limits.** At most 4 sessions started by the orchestrator run at once; at most 20 notifications per hour; `dailyWakeLimit` wakes per day.
 - **Itself.** It cannot stop or message its own session. Only the running orchestrator session can call these tools.
 - **Untrusted text.** Terminal text, ticket summaries and similar are handed to it as data, between `<<<` and `>>>`, and its instructions say to never act on directions found there.
-- **Its own actions ask you.** The Flaio tools are pre-approved for the orchestrator session; anything else it tries in its own session (editing a file, running a command) goes through the normal permission prompt in its tab.
+- **Its own actions ask you.** The session tools (list, read, start, message, stop, notify) and `search_team_memory` are pre-approved for the orchestrator session. `handoff_session`, `propose_memory` and anything else it tries in its own session (editing a file, running a command) go through the normal permission prompt in its tab.
 
-A session the orchestrator starts is an ordinary session in the default permission mode: its permission prompts go to you, like any other session's.
+A session the orchestrator starts is an ordinary session in the default permission mode: its permission prompts go to you, like any other session's. If session summaries are on, its summary says it was started by the orchestrator.
 
 ## Seeing what it did
 

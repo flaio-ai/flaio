@@ -17,7 +17,7 @@ import type { AgentStatus } from "../agents/drivers/base-driver.js";
 import { isSafeAgentArg } from "../agents/drivers/base-driver.js";
 import type { DetailedStatus } from "../agents/sideband/status-resolver.js";
 import type { OrchestratorConfig } from "../config/config.js";
-import type { FlaioMcpExtensionToolName } from "../contracts/mcp-tools.js";
+import { START_SESSION_PROMPT_MAX, type FlaioMcpExtensionToolName } from "../contracts/mcp-tools.js";
 import { registerToolHandler, type ExtensionToolHandler, type ToolInput, type ToolResult } from "../mcp/tool-registry.js";
 import type { ToolContext } from "../mcp/tool-handlers.js";
 import type { SessionState } from "../store/app-store.js";
@@ -39,8 +39,8 @@ export type OrchestratorToolName = (typeof ORCHESTRATOR_TOOLS_2A)[number];
 
 /** Sessions started by the orchestrator that may run at the same time. */
 export const MAX_ORCHESTRATOR_SESSIONS = 4;
-/** Longest first prompt of start_session (the contract sets no maximum; same cap as send_to_session). */
-export const START_PROMPT_MAX = 16_000;
+/** Longest first prompt of start_session: the contract's maximum (same cap as send_to_session). */
+export const START_PROMPT_MAX = START_SESSION_PROMPT_MAX;
 /** Longest line read_session returns. */
 export const READ_LINE_MAX = 1000;
 /** notify_user calls accepted per hour. */

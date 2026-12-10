@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NO_TICKET_CAPABILITIES, type BaseDriver, type TicketCapabilities, type TicketSpawnConfig, type TicketSpawnOptions } from "../agents/drivers/base-driver.js";
 import type { OrchestratorConfig } from "../config/config.js";
+import type { FlaioMcpToolName } from "../contracts/mcp-tools.js";
 import type { McpSpawnConfig } from "../mcp/spawn-config.js";
 import { ActivityLog } from "./activity-log.js";
 import { orchestratorStore } from "./orchestrator-store.js";
@@ -50,6 +51,7 @@ interface Rig {
   disposed: string[];
   drivers: Map<string, BaseDriver>;
   playbook: { text: string | null };
+  offered: { tools: FlaioMcpToolName[] };
   failNextStart: { value: boolean };
   /** The agent process exits by itself (what AgentSession + the app store do). */
   exit(session: FakeSession, code: number | undefined): void;
@@ -73,6 +75,20 @@ function rig(): Rig {
     ["missing", driver("missing", CLAUDE_CAPS, false)],
   ]);
   const playbook = { text: null as string | null };
+  // What Flaio can serve the orchestrator: its session tools, handoff and team memory.
+  const offered = {
+    tools: [
+      "list_sessions",
+      "read_session",
+      "start_session",
+      "send_to_session",
+      "stop_session",
+      "notify_user",
+      "handoff_session",
+      "search_team_memory",
+      "propose_memory",
+    ] as FlaioMcpToolName[],
+  };
   const failNextStart = { value: false };
   const notify = () => {
     for (const l of listeners) l();
@@ -98,6 +114,7 @@ function rig(): Rig {
       listeners.add(l);
       return () => listeners.delete(l);
     },
+    offeredTools: () => [...offered.tools],
     getMcpConfig: (sessionId, cwd, permissions) => {
       mcp.push({ sessionId, cwd, permissions });
       return { mcpConfigPath: `/tmp/${sessionId}/mcp.json`, settingsPath: `/tmp/${sessionId}/settings.json`, env: {}, token: "t".repeat(64), dir: `/tmp/${sessionId}` } satisfies McpSpawnConfig;
@@ -108,7 +125,7 @@ function rig(): Rig {
   };
   const supervisor = new OrchestratorSupervisor({ getConfig: () => config, log, seams, workspaceDir: "/cfg/orchestrator/workspace" });
   return {
-    supervisor, config, log, sessions, open, marked, mcp, disposed, drivers, playbook, failNextStart,
+    supervisor, config, log, sessions, open, marked, mcp, disposed, drivers, playbook, offered, failNextStart,
     exit: (session, code) => {
       // Same order as the app: the store's own exit listener removes the session first.
       open.delete(session.id);
@@ -155,12 +172,15 @@ describe("OrchestratorSupervisor", () => {
     expect(store()).toMatchObject({ phase: "running", sessionId: session.id, message: null });
     expect(r.supervisor.sessionId).toBe(session.id);
 
-    // session-bound MCP binding; only the implemented Flaio tools are pre-approved
+    // session-bound MCP binding; the session tools and the read-only memory search are pre-approved.
+    // handoff_session and propose_memory are offered but ask the user.
     expect(r.mcp).toHaveLength(1);
     expect(r.mcp[0]).toMatchObject({ sessionId: session.id, cwd: "/cfg/orchestrator/workspace" });
     expect(r.mcp[0]?.permissions.deny).toEqual([]);
     expect(r.mcp[0]?.permissions.allow.sort()).toEqual(
-      ["list_sessions", "notify_user", "read_session", "send_to_session", "start_session", "stop_session"].map((t) => `mcp__flaio__${t}`),
+      ["list_sessions", "notify_user", "read_session", "search_team_memory", "send_to_session", "start_session", "stop_session"].map(
+        (t) => `mcp__flaio__${t}`,
+      ),
     );
 
     const { options } = session.spawns[0] as FakeSession["spawns"][number];
@@ -174,10 +194,24 @@ describe("OrchestratorSupervisor", () => {
     expect(options.sessionId).toMatch(/^[0-9a-f-]{36}$/); // preset agent session id, for resuming later
     expect(options.prompt).toMatch(/Do not call any tool in this turn/);
     expect(options.appendSystemPrompt).toMatch(/You are the Flaio orchestrator/);
+    expect(options.appendSystemPrompt).toMatch(/- handoff_session: /);
+    expect(options.appendSystemPrompt).toMatch(/Other Flaio tools you are offered \(search_team_memory, propose_memory\)/);
     expect(options.appendSystemPrompt).toMatch(/- \/work/);
     expect(options.appendSystemPrompt).toMatch(/Never stop my sessions\.$/);
     expect(options.untrustedWorkspace).toBeUndefined();
     expect(r.log.entries().at(-1)).toMatchObject({ type: "lifecycle", outcome: "info", detail: "started (claude)" });
+  });
+
+  it("pre-approves and describes only the tools this Flaio can serve", async () => {
+    // Team memory off and no handoff handler: the orchestrator is offered its session tools only.
+    r.offered.tools = ["list_sessions", "read_session", "send_to_session", "notify_user"];
+    await r.supervisor.start();
+    expect(r.mcp[0]?.permissions.allow.sort()).toEqual(
+      ["list_sessions", "notify_user", "read_session", "send_to_session"].map((t) => `mcp__flaio__${t}`),
+    );
+    const prompt = (r.sessions[0] as FakeSession).spawns[0]?.options.appendSystemPrompt ?? "";
+    expect(prompt).toMatch(/- list_sessions: /);
+    expect(prompt).not.toMatch(/- start_session: |- stop_session: |- handoff_session: |search_team_memory|propose_memory/);
   });
 
   it("shows a clear error for a driver that cannot take an MCP config", async () => {

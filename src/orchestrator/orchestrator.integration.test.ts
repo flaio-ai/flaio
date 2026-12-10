@@ -16,7 +16,7 @@ import { FLAIO_MCP_PENDING_TOOLS, offeredTools } from "../contracts/mcp-tools.js
 import { handleMcpToolCall, type McpToolCallResult } from "../mcp/bridge.js";
 import { _clearMcpSessions } from "../mcp/session-registry.js";
 import { disposeMcpSpawnConfig, getSessionMcpSpawnConfig, type McpSpawnConfig } from "../mcp/spawn-config.js";
-import { _clearToolHandlers } from "../mcp/tool-registry.js";
+import { _clearToolHandlers, servableTools } from "../mcp/tool-registry.js";
 import { appStore, getSessionInstance } from "../store/app-store.js";
 import { ActivityLog } from "./activity-log.js";
 import { appInboxTarget, appToolDeps } from "./index.js";
@@ -92,6 +92,14 @@ const config: OrchestratorConfig = {
   wakeOn: ["session_waiting_input", "session_exited"],
   dailyWakeLimit: 50,
 };
+
+/** An MCP config written now, after the handlers were attached (as the supervisor writes the orchestrator's). */
+function getSessionMcpSpawnConfigForTest(): McpSpawnConfig {
+  const cfg = getSessionMcpSpawnConfig("session-probe", "orchestrator", { cwd: root, socketPath: path.join(root, "no.sock") });
+  probes.push(cfg);
+  return cfg;
+}
+const probes: McpSpawnConfig[] = [];
 
 function call(tool: string, input: unknown = {}, token: string = mcp.token): Promise<McpToolCallResult> {
   return handleMcpToolCall({ token, tool, input });
@@ -185,6 +193,7 @@ afterAll(() => {
   for (const s of [...appStore.getState().sessions]) appStore.getState().closeSession(s.id);
   if (mcp) disposeMcpSpawnConfig(mcp);
   if (sessionToolsetMcp) disposeMcpSpawnConfig(sessionToolsetMcp);
+  for (const probe of probes) disposeMcpSpawnConfig(probe);
   orchestratorStore.setState({ phase: "off", sessionId: null, message: null, activity: [] });
   _clearToolHandlers();
   _clearMcpSessions();
@@ -193,12 +202,29 @@ afterAll(() => {
 
 describe("orchestrator tools over the MCP bridge with a session-bound token", () => {
   it("offers exactly the implemented tools and keeps the schedule tools pending", () => {
+    // This build: the session tools, handoff (src/handoff) and team memory (src/memory).
     expect(offeredTools("orchestrator").sort()).toEqual(
-      ["list_sessions", "notify_user", "read_session", "send_to_session", "start_session", "stop_session"].sort(),
+      [
+        "handoff_session",
+        "list_sessions",
+        "notify_user",
+        "propose_memory",
+        "read_session",
+        "search_team_memory",
+        "send_to_session",
+        "start_session",
+        "stop_session",
+      ].sort(),
     );
     for (const tool of ["schedule", "list_schedules", "cancel_schedule"] as const) {
       expect(FLAIO_MCP_PENDING_TOOLS).toContain(tool);
     }
+    // This process attached only the session tools: that is what an orchestrator started here is offered.
+    expect(servableTools("orchestrator").sort()).toEqual(
+      ["list_sessions", "notify_user", "read_session", "send_to_session", "start_session", "stop_session"].sort(),
+    );
+    const env = JSON.parse(fs.readFileSync(getSessionMcpSpawnConfigForTest().mcpConfigPath, "utf-8")).mcpServers.flaio.env;
+    expect((env.FLAIO_MCP_TOOLS as string).split(",").sort()).toEqual(servableTools("orchestrator").sort());
   });
 
   it("list_sessions shows every session and flags the caller as the orchestrator", async () => {
@@ -256,6 +282,11 @@ describe("orchestrator tools over the MCP bridge with a session-bound token", ()
     expect(appStore.getState().activeSessionId).toBe(workerId);
     expect(wasStartedByOrchestrator(sessionId)).toBe(true);
     expect(wasStartedByOrchestrator(workerId)).toBe(false);
+    // What the session's summary (cli_session_summary) reports as startedBy.
+    const startedBy = (id: string) => appStore.getState().sessions.find((s) => s.id === id)?.startedBy;
+    expect(startedBy(sessionId)).toBe("orchestrator");
+    expect(startedBy(workerId)).toBe("user");
+    for (const s of appStore.getState().sessions) expect(s.startedBy === "orchestrator").toBe(wasStartedByOrchestrator(s.id));
     await waitFor("the started session to show its prompt", () => screenOf(sessionId).includes("fake agent ready"));
 
     // ...and stop_session ends it

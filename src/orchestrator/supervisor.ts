@@ -19,7 +19,9 @@ import path from "node:path";
 import { getDriver } from "../agents/agent-registry.js";
 import { isSafeAgentArg, type BaseDriver, type TicketSpawnConfig, type TicketSpawnOptions } from "../agents/drivers/base-driver.js";
 import type { OrchestratorConfig } from "../config/config.js";
-import { FLAIO_MCP_SERVER_NAME, offeredTools } from "../contracts/mcp-tools.js";
+import { FLAIO_MCP_SERVER_NAME, type FlaioMcpToolName } from "../contracts/mcp-tools.js";
+import { servableTools } from "../mcp/tool-registry.js";
+import { ORCHESTRATOR_TOOLS_2A } from "./tools.js";
 import { revokeMcpSessionsForSession } from "../mcp/session-registry.js";
 import { disposeMcpSpawnConfig, getSessionMcpSpawnConfig, type McpSpawnConfig } from "../mcp/spawn-config.js";
 import { appStore } from "../store/app-store.js";
@@ -37,6 +39,19 @@ const RESUME_FAILED_WITHIN_MS = 15_000;
 /** The orchestrator's working directory: its own, so it is never confused with a project session. */
 export function orchestratorWorkspaceDir(): string {
   return path.join(orchestratorDir(), "workspace");
+}
+
+/**
+ * Tools the orchestrator may call without a permission prompt: the session
+ * tools of this module and search_team_memory, which only reads approved
+ * notes. Not pre-approved, so they ask the user like anything else the agent
+ * does: handoff_session (it ends one session and starts another) and
+ * propose_memory (it sends agent-written text to the platform).
+ */
+const PRE_APPROVED_TOOLS: readonly FlaioMcpToolName[] = [...ORCHESTRATOR_TOOLS_2A, "search_team_memory"];
+
+export function isPreApprovedTool(tool: FlaioMcpToolName): boolean {
+  return PRE_APPROVED_TOOLS.includes(tool);
 }
 
 /** The part of an AgentSession the supervisor uses. */
@@ -57,6 +72,11 @@ export interface SupervisorSeams {
   markOrchestrator(sessionId: string, displayName: string): void;
   sessionExists(sessionId: string): boolean;
   subscribeSessions(listener: () => void): () => void;
+  /**
+   * The tools the orchestrator is offered: the tools of its toolset this Flaio
+   * can serve now (what its MCP config names in FLAIO_MCP_TOOLS).
+   */
+  offeredTools(): FlaioMcpToolName[];
   getMcpConfig(sessionId: string, cwd: string, permissions: { allow: string[]; deny: string[] }): McpSpawnConfig;
   disposeMcpConfig(cfg: McpSpawnConfig, sessionId: string): void;
   loadPlaybook(): string | null;
@@ -86,6 +106,7 @@ export const appSupervisorSeams: SupervisorSeams = {
   },
   sessionExists: (sessionId) => appStore.getState().sessions.some((s) => s.id === sessionId),
   subscribeSessions: (listener) => appStore.subscribe(listener),
+  offeredTools: () => servableTools("orchestrator"),
   getMcpConfig: (sessionId, cwd, permissions) => getSessionMcpSpawnConfig(sessionId, "orchestrator", { cwd, permissions }),
   disposeMcpConfig: (cfg, sessionId) => {
     disposeMcpSpawnConfig(cfg);
@@ -208,10 +229,11 @@ export class OrchestratorSupervisor {
       sessionId = session.id;
       this.seams.markOrchestrator(session.id, `Orchestrator (${driver.displayName})`);
 
-      const tools = offeredTools("orchestrator");
-      // The Flaio tools are pre-approved; everything else the agent might do asks the user.
+      const tools = this.seams.offeredTools();
+      // The orchestrator's own tools and the read-only memory search are
+      // pre-approved; everything else the agent might do asks the user.
       mcp = this.seams.getMcpConfig(session.id, this.workspaceDir, {
-        allow: tools.map((tool) => `mcp__${FLAIO_MCP_SERVER_NAME}__${tool}`),
+        allow: tools.filter(isPreApprovedTool).map((tool) => `mcp__${FLAIO_MCP_SERVER_NAME}__${tool}`),
         deny: [],
       });
 

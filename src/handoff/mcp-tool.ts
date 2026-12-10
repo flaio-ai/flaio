@@ -14,8 +14,10 @@ import { defaultHandoffDeps } from "./runtime.js";
 export const MCP_NOTE_TIMEOUT_MS = 20_000;
 
 /**
- * Register the handoff_session handler. Call once when the Flaio CLI starts;
- * the returned function detaches it. The source keeps running (the tool has no
+ * Register the handoff_session handler. Called by startOrchestrator
+ * (src/orchestrator), next to the other tools of the orchestrator toolset;
+ * the returned function detaches it. The new session counts as started by the
+ * orchestrator in its session summary. The source keeps running (the tool has no
  * input to ask for anything else) and the orchestrator's tab keeps the focus.
  */
 export function registerHandoffTool(deps: HandoffDeps = defaultHandoffDeps(), noteTimeoutMs: number = MCP_NOTE_TIMEOUT_MS): () => void {
@@ -26,6 +28,7 @@ export function registerHandoffTool(deps: HandoffDeps = defaultHandoffDeps(), no
       model: input.model ?? null,
       focus: false,
       noteTimeoutMs,
+      startedBy: "orchestrator",
     });
     return { sessionId: result.sessionId };
   });

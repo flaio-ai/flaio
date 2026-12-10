@@ -3,13 +3,18 @@
 //
 // startOrchestrator() is called once when the Flaio TUI starts (from
 // startConnectors, after the hook server is up). It always registers the tool
-// handlers; the session, the session monitor and the inbox only run when
-// `orchestrator.enabled` is true in the settings. Enabling or disabling takes
-// effect the next time Flaio starts.
+// handlers of the orchestrator toolset: its own (./tools.ts) and
+// handoff_session (src/handoff), and tells handoff which session is the
+// orchestrator, so that session can never be handed off (not from the tool,
+// not from the Alt+H dialog). The session, the session monitor and the inbox
+// only run when `orchestrator.enabled` is true in the settings. Enabling or
+// disabling takes effect the next time Flaio starts.
 // ---------------------------------------------------------------------------
 
 import { getDriver } from "../agents/agent-registry.js";
 import type { OrchestratorConfig } from "../config/config.js";
+import { registerHandoffTool } from "../handoff/mcp-tool.js";
+import { setOrchestratorSessionCheck } from "../handoff/runtime.js";
 import { ticketTracker } from "../relay/ticket-tracker.js";
 import { appStore, getSessionInstance } from "../store/app-store.js";
 import { settingsStore } from "../store/settings-store.js";
@@ -61,7 +66,8 @@ export function appToolDeps(
       const store = appStore.getState();
       const previousActive = store.activeSessionId;
       const active = previousActive ? getSessionInstance(previousActive) : null;
-      const session = store.createSession(driverName, cwd, active?.cols, active?.rows);
+      // "orchestrator" is what the session's summary reports as startedBy.
+      const session = store.createSession(driverName, cwd, active?.cols, active?.rows, undefined, "orchestrator");
       // A session the orchestrator starts runs in the background: the user keeps their focus.
       if (session && previousActive) appStore.getState().switchSession(previousActive);
       return session;
@@ -152,6 +158,15 @@ export async function startOrchestrator(deps: OrchestratorDeps): Promise<void> {
   } catch (err) {
     // Another module already owns one of the tools: the orchestrator cannot work.
     orchestratorStore.setState({ phase: "error", message: err instanceof Error ? err.message : String(err) });
+  }
+  // Handoff: the orchestrator session itself is never a source, and
+  // handoff_session is attached with the other orchestrator tools, before the
+  // orchestrator's MCP config is written (which names the tools it is offered).
+  offs.push(setOrchestratorSessionCheck((sessionId) => sessionId === getOrchestratorSessionId()));
+  try {
+    offs.push(registerHandoffTool());
+  } catch {
+    // Already attached by an embedder: the tool works either way.
   }
   runtime = { log, inbox, monitor, supervisor, offs };
 

@@ -41,10 +41,12 @@ const TOOL_LINES: Record<string, string> = {
   send_to_session: "send_to_session: type text into a session and, by default, press Enter.",
   stop_session: "stop_session: end a session. Work in progress in that session is interrupted.",
   notify_user: "notify_user: send the user a short message (shown in Flaio and sent to their connected chat, if any).",
+  handoff_session:
+    "handoff_session: move a session's task to a new session of another agent or model, in the same directory. Flaio writes the handoff note. You cannot hand off your own session.",
 };
 
 export interface SystemPromptOptions {
-  /** Tools the orchestrator is offered (offeredTools("orchestrator")). */
+  /** Tools the orchestrator is offered (the tools of its toolset this Flaio can serve). */
   tools: readonly string[];
   allowedDirs: readonly string[];
   playbook: string | null;

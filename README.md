@@ -69,7 +69,7 @@ Slack is the only messaging connector that is wired today.
 
 ### Orchestrator (optional, off by default)
 
-A pinned supervisor session on your own agent CLI that can see your other sessions, start, message and stop them, and notify you. It is woken with one batched prompt when a session starts waiting, exits or stalls. It only starts sessions in directories you allow, never answers another session's permission prompt, and logs everything it does. See [docs/orchestrator.md](docs/orchestrator.md).
+A pinned supervisor session on your own agent CLI that can see your other sessions, start, message and stop them, hand a task to another agent, and notify you. It is woken with one batched prompt when a session starts waiting, exits or stalls. It only starts sessions in directories you allow, never answers another session's permission prompt, and logs everything it does. See [docs/orchestrator.md](docs/orchestrator.md).
 
 ### Tickets and jobs
 
@@ -209,7 +209,7 @@ The `tickets` commands need `flaio login`.
 | `Ctrl+Q` | Quit and close all sessions                            |
 | `Ctrl+C` | Sent to the agent; quits Flaio when no session is open |
 
-On macOS, `Alt` is the Option key. Flaio recognises Option+1 to Option+9, Option+A and Option+H on a US English layout, or set your terminal to send Option as Esc.
+On macOS, `Alt` is the Option key. Flaio recognises Option+1 to Option+9, Option+A, Option+H and Option+L on a US English layout, or set your terminal to send Option as Esc.
 
 ## Slack setup
 
