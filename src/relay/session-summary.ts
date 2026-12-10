@@ -22,6 +22,17 @@
 //
 // Nothing is queued: a session that ends while the relay is disconnected has
 // no summary.
+//
+// Identity: `summary.sessionId` is the session's `reportId`, a UUID created
+// with the session. The local id (`session-N`) starts again at 1 on every
+// Flaio run, so it cannot name a session across runs: summaries of different
+// runs would share an id (and overwrote each other on platforms that stored
+// them under the session id alone).
+// Everything inside this process (this module's own maps, markSessionOutcome,
+// the relay's session registration) keeps using the local id.
+//
+// Sessions still open when Flaio quits are summarised by
+// flushSessionSummaries() (called from RelayClient.stop on a clean shutdown).
 // ---------------------------------------------------------------------------
 
 import path from "node:path";
@@ -39,6 +50,7 @@ const debugLog = makeDebugLog("relay");
 export type EndedSession = Pick<
   SessionState,
   | "id"
+  | "reportId"
   | "driverName"
   | "cwd"
   | "modelId"
@@ -95,7 +107,9 @@ export function buildSessionSummary(session: EndedSession, facts: SessionSummary
   const linesRemoved = finiteOrUndefined(session.totalLinesRemoved);
 
   return {
-    sessionId: session.id,
+    // Globally unique (see the header). A state without one only exists in
+    // tests: the app store gives every session a reportId.
+    sessionId: session.reportId ?? session.id,
     driver: session.driverName,
     model: session.modelId ?? null,
     repoFullName: facts.repoFullName,
@@ -119,12 +133,15 @@ export function buildSessionSummary(session: EndedSession, facts: SessionSummary
 const markedOutcomes = new Map<string, SessionOutcome>();
 
 /**
- * Say how a session is about to end, before closing it: a handoff marks the
- * source session `handed_off`, the orchestrator's stop_session `stopped`.
- * Without a mark the outcome comes from the exit (see deriveExit).
+ * Say how a session (local id) ends, before it is closed: a handoff marks the
+ * source session `handed_off`, a job runner marks the session of a finished
+ * phase `completed` (Flaio closes that agent later, which would otherwise
+ * read as `stopped`). The latest mark wins; `null` removes it. Without a mark
+ * the outcome comes from the exit (see deriveExit).
  */
-export function markSessionOutcome(sessionId: string, outcome: SessionOutcome): void {
-  markedOutcomes.set(sessionId, outcome);
+export function markSessionOutcome(sessionId: string, outcome: SessionOutcome | null): void {
+  if (outcome === null) markedOutcomes.delete(sessionId);
+  else markedOutcomes.set(sessionId, outcome);
 }
 
 // ---- Reporter ----------------------------------------------------------------
@@ -158,6 +175,8 @@ export class SessionSummaryReporter {
   private readonly repos = new Map<string, string>();
   private readonly tickets = new Map<string, string>();
   private readonly firstSeen = new Map<string, number>();
+  /** Sessions summarised while still open (flushOpenSessions): not reported again when they close. */
+  private readonly flushed = new Set<string>();
   private unsubs: Array<() => void> = [];
 
   constructor(deps: SessionSummaryReporterDeps) {
@@ -189,7 +208,9 @@ export class SessionSummaryReporter {
         this.noteLiveSessions(state.sessions);
         const live = new Set(state.sessions.map((s) => s.id));
         for (const ended of prev.sessions) {
-          if (!live.has(ended.id)) this.sessionEnded(ended);
+          if (live.has(ended.id)) continue;
+          if (this.flushed.delete(ended.id)) continue;
+          this.sessionEnded(ended);
         }
       }),
     );
@@ -199,6 +220,22 @@ export class SessionSummaryReporter {
   stop(): void {
     for (const unsub of this.unsubs) unsub();
     this.unsubs = [];
+  }
+
+  /**
+   * Clean shutdown: summarise every session that is still open, as if it ended
+   * now. An open session has no exit code, so without a mark its outcome is
+   * `stopped`. Each session is reported once: closing it afterwards sends
+   * nothing. Returns how many summaries were handed to `send`.
+   */
+  flushOpenSessions(): number {
+    let sent = 0;
+    for (const session of this.sessions.getState().sessions) {
+      if (this.flushed.has(session.id)) continue;
+      this.flushed.add(session.id);
+      if (this.sessionEnded(session)) sent++;
+    }
+    return sent;
   }
 
   /** Why a session's summary would not be sent right now; null when it would be. */
@@ -226,7 +263,8 @@ export class SessionSummaryReporter {
     }
   }
 
-  private sessionEnded(session: SessionState): void {
+  /** Send the summary of an ended session. True when it was handed to `send`. */
+  private sessionEnded(session: SessionState): boolean {
     const id = session.id;
     const skip = this.skipReason(id);
     const repoFullName = this.repos.get(id) ?? null;
@@ -241,13 +279,15 @@ export class SessionSummaryReporter {
 
     if (skip) {
       debugLog(`relay: no session summary for ${id} (${skip})`);
-      return;
+      return false;
     }
     try {
       const summary = buildSessionSummary(session, { repoFullName, ticketId, startedAt, endedAt: this.now(), outcome });
       this.send({ type: "cli_session_summary", summary });
+      return true;
     } catch (err) {
       debugLog(`relay: session summary for ${id} failed: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     }
   }
 }
@@ -266,6 +306,15 @@ export function startSessionSummaries(send: SessionSummaryReporterDeps["send"]):
   }
   reporter = new SessionSummaryReporter({ send });
   reporter.start();
+}
+
+/**
+ * Clean shutdown of the CLI: send the summary of every session still open.
+ * Returns how many were sent (0 when summaries never started). The caller
+ * gives the socket a moment to drain before closing it.
+ */
+export function flushSessionSummaries(): number {
+  return reporter?.flushOpenSessions() ?? 0;
 }
 
 /** Test helper. */

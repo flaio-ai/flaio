@@ -19,7 +19,7 @@ export interface DeliveredMemory {
   orgId: string;
   /** "owner/name" */
   repoFullName: string;
-  /** Approved entries, most relevant first (the order the relay sent). */
+  /** Approved entries, most recently updated first (the order the relay sent). */
   entries: readonly TeamMemoryItem[];
   /** epoch ms the set arrived */
   receivedAt: number;

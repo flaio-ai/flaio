@@ -4,7 +4,7 @@ import type { TeamMemoryItem } from "../contracts/supervisor.js";
 import { handleMcpToolCall } from "../mcp/bridge.js";
 import { _clearMcpSessions, registerMcpSession } from "../mcp/session-registry.js";
 import { handleToolCall, ToolInputError, ToolNotAllowedError, type ToolContext } from "../mcp/tool-handlers.js";
-import { _clearToolHandlers } from "../mcp/tool-registry.js";
+import { _clearToolHandlers, servableTools } from "../mcp/tool-registry.js";
 import type { CliMemoryProposeMsg, CliMemorySearchMsg } from "../relay/relay-protocol.js";
 import { registerMemoryToolHandlers } from "./memory-tools.js";
 import { RELAY_NOT_CONNECTED_MESSAGE, TeamMemory } from "./team-memory.js";
@@ -135,6 +135,33 @@ describe("team memory tools", () => {
     const token = registerMcpSession({ ticketId: null, jobId: null, sessionId: "s1", toolset: "session", worktreePath: "/work/api" });
     const result = await handleMcpToolCall({ token, tool: "search_team_memory", input: { query: "deploy" } });
     expect(result).toEqual({ ok: false, code: "error", error: RELAY_NOT_CONNECTED_MESSAGE });
+  });
+
+  it("is offered to new agents only while team memory is enabled, and never by a process without the handlers", () => {
+    // Attached without an enabled check (as above): offered.
+    expect(servableTools("session")).toEqual(["search_team_memory", "propose_memory"]);
+    expect(servableTools("ticket")).toEqual(expect.arrayContaining(["complete_phase", "search_team_memory", "propose_memory"]));
+    expect(servableTools("pr_review")).not.toContain("search_team_memory");
+
+    detach();
+    let enabled = false;
+    detach = registerMemoryToolHandlers(memory, { getSessionForTicket: () => undefined, isEnabled: () => enabled });
+    expect(servableTools("session")).toEqual([]);
+    expect(servableTools("ticket")).toEqual([
+      "get_ticket_context",
+      "submit_plan",
+      "ask_question",
+      "record_decision",
+      "report_progress",
+      "complete_phase",
+    ]);
+    enabled = true;
+    expect(servableTools("session")).toEqual(["search_team_memory", "propose_memory"]);
+
+    // A process that never attached them (the cloud runner, `flaio mcp`).
+    detach();
+    expect(servableTools("ticket")).not.toContain("search_team_memory");
+    detach = registerMemoryToolHandlers(memory, { getSessionForTicket: () => undefined });
   });
 
   it("detaches both handlers", () => {

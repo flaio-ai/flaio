@@ -56,6 +56,13 @@ describe("buildSessionSummary", () => {
     });
   });
 
+  it("reports the globally unique id of the session, not the per-process one", () => {
+    const reportId = "0b0f6f0e-6f67-4c3e-9d57-3f1f3f1b8a11";
+    const summary = buildSessionSummary(ended({ reportId, exitCode: 0 }), { repoFullName: null, endedAt: 2_000 });
+    expect(summary.sessionId).toBe(reportId);
+    expect(JSON.stringify(summary)).not.toContain("session-7");
+  });
+
   it("never carries the full working directory", () => {
     const summary = buildSessionSummary(ended({ exitCode: 0 }), { repoFullName: null, endedAt: 2_000 });
     expect(summary.cwdBasename).toBe("acme-api");
@@ -272,6 +279,71 @@ describe("SessionSummaryReporter", () => {
     expect(h.sent[1]?.summary.outcome).toBe("stopped");
   });
 
+  it("keeps the latest mark, and a null mark goes back to the exit", () => {
+    const h = harness();
+    const a = h.add({ id: "a" });
+    h.detect(a);
+    markSessionOutcome(a, "completed");
+    markSessionOutcome(a, "handed_off");
+    h.remove(a);
+    expect(h.sent[0]?.summary.outcome).toBe("handed_off");
+
+    const b = h.add({ id: "b" });
+    h.detect(b);
+    markSessionOutcome(b, "completed");
+    markSessionOutcome(b, null);
+    h.remove(b);
+    expect(h.sent[1]?.summary.outcome).toBe("stopped");
+  });
+
+  it("reports a job session that Flaio closes after a finished phase as completed", () => {
+    const h = harness();
+    const id = h.add({ startedBy: "job" });
+    h.detect(id);
+    h.tickets.set(id, "ticket-1");
+    markSessionOutcome(id, "completed");
+    // Closed by the job runner (superseded by the next job): no exit code.
+    h.remove(id);
+    expect(h.sent[0]?.summary).toMatchObject({ outcome: "completed", exitCode: null, startedBy: "job", ticketId: "ticket-1" });
+  });
+
+  it("summarises the sessions still open on shutdown, once each", () => {
+    const h = harness();
+    const open = h.add({ id: "s1", reportId: "11111111-1111-4111-8111-111111111111", startedAt: 9_000 });
+    const marked = h.add({ id: "s2", reportId: "22222222-2222-4222-8222-222222222222" });
+    const personal = h.add({ id: "s3" });
+    h.detect(open);
+    h.detect(marked);
+    markSessionOutcome(marked, "completed");
+    h.advance(1_000);
+
+    expect(h.reporter.flushOpenSessions()).toBe(2);
+    expect(h.sent.map((m) => m.summary)).toEqual([
+      expect.objectContaining({ sessionId: "11111111-1111-4111-8111-111111111111", outcome: "stopped", exitCode: null, endedAt: 11_000 }),
+      expect.objectContaining({ sessionId: "22222222-2222-4222-8222-222222222222", outcome: "completed" }),
+    ]);
+
+    // A second flush, and the sessions closing afterwards, send nothing more.
+    expect(h.reporter.flushOpenSessions()).toBe(0);
+    h.remove(open);
+    h.remove(marked);
+    h.remove(personal);
+    expect(h.sent).toHaveLength(2);
+
+    // A session created after the flush is reported normally when it ends.
+    const later = h.add({ id: "s4" });
+    h.detect(later);
+    h.remove(later);
+    expect(h.sent).toHaveLength(3);
+  });
+
+  it("flushes nothing while the relay is not connected", () => {
+    const h = harness({ status: "disconnected" });
+    h.detect(h.add());
+    expect(h.reporter.flushOpenSessions()).toBe(0);
+    expect(h.sent).toHaveLength(0);
+  });
+
   it("covers sessions that already existed when it started", () => {
     const sessions = createStore<{ sessions: SessionState[] }>(() => ({
       sessions: [{ id: "s1", driverName: "codex", displayName: "Codex", cwd: CWD, status: "running" }],
@@ -355,8 +427,10 @@ describe("session exit race", () => {
     expect(relayStore.getState().sessionOrgSettings.has(session.id)).toBe(false);
 
     expect(sent).toHaveLength(1);
+    expect(session.reportId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(sent[0]?.summary).toMatchObject({
-      sessionId: session.id,
+      // The summary names the session by its unique id; the local id restarts with every Flaio run.
+      sessionId: session.reportId,
       driver: "claude",
       model: "claude-opus-4-6",
       repoFullName: "acme/api",
@@ -386,6 +460,17 @@ describe("session exit race", () => {
     appStore.getState().closeSession(session.id);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.summary).toMatchObject({ exitCode: null, outcome: "stopped", startedBy: "job", costUsd: 2.5 });
+  });
+
+  it("gives every session its own report id and keeps the short local id", () => {
+    const a = startFakeSession();
+    const b = startFakeSession();
+    expect(a.id).toMatch(/^session-\d+$/);
+    expect(a.reportId).not.toBe(b.reportId);
+    expect(appStore.getState().sessions.find((s) => s.id === a.id)?.reportId).toBe(a.reportId);
+    appStore.getState().closeSession(a.id);
+    appStore.getState().closeSession(b.id);
+    expect(sent.map((m) => m.summary.sessionId)).toEqual([a.reportId, b.reportId]);
   });
 
   it("existing call sites still create sessions started by the user", () => {

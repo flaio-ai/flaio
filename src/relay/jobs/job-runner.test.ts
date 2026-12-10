@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Job, JobKind, TicketAgentSession } from "../../contracts/agent-loop.js";
+import type { FlaioMcpToolName } from "../../contracts/mcp-tools.js";
 import { TicketPhaseBus } from "../../contracts/ticket-phase-bus.js";
 import { ClaudeDriver } from "../../agents/drivers/claude-driver.js";
 import type { AgentStatus, BaseDriver, TicketSpawnConfig, TicketSpawnOptions } from "../../agents/drivers/base-driver.js";
@@ -78,6 +79,8 @@ interface Harness {
   bus: TicketPhaseBus;
   clock: { now: number };
   mcpCalls: [string, string][];
+  /** markSessionOutcome calls and session closes, in order ("close" for a close). */
+  outcomes: [string, string | null][];
   /** One entry per getMcpSpawnConfig call: worktree + dispose/rebind spies. */
   mcpConfigs: { worktreePath: string; disposed: number; rebound: string[]; permissions?: { allow: string[]; deny: string[] } }[];
   ofType<T extends CliToRelayMsg["type"]>(type: T): Extract<CliToRelayMsg, { type: T }>[];
@@ -87,7 +90,9 @@ interface Harness {
 let tmp: string;
 let harness: Harness;
 
-function makeHarness(opts: { mcpPath?: string; failStart?: boolean; ticketGit?: TicketGitOps } = {}): Harness {
+function makeHarness(
+  opts: { mcpPath?: string; failStart?: boolean; ticketGit?: TicketGitOps; offeredTicketTools?: () => readonly FlaioMcpToolName[] } = {},
+): Harness {
   const driver = new ClaudeDriver();
   const sent: CliToRelayMsg[] = [];
   const sessions: FakeSession[] = [];
@@ -95,6 +100,7 @@ function makeHarness(opts: { mcpPath?: string; failStart?: boolean; ticketGit?: 
   const bus = new TicketPhaseBus();
   const clock = { now: 1_000_000 };
   const mcpCalls: [string, string][] = [];
+  const outcomes: Harness["outcomes"] = [];
   const mcpConfigs: Harness["mcpConfigs"] = [];
   let uuidIdx = 0;
   let sessionIdx = 0;
@@ -109,6 +115,7 @@ function makeHarness(opts: { mcpPath?: string; failStart?: boolean; ticketGit?: 
       branchName: "ticket/t1",
     }),
     ticketGit: opts.ticketGit,
+    offeredTicketTools: opts.offeredTicketTools,
     getDriver: (name) => (name === "claude" ? driver : undefined),
     createSession: (_driverName, cwd) => {
       const s = new FakeSession(`session-${++sessionIdx}`, driver, cwd);
@@ -122,11 +129,13 @@ function makeHarness(opts: { mcpPath?: string; failStart?: boolean; ticketGit?: 
     closeSession: (id) => {
       const s = sessions.find((x) => x.id === id);
       if (s && !s.closed) {
+        outcomes.push([id, "close"]);
         s.closed = true;
         s.setStatus("exited");
         s.removeAllListeners();
       }
     },
+    markSessionOutcome: (id, outcome) => outcomes.push([id, outcome]),
     announceSession: () => undefined,
     tracker,
     bus,
@@ -161,6 +170,7 @@ function makeHarness(opts: { mcpPath?: string; failStart?: boolean; ticketGit?: 
     bus,
     clock,
     mcpCalls,
+    outcomes,
     mcpConfigs,
     ofType: (type) => sent.filter((m) => m.type === type) as never,
     last: () => sessions[sessions.length - 1] as FakeSession,
@@ -1116,6 +1126,90 @@ describe("request_changes after the interactive plan completed", () => {
 // Ticket branch: fetch before the agent, push after complete_phase
 // ---------------------------------------------------------------------------
 
+describe("ticket agent permissions and team memory", () => {
+  const memoryRules = (h: Harness) => (h.mcpConfigs.at(-1)?.permissions?.allow ?? []).filter((rule) => rule.includes("memory"));
+
+  it("pre-allows search_team_memory when this Flaio offers it, read when the job starts", async () => {
+    let offered: FlaioMcpToolName[] = ["get_ticket_context", "complete_phase", "search_team_memory", "propose_memory"];
+    const h = makeHarness({ mcpPath: "/tmp/flaio-mcp.json", offeredTicketTools: () => offered });
+    await h.runner.runJob(runJobMsg(job("implement", "job1", "acceptEdits"), null));
+    expect(memoryRules(h)).toEqual(["mcp__flaio__search_team_memory"]);
+
+    // Team memory switched off before the next job.
+    offered = ["get_ticket_context", "complete_phase"];
+    await h.runner.runJob(runJobMsg(job("review_fixes", "job2", "acceptEdits"), null));
+    expect(memoryRules(h)).toEqual([]);
+    h.runner.dispose();
+  });
+
+  it("allows no memory tool on a runner that does not say what it offers (cloud runner)", async () => {
+    await harness.runner.runJob(runJobMsg(job("implement", "job1", "acceptEdits"), null));
+    expect(memoryRules(harness)).toEqual([]);
+    expect(harness.mcpConfigs.at(-1)?.permissions?.allow).toContain("mcp__flaio__complete_phase");
+  });
+});
+
+describe("session summary outcome of a job session", () => {
+  const complete = (h: Harness, jobId: string | null, result: "success" | "needs_info" | "failed") =>
+    h.bus.emitEvent("phase_complete", { ticketId: "t1", jobId, completion: { result, summary: "Done", testsRun: [] } });
+
+  it("marks the session completed on a successful complete_phase, before Flaio closes it for the next job", async () => {
+    const h = harness;
+    await h.runner.runJob(runJobMsg(job("plan", "job1", "plan"), null));
+    expect(h.outcomes).toEqual([]);
+    complete(h, "job1", "success");
+    expect(h.outcomes).toEqual([["session-1", "completed"]]);
+
+    // The agent stayed open; the next job closes it. Its summary says completed, not stopped.
+    await h.runner.runJob(runJobMsg(job("implement", "job2", "acceptEdits"), null));
+    expect(h.outcomes).toEqual([
+      ["session-1", "completed"],
+      ["session-1", "close"],
+    ]);
+  });
+
+  it("marks a phase the agent reported failed, and leaves a parked question to the exit", async () => {
+    const h = harness;
+    await h.runner.runJob(runJobMsg(job("implement", "job1", "acceptEdits"), null));
+    complete(h, "job1", "failed");
+    expect(h.outcomes).toEqual([["session-1", "failed"]]);
+
+    await h.runner.runJob(runJobMsg(job("implement", "job2", "acceptEdits"), null));
+    complete(h, "job2", "needs_info");
+    expect(h.outcomes.at(-1)).toEqual(["session-2", null]);
+  });
+
+  it("marks nothing for a cancelled job, a stale completion or a duplicate one", async () => {
+    const h = harness;
+    await h.runner.runJob(runJobMsg(job("plan", "job1", "plan"), null));
+    complete(h, "stale-job", "success");
+    expect(h.outcomes).toEqual([]);
+    complete(h, "job1", "success");
+    complete(h, "job1", "success");
+    expect(h.outcomes).toEqual([["session-1", "completed"]]);
+
+    await h.runner.runJob(runJobMsg(job("implement", "job2", "acceptEdits"), null));
+    h.runner.cancelJob({ type: "relay_cancel_job", jobId: "job2", ticketId: "t1", reason: "user" });
+    expect(h.outcomes.filter(([id]) => id === "session-2")).toEqual([["session-2", "close"]]);
+  });
+
+  it("removes the mark when a finished session is given new work", async () => {
+    const h = harness;
+    const ip = mapStartInteractivePlanning(
+      { type: "relay_start_interactive_planning", ticketId: "t1", ticketTitle: "Fix login", ticketDescription: "", systemInstructions: [], cwd: tmp },
+      undefined,
+      [],
+      1,
+    );
+    await h.runner.runJob(ip.msg, ip.options);
+    complete(h, ip.msg.job.id, "success");
+    expect(h.outcomes).toEqual([["session-1", "completed"]]);
+
+    await h.runner.requestChanges({ type: "relay_request_changes", ticketId: "t1", sessionId: h.last().id, feedback: "Add tests" });
+    expect(h.outcomes.at(-1)).toEqual(["session-1", null]);
+  });
+});
+
 describe("JobRunner ticket branch push", () => {
   const HEAD = "a".repeat(40);
 
@@ -1250,7 +1344,10 @@ describe("JobRunner ticket branch push", () => {
   it("reports no new commits explicitly instead of failing, without a head when nothing is on origin", async () => {
     await h.runner.runJob(runJobMsg(job("ci_fix", "job1", "acceptEdits"), null));
     complete("job1");
+    // The session's summary outcome follows the push, not the agent's complete_phase.
+    expect(h.outcomes).toEqual([]);
     await git.finish({ outcome: "no_commits", headSha: null, commitCount: 0 });
+    expect(h.outcomes).toEqual([["session-1", "completed"]]);
     const done = h.ofType("cli_phase_complete");
     expect(done).toHaveLength(1);
     expect(done[0]?.gitContext).toEqual({ branch: "ticket/t1" });
@@ -1268,6 +1365,7 @@ describe("JobRunner ticket branch push", () => {
     ]);
     expect(h.tracker.get("t1")?.status).toBe("failed");
     expect(h.runner.activeJobIds()).toEqual([]);
+    expect(h.outcomes).toEqual([["session-1", "failed"]]);
     // A late exit of the agent adds nothing.
     h.last().exit(0);
     expect(h.ofType("cli_job_failed")).toHaveLength(1);
