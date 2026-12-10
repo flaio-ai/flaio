@@ -23,7 +23,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { stripAnsi } from "../../strip-ansi.js";
 import { isPrJobKind, type Job, type JobKind, type TicketAgentSession, type TicketEventPayloads } from "../../contracts/agent-loop.js";
-import { TICKET_WORKSPACE_DIR, TICKET_WORKSPACE_FILES } from "../../contracts/mcp-tools.js";
+import type { SessionOutcome } from "../../contracts/supervisor.js";
+import { TICKET_WORKSPACE_DIR, TICKET_WORKSPACE_FILES, type FlaioMcpToolName } from "../../contracts/mcp-tools.js";
 import { ticketPhaseBus, type TicketPhaseBus, type TicketPhaseBusEvents } from "../../contracts/ticket-phase-bus.js";
 import { isSafeAgentArg, type AgentStatus, type BaseDriver, type TicketSpawnConfig, type TicketSpawnOptions } from "../../agents/drivers/base-driver.js";
 import type { AgentSessionInfo } from "../../agents/agent-session.js";
@@ -87,6 +88,14 @@ export interface JobRunnerDeps {
   createSession(driverName: string, cwd: string, opts: { print: boolean }): JobAgentSession | null;
   getSession(sessionId: string): JobAgentSession | null;
   closeSession(sessionId: string): void;
+  /**
+   * Say how a job's session ends, for its session summary (see
+   * markSessionOutcome in ../session-summary.ts). After complete_phase the
+   * agent stays open and Flaio closes it later (the next job, a cancel, the
+   * CLI quitting): without this the summary would say `stopped`. `null`
+   * removes the mark when the session is given new work.
+   */
+  markSessionOutcome?(sessionId: string, outcome: SessionOutcome | null): void;
   /** Called after spawn: set session meta / register with the relay. */
   announceSession(session: JobAgentSession, meta: { interactive: boolean; command: string }): void;
   tracker: TicketTracker;
@@ -111,6 +120,13 @@ export interface JobRunnerDeps {
    * cli_phase_complete carries only the branch name (the pre-push behaviour).
    */
   ticketGit?: TicketGitOps;
+  /**
+   * The tools this process offers a ticket agent (servableTools("ticket") of
+   * src/mcp/tool-registry.ts), read when a job starts. Decides which read-only
+   * tools beyond the ticket loop are pre-allowed (search_team_memory when team
+   * memory is on). Unset: the ticket loop tools only.
+   */
+  offeredTicketTools?: () => readonly FlaioMcpToolName[];
 }
 
 interface RunContext {
@@ -207,6 +223,7 @@ export class JobRunner {
       createSession: (driverName, cwd, opts) => deps.createSession(driverName, cwd, opts),
       getSession: (id) => deps.getSession(id),
       closeSession: (id) => deps.closeSession(id),
+      markSessionOutcome: (id, outcome) => deps.markSessionOutcome?.(id, outcome),
       announceSession: (session, meta) => deps.announceSession(session, meta),
       workspace: () => this.workspace,
       mcpProvider: () => this.getMcpSpawnConfig,
@@ -396,7 +413,12 @@ export class JobRunner {
         worktreePath: workdir,
         ...(options.legacy
           ? {}
-          : { permissions: ticketAgentPermissions(job, { flaioPushes: !!git && isCodeChangingJob(job) }) }),
+          : {
+              permissions: ticketAgentPermissions(job, {
+                flaioPushes: !!git && isCodeChangingJob(job),
+                offeredTools: this.deps.offeredTicketTools?.(),
+              }),
+            }),
       });
     } catch (err) {
       debugLog(`jobs: getMcpSpawnConfig failed for ${ticket.id}: ${errMessage(err)}`);
@@ -639,6 +661,8 @@ export class JobRunner {
       feedback: msg.feedback,
     };
     run.finished = false;
+    // The session has new work: its earlier phase no longer says how it ends.
+    this.deps.markSessionOutcome?.(run.session.id, null);
     run.submittedPlan = undefined;
     run.idleSince = null;
     run.lastActivityAt = now;
@@ -1271,6 +1295,12 @@ export class JobRunner {
     // The runner pushes the branch first: the outcome (and the status) follows the push.
     const git = run && !run.finished && !run.legacy && result === "success" && isCodeChangingJob(run.job) ? run.ctx.git : undefined;
     const ticketGit = this.deps.ticketGit;
+    // How the session ends, for its summary: the agent stays open after
+    // complete_phase and Flaio closes it later. With a push pending, the
+    // outcome follows the push (publishAndComplete).
+    if (run && !run.finished && !(git && ticketGit)) {
+      this.deps.markSessionOutcome?.(run.session.id, result === "success" ? "completed" : result === "failed" ? "failed" : null);
+    }
     if (run && git && ticketGit) {
       this.markFinished(run);
       tracker.setActiveJob(p.ticketId, null);
@@ -1354,6 +1384,7 @@ export class JobRunner {
       const note = describeTicketPush(pushed);
       progress("done", note);
       setStatus("done");
+      if (run.job === job) this.deps.markSessionOutcome?.(run.session.id, "completed");
       this.sendJobEnd(job, {
         type: "cli_phase_complete",
         ticketId,
@@ -1374,6 +1405,7 @@ export class JobRunner {
       debugLog(`jobs: ${job.id} push of ${git.branch} failed: ${error}`);
       progress("failed", error.slice(0, 500));
       setStatus("failed");
+      if (run.job === job) this.deps.markSessionOutcome?.(run.session.id, "failed");
       this.sendJobEnd(job, { type: "cli_job_failed", jobId: job.id, ticketId, error });
     } finally {
       this.publishing.delete(job.id);

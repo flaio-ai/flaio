@@ -28,8 +28,8 @@ claude plugin validate ./plugin
 
 ## How it connects
 
-- **Sessions Flaio starts** set `FLAIO_TICKET_ID`, `FLAIO_JOB_ID`, `FLAIO_TICKET_WORKTREE`, `FLAIO_MCP_TOKEN` and `FLAIO_HOOK_SOCKET` in the agent's environment. The MCP server forwards each tool call to the running Flaio CLI over its local socket, authenticated by the per-session token. The CLI writes the ticket workspace and reports the event to Flaio.
-- **Manual sessions** have no token or CLI connection, so the tools only read and write the ticket workspace in `.flaio/ticket/`. The ticket comes from `--ticket`, then `FLAIO_TICKET_ID`, then `.flaio/ticket/state.json`.
+- **Sessions Flaio starts** set `FLAIO_TICKET_ID`, `FLAIO_JOB_ID`, `FLAIO_TICKET_WORKTREE`, `FLAIO_MCP_TOKEN`, `FLAIO_HOOK_SOCKET` and `FLAIO_MCP_TOOLS` in the agent's environment. `FLAIO_MCP_TOOLS` names the tools that Flaio can serve, so the server may also offer the team memory tools (`search_team_memory`, `propose_memory`) there. The MCP server forwards each tool call to the running Flaio CLI over its local socket, authenticated by the per-session token. The CLI writes the ticket workspace and reports the event to Flaio.
+- **Manual sessions** have no token or CLI connection, so the server offers the six ticket tools only, and they only read and write the ticket workspace in `.flaio/ticket/`. The ticket comes from `--ticket`, then `FLAIO_TICKET_ID`, then `.flaio/ticket/state.json`.
 
 ## Ticket workspace
 

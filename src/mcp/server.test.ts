@@ -4,11 +4,19 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { offeredTools, type FlaioMcpToolset } from "../contracts/mcp-tools.js";
+import { FLAIO_MCP_TOOLSETS, offeredTools, type FlaioMcpToolName, type FlaioMcpToolset } from "../contracts/mcp-tools.js";
 import { ticketPhaseBus } from "../contracts/ticket-phase-bus.js";
 import { HookServer } from "../hooks/hook-server.js";
 import { readWorkspace, writeBrief } from "../workspace/ticket-workspace.js";
-import { createFlaioMcpServer, createProcessToolCaller, resolveMcpRuntimeConfig, type ToolCaller } from "./server.js";
+import {
+  buildServerInstructions,
+  createFlaioMcpServer,
+  createProcessToolCaller,
+  parseServableToolsEnv,
+  resolveMcpRuntimeConfig,
+  resolveOfferedTools,
+  type ToolCaller,
+} from "./server.js";
 import { _clearMcpSessions, registerMcpSession } from "./session-registry.js";
 
 let wt: string;
@@ -23,8 +31,8 @@ afterEach(() => {
   ticketPhaseBus.removeAllListeners();
 });
 
-async function connect(callTool: ToolCaller, toolset?: FlaioMcpToolset) {
-  const server = createFlaioMcpServer({ callTool, version: "test", ...(toolset ? { toolset } : {}) });
+async function connect(callTool: ToolCaller, toolset?: FlaioMcpToolset, tools?: readonly FlaioMcpToolName[]) {
+  const server = createFlaioMcpServer({ callTool, version: "test", ...(toolset ? { toolset } : {}), ...(tools ? { tools } : {}) });
   const [clientT, serverT] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "1" });
   await Promise.all([server.connect(serverT), client.connect(clientT)]);
@@ -38,7 +46,16 @@ describe("Flaio MCP server", () => {
     // The toolset minus the tools that have no handler yet (FLAIO_MCP_PENDING_TOOLS).
     expect(tools.map((t) => t.name).sort()).toEqual(offeredTools("ticket").sort());
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan"],
+      [
+        "ask_question",
+        "complete_phase",
+        "get_ticket_context",
+        "propose_memory",
+        "record_decision",
+        "report_progress",
+        "search_team_memory",
+        "submit_plan",
+      ],
     );
     expect(tools.map((t) => t.name)).not.toContain("submit_review");
     for (const t of tools) expect(t.description).toBeTruthy();
@@ -60,6 +77,21 @@ describe("Flaio MCP server", () => {
     const bad = await client.callTool({ name: "submit_review", arguments: { verdict: "lgtm", summary: "x" } });
     expect(bad.isError).toBe(true);
     expect(calls).toHaveLength(1);
+  });
+
+  it("registers only the tools it is given, and its instructions name no other", async () => {
+    const core = offeredTools("ticket").filter((t) => !t.includes("memory"));
+    const { client } = await connect(async () => ({ ok: true }), "ticket", core);
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(
+      ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan"],
+    );
+    expect(client.getInstructions()).toContain("complete_phase");
+    expect(client.getInstructions()).not.toMatch(/memory/i);
+
+    // A tool outside the toolset is ignored even when it is named.
+    const review = await connect(async () => ({ ok: true }), "pr_review", ["submit_review", "search_team_memory", "submit_plan"]);
+    expect((await review.client.listTools()).tools.map((t) => t.name)).toEqual(["submit_review"]);
   });
 
   it("reads the toolset from FLAIO_MCP_TOOLSET", () => {
@@ -148,5 +180,105 @@ describe("Flaio MCP server", () => {
     } finally {
       await hookServer.stop();
     }
+  });
+});
+
+describe("what a flaio mcp process offers", () => {
+  const TOKEN = "t".repeat(64);
+  const CORE = ["get_ticket_context", "submit_plan", "ask_question", "record_decision", "report_progress", "complete_phase"];
+  const offer = (env: NodeJS.ProcessEnv) => resolveOfferedTools(resolveMcpRuntimeConfig({}, env, "/w"));
+
+  it("standalone (no token): only the core tools, whatever the environment says", () => {
+    expect(offer({})).toEqual(CORE);
+    expect(offer({ FLAIO_MCP_TOOLS: "get_ticket_context,search_team_memory,propose_memory" })).toEqual(CORE);
+    expect(offer({ FLAIO_MCP_TOOLSET: "session" })).toEqual([]);
+    expect(offer({ FLAIO_MCP_TOOLSET: "orchestrator" })).toEqual([]);
+    expect(offer({ FLAIO_MCP_TOOLSET: "pr_review" })).toEqual(["get_ticket_context", "report_progress", "submit_review"]);
+  });
+
+  it("attached to a Flaio CLI that did not say what it serves: only the core tools", () => {
+    expect(offer({ FLAIO_MCP_TOKEN: TOKEN })).toEqual(CORE);
+    // The plugin's .mcp.json may pass an unexpanded placeholder.
+    expect(offer({ FLAIO_MCP_TOKEN: TOKEN, FLAIO_MCP_TOOLS: "${FLAIO_MCP_TOOLS}" })).toEqual(CORE);
+    expect(offer({ FLAIO_MCP_TOKEN: TOKEN, FLAIO_MCP_TOOLSET: "session" })).toEqual([]);
+  });
+
+  it("attached to a Flaio CLI: exactly the tools of the toolset that CLI can serve", () => {
+    // A cloud runner: no memory handlers, so its ticket agent is not offered the memory tools.
+    expect(offer({ FLAIO_MCP_TOKEN: TOKEN, FLAIO_MCP_TOOLS: CORE.join(",") })).toEqual(CORE);
+    // The Flaio TUI with team memory on.
+    expect(offer({ FLAIO_MCP_TOKEN: TOKEN, FLAIO_MCP_TOOLS: [...CORE, "search_team_memory", "propose_memory"].join(",") })).toEqual([
+      ...CORE,
+      "search_team_memory",
+      "propose_memory",
+    ]);
+    expect(offer({ FLAIO_MCP_TOKEN: TOKEN, FLAIO_MCP_TOOLSET: "session", FLAIO_MCP_TOOLS: "search_team_memory" })).toEqual([
+      "search_team_memory",
+    ]);
+    // Nothing servable is a valid answer, and names outside the toolset or the contract change nothing.
+    expect(offer({ FLAIO_MCP_TOKEN: TOKEN, FLAIO_MCP_TOOLSET: "session", FLAIO_MCP_TOOLS: "" })).toEqual([]);
+    expect(
+      offer({ FLAIO_MCP_TOKEN: TOKEN, FLAIO_MCP_TOOLSET: "session", FLAIO_MCP_TOOLS: "submit_review, propose_memory ,rm_rf,schedule" }),
+    ).toEqual(["propose_memory"]);
+  });
+
+  it("never offers a pending tool, even when the CLI names it", () => {
+    for (const toolset of Object.keys(FLAIO_MCP_TOOLSETS) as FlaioMcpToolset[]) {
+      const everything = Object.values(FLAIO_MCP_TOOLSETS).flat().join(",");
+      const offered = offer({ FLAIO_MCP_TOKEN: TOKEN, FLAIO_MCP_TOOLSET: toolset, FLAIO_MCP_TOOLS: everything });
+      expect(offered).toEqual(offeredTools(toolset));
+    }
+  });
+
+  it("parses FLAIO_MCP_TOOLS into known tool names", () => {
+    expect(parseServableToolsEnv(undefined)).toBeNull();
+    expect(parseServableToolsEnv("")).toEqual([]);
+    expect(parseServableToolsEnv(" complete_phase ,nope,, search_team_memory")).toEqual(["complete_phase", "search_team_memory"]);
+  });
+
+  it("a standalone process registers none of the tools it could not serve", async () => {
+    const cfg = resolveMcpRuntimeConfig({ ticket: "t1" }, {}, wt);
+    const { client } = await connect(createProcessToolCaller(cfg), cfg.toolset, resolveOfferedTools(cfg));
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names.sort()).toEqual([...CORE].sort());
+    // Each offered tool is one this process handles: none can answer "not implemented".
+    const res = await client.callTool({ name: "get_ticket_context", arguments: {} });
+    expect(res.isError).toBeFalsy();
+  });
+});
+
+describe("server instructions", () => {
+  const mentioned = (text: string) => Object.values(FLAIO_MCP_TOOLSETS).flat().filter((tool) => text.includes(tool));
+
+  it("mention only tools that are offered, for every toolset and every subset the CLI can serve", () => {
+    for (const toolset of Object.keys(FLAIO_MCP_TOOLSETS) as FlaioMcpToolset[]) {
+      const all = FLAIO_MCP_TOOLSETS[toolset];
+      const subsets: FlaioMcpToolName[][] = [[...all], offeredTools(toolset), [], ...all.map((tool) => all.filter((t) => t !== tool))];
+      // Core tools are offered by every process: a subset always includes them.
+      const core = offeredTools(toolset).filter((t) => !t.includes("memory") && toolset !== "orchestrator");
+      for (const subset of subsets) {
+        const offered = [...new Set([...core, ...subset])];
+        const text = buildServerInstructions(toolset, offered);
+        expect(text.length).toBeGreaterThan(0);
+        for (const tool of mentioned(text)) expect(offered, `${toolset}: ${text}`).toContain(tool);
+      }
+    }
+  });
+
+  it("describe the memory tools of a ticket agent only when it has them", () => {
+    const core = offeredTools("ticket").filter((t) => !t.includes("memory"));
+    expect(buildServerInstructions("ticket", core)).not.toMatch(/memory/i);
+    expect(buildServerInstructions("ticket", [...core, "search_team_memory"])).toMatch(/search_team_memory/);
+    expect(buildServerInstructions("ticket", [...core, "search_team_memory"])).not.toMatch(/propose_memory/);
+    expect(buildServerInstructions("session", [])).not.toMatch(/search_team_memory|propose_memory/);
+  });
+
+  it("tell the orchestrator about scheduling and handoff only when it can do them", () => {
+    const text = buildServerInstructions("orchestrator", ["list_sessions", "read_session", "send_to_session", "notify_user"]);
+    expect(text).toContain("list_sessions and read_session to observe");
+    expect(text).toContain("send_to_session to act");
+    expect(text).toContain("notify_user");
+    expect(text).not.toMatch(/schedule|handoff_session|start_session|stop_session|search_team_memory/);
+    expect(buildServerInstructions("orchestrator", ["schedule", "handoff_session"])).toMatch(/handoff_session to act, schedule to wake/);
   });
 });

@@ -15,12 +15,23 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   FLAIO_MCP_SERVER_NAME,
+  FLAIO_MCP_TOOLS_ENV,
   isTicketBoundToolset,
   type FlaioMcpToolset,
   type SessionBoundToolset,
 } from "../contracts/mcp-tools.js";
 import { getHookSocketPath } from "../hooks/hook-server.js";
 import { registerMcpSession, revokeMcpSession } from "./session-registry.js";
+import { servableTools } from "./tool-registry.js";
+
+/**
+ * Value of FLAIO_MCP_TOOLS_ENV for a session of `toolset`: the tools this
+ * process (the one that answers the session's tool calls) can serve now. The
+ * `flaio mcp` process offers the agent exactly these.
+ */
+export function servableToolsEnv(toolset: FlaioMcpToolset | null | undefined): string {
+  return servableTools(toolset).join(",");
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -123,6 +134,7 @@ export function buildMcpConfigJson(
   if (jobId) env.FLAIO_JOB_ID = jobId;
   if (opts.worktreePath) env.FLAIO_TICKET_WORKTREE = opts.worktreePath;
   if (opts.toolset && opts.toolset !== "ticket") env.FLAIO_MCP_TOOLSET = opts.toolset;
+  env[FLAIO_MCP_TOOLS_ENV] = servableToolsEnv(opts.toolset);
   return { mcpServers: { [FLAIO_MCP_SERVER_NAME]: { command, args: [...args, ...toolArgs], env } } };
 }
 
@@ -189,6 +201,8 @@ export function getMcpSpawnConfig(ticketId: string, jobId: string | null, opts: 
   if (opts.tokenInAgentEnv !== false) {
     env.FLAIO_MCP_TOKEN = token;
     env.FLAIO_HOOK_SOCKET = opts.socketPath ?? getHookSocketPath();
+    // A plugin-provided Flaio server bridged with this token offers the same tools.
+    env[FLAIO_MCP_TOOLS_ENV] = servableToolsEnv(toolset);
   }
   if (jobId) env.FLAIO_JOB_ID = jobId;
   if (opts.worktreePath) env.FLAIO_TICKET_WORKTREE = opts.worktreePath;
@@ -214,6 +228,7 @@ export function buildSessionMcpConfigJson(
     FLAIO_HOOK_SOCKET: opts.socketPath ?? getHookSocketPath(),
     FLAIO_MCP_TOOLSET: toolset,
     FLAIO_SESSION_ID: sessionId,
+    [FLAIO_MCP_TOOLS_ENV]: servableToolsEnv(toolset),
   };
   return { mcpServers: { [FLAIO_MCP_SERVER_NAME]: { command, args: [...args, "mcp"], env } } };
 }
