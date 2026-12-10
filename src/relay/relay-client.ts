@@ -303,7 +303,10 @@ export class RelayClient extends EventEmitter {
     this.shouldReconnect = false;
 
     // First, while the socket is still open; the work below gives it time to leave.
-    const summariesSent = options.shuttingDown ? flushSessionSummaries() : 0;
+    if (options.shuttingDown) {
+      const sent = flushSessionSummaries();
+      if (sent > 0) debugLog(`relay: sent ${sent} session summar${sent === 1 ? "y" : "ies"} on shutdown`);
+    }
 
     // Auto-save all worktrees before shutting down
     await ticketTracker.flush();
@@ -350,8 +353,10 @@ export class RelayClient extends EventEmitter {
 
     if (this.ws) {
       const ws = this.ws;
-      // Best effort and bounded: quitting never waits long for a slow connection.
-      if (summariesSent > 0) await waitForSocketDrain(() => ws.bufferedAmount);
+      // The last messages (summaries of sessions closed or still open at quit)
+      // may still be buffered. Best effort and bounded: returns at once when
+      // nothing is waiting, and quitting never waits long for a slow connection.
+      if (options.shuttingDown) await waitForSocketDrain(() => ws.bufferedAmount);
       ws.close(1000);
       this.ws = null;
     }

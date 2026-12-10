@@ -18,7 +18,7 @@ These are the interfaces every Stage 1 workstream codes against. They are additi
 2. The orchestrator picks an online **Runner** (`runners/{runnerId}`) and sends `relay_run_job` with the job, the ticket's `agentSession` (or null on first run) and `briefMarkdown` from the context assembler.
 3. The CLI writes the brief to `.flaio/ticket/brief.md`, then **resumes** the ticket's agent session (or starts one) in `job.permissionMode`, with the Flaio MCP server attached. It replies `cli_job_claimed`, and `cli_agent_session` once the agent's real session id is known.
 4. The agent works and calls MCP tools: `get_ticket_context`, `submit_plan`, `ask_question`, `record_decision`, `report_progress`. Each becomes a `cli_ticket_event` → appended to `users/{uid}/tickets/{ticketId}/events`.
-5. The agent calls `complete_phase` → `cli_phase_complete`. This is the only success path; terminal idle detection may only mark a job `stuck` (`cli_job_failed` with `stuck: true`).
+5. The agent calls `complete_phase` → `cli_phase_complete`. This is the only success path; terminal idle detection may only mark a job `stuck` (`cli_job_failed` with `stuck: true`). For a successful code-changing phase (`implement`, `review_fixes`, `ci_fix`) in a ticket worktree the runner pushes the ticket branch to `origin` first (never a force push; the agent commits, the runner pushes) and sends `cli_phase_complete` afterwards, with `gitContext: { branch, headSha }` (`headSha` only when that commit is on `origin`). A push that cannot happen ends the job with `cli_job_failed` instead. Before a job starts in an existing ticket worktree the runner fetches and fast-forwards the branch; a diverged branch fails the job.
 6. The orchestrator's state machine decides the next job or a human gate.
 
 ## Messages
@@ -74,7 +74,7 @@ Contracts for four features that are built in parallel after this section lands.
 
 Naming: "orchestrator" here is the supervisor agent session in the CLI (toolset `orchestrator`, `src/orchestrator`). It is not the job orchestrator in `packages/relay-server/src/orchestrator`, which keeps its meaning from the sections above.
 
-All timestamps are epoch milliseconds. Session ids are Flaio session ids (the ones `cli_register_session` uses), not the agent CLI's own ids.
+All timestamps are epoch milliseconds. Session ids are Flaio session ids (the ones `cli_register_session` uses), not the agent CLI's own ids. One exception: `SessionSummary.sessionId` (see "Messages").
 
 ### MCP toolsets and tools
 
@@ -91,14 +91,14 @@ All timestamps are epoch milliseconds. Session ids are Flaio session ids (the on
 |---|---|---|
 | `list_sessions` | — | `sessions[]`: `sessionId`, `driver`, `displayName`, `cwd`, `status` (`idle`, `starting`, `running`, `waiting_input`, `waiting_permission`, `exited`), `detailedStatus`, `currentTool`, `model`, `costUsd`, `contextUsedPercent`, `linesAdded`, `linesRemoved`, `ticketId`, `lastActivityAt`, `isOrchestrator`. Unknown values are `null`. |
 | `read_session` | `sessionId`, `maxLines` (1–500, default 100) | `sessionId`, `lines[]` (plain text, oldest first), `truncated` |
-| `start_session` | `driver`, `cwd`, `prompt?`, `model?` | `sessionId` |
+| `start_session` | `driver`, `cwd`, `prompt?` (at most 16,000 characters), `model?` (at most 200) | `sessionId` |
 | `send_to_session` | `sessionId`, `text`, `submit` (default true: press Enter) | `ok` |
 | `stop_session` | `sessionId` | `ok` |
 | `schedule` | `when` (5-field cron expression in local time, or an ISO 8601 date-time for a single run), `instruction`, `label?` | `scheduleId` |
 | `list_schedules` | — | `schedules[]`: `scheduleId`, `kind` (`cron`, `once`), `when`, `instruction`, `label`, `nextRunAt`, `createdAt` |
 | `cancel_schedule` | `scheduleId` | `ok` |
 | `notify_user` | `message`, `urgency` (`low`, `normal`, `high`; default `normal`) | `ok` |
-| `handoff_session` | `sessionId` (source), `driver`, `model?` | `sessionId` (the new session) |
+| `handoff_session` | `sessionId` (source), `driver`, `model?` (at most 200 characters) | `sessionId` (the new session) |
 | `search_team_memory` | `query`, `limit` (1–20, default 5) | `entries[]`: `id`, `title`, `body`, `scope` (`repo`, `team`, `org`), `updatedAt` |
 | `propose_memory` | `title`, `body`, `scope` (default `repo`) | `proposalId` |
 
@@ -106,7 +106,11 @@ A proposal is a `TeamMemoryEntry` with status `pending`. Only a human on the pla
 
 **Pending tools.** `FLAIO_MCP_PENDING_TOOLS` lists the tools that have no handler yet. The MCP server offers `offeredTools(toolset)` (the toolset minus the pending tools), so a ticket agent still sees exactly its six tools today. A stream deletes its own group from the list in the PR that lands its handlers; the groups are separated in the file so the three deletions merge cleanly.
 
-**Handlers.** Tools outside the ticket loop are not handled in `src/mcp/tool-handlers.ts`. The owning module calls `registerToolHandler(name, handler)` (`src/mcp/tool-registry.ts`) when the Flaio CLI starts. `handleToolCall` checks the toolset, validates the input against the contract, calls the handler with a `ToolContext` (`ticketId`, `jobId`, `sessionId`, `worktreePath`, `toolset`) and checks the result against the output schema. A tool with no handler fails with `ToolNotImplementedError` (bridge code `not_implemented`). One handler per tool: a second registration throws. The `flaio mcp` stdio process registers none, so these tools only work bridged to the running CLI.
+**Offered tools.** The pending list is per build; what one agent is offered is decided per session. When the Flaio CLI writes a session's MCP config it names the tools it can serve in `FLAIO_MCP_TOOLS` (`servableTools(toolset)` in `src/mcp/tool-registry.ts`: `offeredTools(toolset)` narrowed to the core tools plus the tools whose handler is attached and available in that process). The `flaio mcp` process offers exactly those; standalone (no token), or attached to a CLI that did not say, it offers the core tools of its toolset only. So the cloud runner and a standalone `flaio mcp`, which attach no handler, never offer a tool that would fail with `not_implemented`. The server instructions name only the offered tools.
+
+**Ticket job permissions.** A ticket agent's allow-list (`src/relay/jobs/ticket-permissions.ts`) holds the six ticket loop tools, plus `search_team_memory` when it is offered. `propose_memory` keeps the agent's normal permission prompt.
+
+**Handlers.** Tools outside the ticket loop are not handled in `src/mcp/tool-handlers.ts`. The owning module calls `registerToolHandler(name, handler)` (`src/mcp/tool-registry.ts`) when the Flaio CLI starts. `handleToolCall` checks the toolset, validates the input against the contract, calls the handler with a `ToolContext` (`ticketId`, `jobId`, `sessionId`, `worktreePath`, `toolset`) and checks the result against the output schema. A tool with no handler fails with `ToolNotImplementedError` (bridge code `not_implemented`). One handler per tool: a second registration throws. A module may pass `{ isAvailable }` to say when its tool cannot work although the handler is attached (team memory: `memory.enabled` off); an unavailable tool is not offered to sessions started from then on. The `flaio mcp` stdio process registers none, so these tools only work bridged to the running CLI.
 
 ### MCP session binding
 
@@ -127,9 +131,13 @@ CLI → Relay:
 
 | Message | Fields |
 |---|---|
-| `cli_session_summary` | `summary: SessionSummary` = `sessionId`, `driver`, `model`, `repoFullName`, `cwdBasename` (last path segment only, never the full path), `startedAt`, `endedAt`, `durationMs`, `costUsd?`, `linesAdded?`, `linesRemoved?`, `ticketId?`, `exitCode` (null when killed by a signal), `outcome` (`completed`, `failed`, `stopped`, `handed_off`), `startedBy` (`user`, `orchestrator`, `job`, `schedule`, `event`). Sent once when a session ends. |
+| `cli_session_summary` | `summary: SessionSummary` = `sessionId`, `driver`, `model`, `repoFullName`, `cwdBasename` (last path segment only, never the full path), `startedAt`, `endedAt`, `durationMs`, `costUsd?`, `linesAdded?`, `linesRemoved?`, `ticketId?`, `exitCode` (null when killed by a signal), `outcome` (`completed`, `failed`, `stopped`, `handed_off`), `startedBy` (`user`, `orchestrator`, `job`, `schedule`, `event`). Sent once when a session ends, or when the CLI shuts down cleanly while the session is still open. |
 | `cli_memory_search` | `requestId`, `sessionId`, `repoFullName`, `query`, `limit?` |
 | `cli_memory_propose` | `requestId`, `sessionId`, `repoFullName`, `title`, `body`, `scope` |
+
+`SessionSummary.sessionId` is a UUID the CLI creates with the session, not the id `cli_register_session` uses: that one (`session-N`) starts again at 1 on every CLI run, and the platform stores a summary under its session id, so a later run would overwrite an earlier one. The UUID appears in no other message.
+
+Outcome: `completed` is a clean exit, or a job session Flaio closed after its phase completed successfully (and, for a code-changing phase, was pushed); `failed` a non-zero exit, a signal, or a job whose phase or push failed; `handed_off` the source of a handoff that stopped it; `stopped` everything else that was closed without exiting, including sessions open when the CLI quits.
 
 Relay → CLI:
 
