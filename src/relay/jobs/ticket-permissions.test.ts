@@ -29,6 +29,27 @@ describe("ticketAgentPermissions", () => {
     );
   });
 
+  it("pre-allows search_team_memory only when it is offered, and never propose_memory", () => {
+    const offered = [...TICKET_LOOP_TOOLS, "search_team_memory", "propose_memory"] as const;
+    const withMemory = ticketAgentPermissions(implement, { flaioPushes: true, offeredTools: offered });
+    expect(withMemory.allow).toContain("mcp__flaio__search_team_memory");
+    expect(withMemory.allow).not.toContain("mcp__flaio__propose_memory");
+    for (const tool of TICKET_LOOP_TOOLS) expect(withMemory.allow).toContain(`mcp__flaio__${tool}`);
+
+    // Team memory off, or a runner that cannot serve it (cloud runner): the tool is not offered, so not allowed.
+    for (const opts of [{}, { offeredTools: [...TICKET_LOOP_TOOLS] }, { offeredTools: ["propose_memory"] as const }]) {
+      const { allow } = ticketAgentPermissions(implement, opts);
+      expect(allow.filter((rule) => rule.includes("memory"))).toEqual([]);
+    }
+    // Read-only jobs get it too: searching changes nothing.
+    expect(ticketAgentPermissions({ kind: "plan", permissionMode: "plan" }, { offeredTools: offered }).allow).toContain(
+      "mcp__flaio__search_team_memory",
+    );
+    // A tool from another toolset is never added, whatever the caller says is offered.
+    const odd = ticketAgentPermissions(implement, { offeredTools: ["submit_review", "handoff_session", "start_session"] });
+    expect(odd.allow.filter((rule) => rule.startsWith("mcp__flaio__"))).toHaveLength(TICKET_LOOP_TOOLS.length);
+  });
+
   it("stays conservative: no blanket Bash, no network, no push, no history rewriting", () => {
     const { allow } = ticketAgentPermissions(implement, { flaioPushes: true });
     expect(allow).not.toContain("Bash");

@@ -57,6 +57,7 @@ import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 import { RateLimiter } from "./rate-limiter.js";
 import { teamMemory } from "../memory/index.js";
+import { servableTools } from "../mcp/tool-registry.js";
 import { sessionMetadataStore } from "../agents/session-metadata.js";
 import { trackCliEvent, startTransaction } from "../analytics/index.js";
 import * as Sentry from "@sentry/node";
@@ -1062,6 +1063,8 @@ export class RelayClient extends EventEmitter {
       idleTimeoutMs: () => settingsStore.getState().config.agents.ticketIdleTimeoutMs,
       // The agent commits, Flaio pushes: sync the ticket branch before a job, push it after.
       ticketGit: flaioTicketGit,
+      // What this CLI can serve a ticket agent (team memory, when it is on).
+      offeredTicketTools: () => servableTools("ticket"),
     });
   }
 

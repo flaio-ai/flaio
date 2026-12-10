@@ -24,7 +24,7 @@ import { randomUUID } from "node:crypto";
 import { stripAnsi } from "../../strip-ansi.js";
 import { isPrJobKind, type Job, type JobKind, type TicketAgentSession, type TicketEventPayloads } from "../../contracts/agent-loop.js";
 import type { SessionOutcome } from "../../contracts/supervisor.js";
-import { TICKET_WORKSPACE_DIR, TICKET_WORKSPACE_FILES } from "../../contracts/mcp-tools.js";
+import { TICKET_WORKSPACE_DIR, TICKET_WORKSPACE_FILES, type FlaioMcpToolName } from "../../contracts/mcp-tools.js";
 import { ticketPhaseBus, type TicketPhaseBus, type TicketPhaseBusEvents } from "../../contracts/ticket-phase-bus.js";
 import { isSafeAgentArg, type AgentStatus, type BaseDriver, type TicketSpawnConfig, type TicketSpawnOptions } from "../../agents/drivers/base-driver.js";
 import type { AgentSessionInfo } from "../../agents/agent-session.js";
@@ -120,6 +120,13 @@ export interface JobRunnerDeps {
    * cli_phase_complete carries only the branch name (the pre-push behaviour).
    */
   ticketGit?: TicketGitOps;
+  /**
+   * The tools this process offers a ticket agent (servableTools("ticket") of
+   * src/mcp/tool-registry.ts), read when a job starts. Decides which read-only
+   * tools beyond the ticket loop are pre-allowed (search_team_memory when team
+   * memory is on). Unset: the ticket loop tools only.
+   */
+  offeredTicketTools?: () => readonly FlaioMcpToolName[];
 }
 
 interface RunContext {
@@ -406,7 +413,12 @@ export class JobRunner {
         worktreePath: workdir,
         ...(options.legacy
           ? {}
-          : { permissions: ticketAgentPermissions(job, { flaioPushes: !!git && isCodeChangingJob(job) }) }),
+          : {
+              permissions: ticketAgentPermissions(job, {
+                flaioPushes: !!git && isCodeChangingJob(job),
+                offeredTools: this.deps.offeredTicketTools?.(),
+              }),
+            }),
       });
     } catch (err) {
       debugLog(`jobs: getMcpSpawnConfig failed for ${ticket.id}: ${errMessage(err)}`);

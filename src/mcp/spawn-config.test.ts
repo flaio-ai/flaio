@@ -2,13 +2,19 @@ import fs from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildMcpConfigJson, disposeMcpSpawnConfig, getMcpSpawnConfig, nodeInvocation, type McpSpawnConfig } from "./spawn-config.js";
 import { _clearMcpSessions, resolveMcpSession } from "./session-registry.js";
+import { _clearToolHandlers, registerToolHandler } from "./tool-registry.js";
 
 const created: McpSpawnConfig[] = [];
 
 afterEach(() => {
   for (const c of created.splice(0)) disposeMcpSpawnConfig(c);
   _clearMcpSessions();
+  _clearToolHandlers();
 });
+
+const CORE_TICKET_TOOLS = "get_ticket_context,submit_plan,ask_question,record_decision,report_progress,complete_phase";
+const toolsEnv = (cfg: McpSpawnConfig): string =>
+  JSON.parse(fs.readFileSync(cfg.mcpConfigPath, "utf-8")).mcpServers.flaio.env.FLAIO_MCP_TOOLS as string;
 
 describe("getMcpSpawnConfig", () => {
   it("writes a Claude Code --mcp-config file pointing at `flaio mcp` with the session token", () => {
@@ -32,6 +38,8 @@ describe("getMcpSpawnConfig", () => {
             FLAIO_TICKET_ID: "ticket-1",
             FLAIO_JOB_ID: "job-1",
             FLAIO_TICKET_WORKTREE: "/repo/wt",
+            // No handler for the other ticket tools is attached in this process: only the six loop tools.
+            FLAIO_MCP_TOOLS: "get_ticket_context,submit_plan,ask_question,record_decision,report_progress,complete_phase",
           },
         },
       },
@@ -44,6 +52,7 @@ describe("getMcpSpawnConfig", () => {
       FLAIO_TICKET_WORKTREE: "/repo/wt",
       FLAIO_MCP_TOKEN: cfg.token,
       FLAIO_HOOK_SOCKET: "/tmp/x.sock",
+      FLAIO_MCP_TOOLS: "get_ticket_context,submit_plan,ask_question,record_decision,report_progress,complete_phase",
     });
   });
 
@@ -76,6 +85,37 @@ describe("getMcpSpawnConfig", () => {
     expect(cfg.env).not.toHaveProperty("FLAIO_MCP_TOKEN");
     expect(cfg.env).toMatchObject({ FLAIO_TICKET_ID: "rev-1", FLAIO_JOB_ID: "job-9" });
     expect(resolveMcpSession(cfg.token)).toMatchObject({ ticketId: "rev-1", toolset: "pr_review" });
+  });
+
+  it("names the tools this process can serve: a tool without a handler here is never offered", () => {
+    // A process with no handler attached (the cloud runner, tests): the ticket loop tools only.
+    const bare = getMcpSpawnConfig("t", "j1");
+    created.push(bare);
+    expect(toolsEnv(bare)).toBe(CORE_TICKET_TOOLS);
+    expect(bare.env.FLAIO_MCP_TOOLS).toBe(CORE_TICKET_TOOLS);
+
+    // The Flaio CLI with team memory attached: its ticket agents get the memory tools too.
+    let memoryOn = true;
+    registerToolHandler("search_team_memory", async () => ({ entries: [] }), { isAvailable: () => memoryOn });
+    registerToolHandler("propose_memory", async () => ({ proposalId: "p1" }), { isAvailable: () => memoryOn });
+    const withMemory = getMcpSpawnConfig("t", "j2");
+    created.push(withMemory);
+    expect(toolsEnv(withMemory)).toBe(`${CORE_TICKET_TOOLS},search_team_memory,propose_memory`);
+    expect(withMemory.env.FLAIO_MCP_TOOLS).toBe(toolsEnv(withMemory));
+
+    // Attached but switched off: not offered to sessions started from now on.
+    memoryOn = false;
+    const memoryOff = getMcpSpawnConfig("t", "j3");
+    created.push(memoryOff);
+    expect(toolsEnv(memoryOff)).toBe(CORE_TICKET_TOOLS);
+  });
+
+  it("pull request sessions are never offered a tool outside their toolset, and the list stays out of the agent env with the token", () => {
+    registerToolHandler("search_team_memory", async () => ({ entries: [] }));
+    const cfg = getMcpSpawnConfig("rev-1", "job-9", { toolset: "pr_review", stopHook: false, tokenInAgentEnv: false });
+    created.push(cfg);
+    expect(toolsEnv(cfg)).toBe("get_ticket_context,report_progress,submit_review");
+    expect(cfg.env).not.toHaveProperty("FLAIO_MCP_TOOLS");
   });
 
   it("omits --job when there is no job and uses fresh tokens", () => {

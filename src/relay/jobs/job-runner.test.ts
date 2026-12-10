@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Job, JobKind, TicketAgentSession } from "../../contracts/agent-loop.js";
+import type { FlaioMcpToolName } from "../../contracts/mcp-tools.js";
 import { TicketPhaseBus } from "../../contracts/ticket-phase-bus.js";
 import { ClaudeDriver } from "../../agents/drivers/claude-driver.js";
 import type { AgentStatus, BaseDriver, TicketSpawnConfig, TicketSpawnOptions } from "../../agents/drivers/base-driver.js";
@@ -89,7 +90,9 @@ interface Harness {
 let tmp: string;
 let harness: Harness;
 
-function makeHarness(opts: { mcpPath?: string; failStart?: boolean; ticketGit?: TicketGitOps } = {}): Harness {
+function makeHarness(
+  opts: { mcpPath?: string; failStart?: boolean; ticketGit?: TicketGitOps; offeredTicketTools?: () => readonly FlaioMcpToolName[] } = {},
+): Harness {
   const driver = new ClaudeDriver();
   const sent: CliToRelayMsg[] = [];
   const sessions: FakeSession[] = [];
@@ -112,6 +115,7 @@ function makeHarness(opts: { mcpPath?: string; failStart?: boolean; ticketGit?: 
       branchName: "ticket/t1",
     }),
     ticketGit: opts.ticketGit,
+    offeredTicketTools: opts.offeredTicketTools,
     getDriver: (name) => (name === "claude" ? driver : undefined),
     createSession: (_driverName, cwd) => {
       const s = new FakeSession(`session-${++sessionIdx}`, driver, cwd);
@@ -1121,6 +1125,29 @@ describe("request_changes after the interactive plan completed", () => {
 // ---------------------------------------------------------------------------
 // Ticket branch: fetch before the agent, push after complete_phase
 // ---------------------------------------------------------------------------
+
+describe("ticket agent permissions and team memory", () => {
+  const memoryRules = (h: Harness) => (h.mcpConfigs.at(-1)?.permissions?.allow ?? []).filter((rule) => rule.includes("memory"));
+
+  it("pre-allows search_team_memory when this Flaio offers it, read when the job starts", async () => {
+    let offered: FlaioMcpToolName[] = ["get_ticket_context", "complete_phase", "search_team_memory", "propose_memory"];
+    const h = makeHarness({ mcpPath: "/tmp/flaio-mcp.json", offeredTicketTools: () => offered });
+    await h.runner.runJob(runJobMsg(job("implement", "job1", "acceptEdits"), null));
+    expect(memoryRules(h)).toEqual(["mcp__flaio__search_team_memory"]);
+
+    // Team memory switched off before the next job.
+    offered = ["get_ticket_context", "complete_phase"];
+    await h.runner.runJob(runJobMsg(job("review_fixes", "job2", "acceptEdits"), null));
+    expect(memoryRules(h)).toEqual([]);
+    h.runner.dispose();
+  });
+
+  it("allows no memory tool on a runner that does not say what it offers (cloud runner)", async () => {
+    await harness.runner.runJob(runJobMsg(job("implement", "job1", "acceptEdits"), null));
+    expect(memoryRules(harness)).toEqual([]);
+    expect(harness.mcpConfigs.at(-1)?.permissions?.allow).toContain("mcp__flaio__complete_phase");
+  });
+});
 
 describe("session summary outcome of a job session", () => {
   const complete = (h: Harness, jobId: string | null, result: "success" | "needs_info" | "failed") =>

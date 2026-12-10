@@ -43,6 +43,7 @@ export function initTeamMemory(): () => void {
 
   const detachTools = registerMemoryToolHandlers(teamMemory, {
     getSessionForTicket: (ticketId) => ticketTracker.getSessionForTicket(ticketId),
+    isEnabled: isTeamMemoryEnabled,
   });
   setSessionSpawnExtender(
     createMemorySpawnExtender({ store: teamMemory.store, isEnabled: isTeamMemoryEnabled, isRelayConnected }),
