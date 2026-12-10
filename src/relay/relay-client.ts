@@ -32,7 +32,8 @@ import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
 import { JobRunner } from "./jobs/job-runner.js";
 import { flaioTicketGit } from "./jobs/ticket-git.js";
 import { buildRunnerRegisterMsg } from "./runner-info.js";
-import { startSessionSummaries } from "./session-summary.js";
+import { flushSessionSummaries, markSessionOutcome, startSessionSummaries } from "./session-summary.js";
+import { waitForSocketDrain } from "./socket-drain.js";
 import { cleanupTickets, DAY_MS } from "./ticket-cleanup.js";
 import type { McpSpawnConfigProvider, TicketWorkspaceWriter } from "./jobs/job-seams.js";
 import {
@@ -55,6 +56,8 @@ import {
 import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 import { RateLimiter } from "./rate-limiter.js";
+import { teamMemory } from "../memory/index.js";
+import { servableTools } from "../mcp/tool-registry.js";
 import { sessionMetadataStore } from "../agents/session-metadata.js";
 import { trackCliEvent, startTransaction } from "../analytics/index.js";
 import * as Sentry from "@sentry/node";
@@ -250,6 +253,7 @@ export class RelayClient extends EventEmitter {
     const maxKB = settingsStore.getState().config.relay.maxReplayBufferKB;
     this.replayBuffer = new ReplayBuffer(maxKB);
     this.jobRunner = this.createJobRunner();
+    teamMemory.setSender((msg) => this.send(msg));
   }
 
   private get e2eEnabled(): boolean {
@@ -288,10 +292,21 @@ export class RelayClient extends EventEmitter {
     await this.connect();
   }
 
-  async stop(): Promise<void> {
+  /**
+   * Stop the relay connection. `shuttingDown` says the whole CLI is quitting
+   * (not a logout or the relay being switched off, where sessions live on):
+   * the sessions still open then get their summary before the socket closes.
+   */
+  async stop(options: { shuttingDown?: boolean } = {}): Promise<void> {
     if (!this.started) return;
     this.started = false;
     this.shouldReconnect = false;
+
+    // First, while the socket is still open; the work below gives it time to leave.
+    if (options.shuttingDown) {
+      const sent = flushSessionSummaries();
+      if (sent > 0) debugLog(`relay: sent ${sent} session summar${sent === 1 ? "y" : "ies"} on shutdown`);
+    }
 
     // Auto-save all worktrees before shutting down
     await ticketTracker.flush();
@@ -337,7 +352,12 @@ export class RelayClient extends EventEmitter {
     this.createSessionLimiter.clear();
 
     if (this.ws) {
-      this.ws.close(1000);
+      const ws = this.ws;
+      // The last messages (summaries of sessions closed or still open at quit)
+      // may still be buffered. Best effort and bounded: returns at once when
+      // nothing is waiting, and quitting never waits long for a slow connection.
+      if (options.shuttingDown) await waitForSocketDrain(() => ws.bufferedAmount);
+      ws.close(1000);
       this.ws = null;
     }
 
@@ -583,6 +603,18 @@ export class RelayClient extends EventEmitter {
 
       case "relay_repo_detected":
         this.handleRepoDetected(msg);
+        break;
+
+      case "relay_team_memory":
+        teamMemory.handleTeamMemory(msg);
+        break;
+
+      case "relay_memory_search_result":
+        teamMemory.handleSearchResult(msg);
+        break;
+
+      case "relay_memory_propose_result":
+        teamMemory.handleProposeResult(msg);
         break;
     }
   }
@@ -1027,6 +1059,7 @@ export class RelayClient extends EventEmitter {
         appStore.getState().createSession(driverName, cwd, undefined, undefined, print ? 1 : undefined, "job"),
       getSession: (sessionId) => getSessionInstance(sessionId),
       closeSession: (sessionId) => appStore.getState().closeSession(sessionId),
+      markSessionOutcome: (sessionId, outcome) => markSessionOutcome(sessionId, outcome),
       announceSession: (session, meta) => {
         appStore.getState().setSessionMeta(session.id, meta);
         this.registerSession(session.id);
@@ -1035,6 +1068,8 @@ export class RelayClient extends EventEmitter {
       idleTimeoutMs: () => settingsStore.getState().config.agents.ticketIdleTimeoutMs,
       // The agent commits, Flaio pushes: sync the ticket branch before a job, push it after.
       ticketGit: flaioTicketGit,
+      // What this CLI can serve a ticket agent (team memory, when it is on).
+      offeredTicketTools: () => servableTools("ticket"),
     });
   }
 

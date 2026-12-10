@@ -117,6 +117,8 @@ interface Harness {
   sessions: FakeSession[];
   tracker: TicketTracker;
   bus: TicketPhaseBus;
+  /** markSessionOutcome calls (session summary). */
+  outcomes: [string, string | null][];
   ofType<T extends CliToRelayMsg["type"]>(type: T): Extract<CliToRelayMsg, { type: T }>[];
   last(): FakeSession;
   /** Call a Flaio MCP tool as the last agent would. */
@@ -131,6 +133,7 @@ function makeHarness(prJobs: PrJobOptions = {}): Harness {
   const sessions: FakeSession[] = [];
   const tracker = new TicketTracker({ filePath: null });
   const bus = new TicketPhaseBus();
+  const outcomes: Harness["outcomes"] = [];
   let n = 0;
   const tokens = new WeakMap<FakeSession, string>();
   const runner = new JobRunner({
@@ -152,6 +155,7 @@ function makeHarness(prJobs: PrJobOptions = {}): Harness {
         s.removeAllListeners();
       }
     },
+    markSessionOutcome: (id, outcome) => outcomes.push([id, outcome]),
     announceSession: () => undefined,
     tracker,
     bus,
@@ -168,6 +172,7 @@ function makeHarness(prJobs: PrJobOptions = {}): Harness {
     sessions,
     tracker,
     bus,
+    outcomes,
     ofType: (type) => sent.filter((m) => m.type === type) as never,
     last,
     call: (tool, input, session = last()) => {
@@ -346,6 +351,8 @@ describe("pr_review jobs", () => {
       }),
     ]);
     expect(h.ofType("cli_phase_complete")).toEqual([]);
+    // The process exited by itself: its exit code already says how the session ended.
+    expect(h.outcomes).toEqual([]);
   });
 
   it("accepts a single review: a second submit_review is rejected by the MCP handler", async () => {
@@ -362,6 +369,8 @@ describe("pr_review jobs", () => {
     h = makeHarness({ exitGraceMs: 20 });
     await h.runner.runJob(runMsg(prJob("pr_review", "job1")));
     await h.call("submit_review", review);
+    // Flaio kills the lingering agent: its session summary says completed, not stopped.
+    expect(h.outcomes).toEqual([[h.last().id, "completed"]]);
     await until(() => expect(h.last().closed).toBe(true));
     await until(() => expect(prWorktrees()).toEqual([]));
   });

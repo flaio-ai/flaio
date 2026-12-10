@@ -727,19 +727,21 @@ export interface RelayPlatformEventMsg {
 }
 
 /**
- * Approved team memory relevant to the repository detected for a session.
- * Sent after relay_repo_detected for the same session, and again whenever the
- * approved set changes; each message replaces the previous set for the
- * session. Kept apart from relay_repo_detected because that message carries
- * enforced settings and is sent once, while memory changes over time and is
- * reference material, not settings.
+ * Approved team memory visible to the user for the repository detected for a
+ * session. Sent once, after relay_repo_detected for the same session. The
+ * relay does not send it again when an entry is approved, edited or archived
+ * while the session runs: a running session reaches newer entries through
+ * cli_memory_search. A receiver must still treat each message as replacing
+ * the previous set for the session, so a later relay can re-send. Kept apart
+ * from relay_repo_detected because that message carries enforced settings,
+ * while memory is reference material, not settings.
  */
 export interface RelayTeamMemoryMsg {
   type: "relay_team_memory";
   sessionId: string;
   orgId: string;
   repoFullName: string;
-  /** Approved entries only, most relevant first, at most TEAM_MEMORY_LIMITS.syncMax. */
+  /** Approved entries only, most recently updated first, at most TEAM_MEMORY_LIMITS.syncMax. */
   entries: TeamMemoryItem[];
 }
 

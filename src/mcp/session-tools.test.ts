@@ -15,10 +15,10 @@ import {
   revokeMcpSessionsForTicket,
   updateMcpSession,
 } from "./session-registry.js";
-import { createProcessToolCaller, resolveMcpRuntimeConfig, TOOL_DESCRIPTIONS } from "./server.js";
+import { createProcessToolCaller, resolveMcpRuntimeConfig, resolveOfferedTools, TOOL_DESCRIPTIONS } from "./server.js";
 import { disposeMcpSpawnConfig, getMcpSpawnConfig, getSessionMcpSpawnConfig, type McpSpawnConfig } from "./spawn-config.js";
 import { handleToolCall, NoTicketBoundError, ToolNotAllowedError, ToolNotImplementedError } from "./tool-handlers.js";
-import { _clearToolHandlers, registerToolHandler } from "./tool-registry.js";
+import { _clearToolHandlers, canServeTool, registerToolHandler, servableTools } from "./tool-registry.js";
 
 let wt: string;
 const created: McpSpawnConfig[] = [];
@@ -87,6 +87,8 @@ describe("MCP sessions without a ticket", () => {
             FLAIO_HOOK_SOCKET: "/tmp/x.sock",
             FLAIO_MCP_TOOLSET: "orchestrator",
             FLAIO_SESSION_ID: "sess/1",
+            // Nothing is attached in this process: there is no orchestrator tool it could serve.
+            FLAIO_MCP_TOOLS: "",
           },
         },
       },
@@ -241,5 +243,36 @@ describe("tools handled outside src/mcp", () => {
     const call = createProcessToolCaller(cfg);
     await expect(call("search_team_memory", { query: "deploy" })).rejects.toThrow(/not implemented/);
     await expect(call("search_team_memory", { query: "deploy" })).rejects.not.toThrow(/No Flaio ticket/);
+    // Which is why the standalone process does not offer it in the first place.
+    expect(resolveOfferedTools(cfg)).toEqual([]);
+  });
+
+  it("the session's MCP config names the tools whose handlers are attached and available", () => {
+    const tools = (cfg: McpSpawnConfig) =>
+      JSON.parse(fs.readFileSync(cfg.mcpConfigPath, "utf-8")).mcpServers.flaio.env.FLAIO_MCP_TOOLS as string;
+
+    registerToolHandler("search_team_memory", async () => ({ entries: [] }));
+    const searchOnly = getSessionMcpSpawnConfig("s1", "session", { cwd: wt });
+    created.push(searchOnly);
+    expect(tools(searchOnly)).toBe("search_team_memory");
+
+    registerToolHandler("handoff_session", async () => ({ sessionId: "s9" }));
+    registerToolHandler("propose_memory", async () => ({ proposalId: "p1" }), { isAvailable: () => false });
+    const orchestrator = getSessionMcpSpawnConfig("s2", "orchestrator", { cwd: wt });
+    created.push(orchestrator);
+    expect(tools(orchestrator)).toBe("handoff_session,search_team_memory");
+    expect(canServeTool("propose_memory")).toBe(false);
+    expect(canServeTool("search_team_memory")).toBe(true);
+    expect(canServeTool("complete_phase")).toBe(true);
+    expect(servableTools("session")).toEqual(["search_team_memory"]);
+  });
+
+  it("a handler whose availability check throws counts as unavailable", () => {
+    registerToolHandler("search_team_memory", async () => ({ entries: [] }), {
+      isAvailable: () => {
+        throw new Error("settings not loaded");
+      },
+    });
+    expect(canServeTool("search_team_memory")).toBe(false);
   });
 });
