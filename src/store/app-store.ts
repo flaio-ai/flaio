@@ -7,7 +7,10 @@ import type { DetailedStatus } from "../agents/sideband/status-resolver.js";
 import type { SessionStarter } from "../contracts/supervisor.js";
 
 export interface SessionState {
+  /** Short local id (`session-N`), unique only inside this Flaio process. */
   id: string;
+  /** Globally unique id of the session (AgentSession.reportId): the session id of its summary. */
+  reportId?: string;
   driverName: string;
   displayName: string;
   cwd: string;
@@ -127,6 +130,7 @@ export const appStore = createStore<AppState>((set, get) => ({
 
     const state: SessionState = {
       id: session.id,
+      reportId: session.reportId,
       driverName: driver.name,
       displayName: driver.displayName,
       cwd,
@@ -336,6 +340,7 @@ export const appStore = createStore<AppState>((set, get) => ({
 
     const state: SessionState = {
       id: session.id,
+      reportId: session.reportId,
       driverName: driver.name,
       displayName: driver.displayName,
       cwd,

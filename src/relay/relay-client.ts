@@ -32,7 +32,8 @@ import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
 import { JobRunner } from "./jobs/job-runner.js";
 import { flaioTicketGit } from "./jobs/ticket-git.js";
 import { buildRunnerRegisterMsg } from "./runner-info.js";
-import { startSessionSummaries } from "./session-summary.js";
+import { flushSessionSummaries, markSessionOutcome, startSessionSummaries } from "./session-summary.js";
+import { waitForSocketDrain } from "./socket-drain.js";
 import { cleanupTickets, DAY_MS } from "./ticket-cleanup.js";
 import type { McpSpawnConfigProvider, TicketWorkspaceWriter } from "./jobs/job-seams.js";
 import {
@@ -290,10 +291,18 @@ export class RelayClient extends EventEmitter {
     await this.connect();
   }
 
-  async stop(): Promise<void> {
+  /**
+   * Stop the relay connection. `shuttingDown` says the whole CLI is quitting
+   * (not a logout or the relay being switched off, where sessions live on):
+   * the sessions still open then get their summary before the socket closes.
+   */
+  async stop(options: { shuttingDown?: boolean } = {}): Promise<void> {
     if (!this.started) return;
     this.started = false;
     this.shouldReconnect = false;
+
+    // First, while the socket is still open; the work below gives it time to leave.
+    const summariesSent = options.shuttingDown ? flushSessionSummaries() : 0;
 
     // Auto-save all worktrees before shutting down
     await ticketTracker.flush();
@@ -339,7 +348,10 @@ export class RelayClient extends EventEmitter {
     this.createSessionLimiter.clear();
 
     if (this.ws) {
-      this.ws.close(1000);
+      const ws = this.ws;
+      // Best effort and bounded: quitting never waits long for a slow connection.
+      if (summariesSent > 0) await waitForSocketDrain(() => ws.bufferedAmount);
+      ws.close(1000);
       this.ws = null;
     }
 
@@ -1041,6 +1053,7 @@ export class RelayClient extends EventEmitter {
         appStore.getState().createSession(driverName, cwd, undefined, undefined, print ? 1 : undefined, "job"),
       getSession: (sessionId) => getSessionInstance(sessionId),
       closeSession: (sessionId) => appStore.getState().closeSession(sessionId),
+      markSessionOutcome: (sessionId, outcome) => markSessionOutcome(sessionId, outcome),
       announceSession: (session, meta) => {
         appStore.getState().setSessionMeta(session.id, meta);
         this.registerSession(session.id);
