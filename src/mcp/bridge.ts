@@ -9,7 +9,13 @@
 
 import { ticketPhaseBus, type TicketPhaseBus } from "../contracts/ticket-phase-bus.js";
 import { toolsetAllows } from "../contracts/mcp-tools.js";
-import { handleToolCall, isFlaioMcpToolName, ToolInputError, type BusEmit } from "./tool-handlers.js";
+import {
+  handleToolCall,
+  isFlaioMcpToolName,
+  ToolInputError,
+  ToolNotImplementedError,
+  type BusEmit,
+} from "./tool-handlers.js";
 import { claimReviewSubmission, resolveMcpSession, settleReviewSubmission } from "./session-registry.js";
 
 export interface McpToolCallPayload {
@@ -22,7 +28,7 @@ export interface McpToolCallPayload {
 
 export type McpToolCallResult =
   | { ok: true; result: unknown }
-  | { ok: false; code: "unauthorized" | "unknown_tool" | "invalid_input" | "already_submitted" | "error"; error: string };
+  | { ok: false; code: "unauthorized" | "unknown_tool" | "invalid_input" | "already_submitted" | "not_implemented" | "error"; error: string };
 
 export async function handleMcpToolCall(
   payload: Partial<McpToolCallPayload>,
@@ -63,7 +69,13 @@ export async function handleMcpToolCall(
 
   try {
     const result = await handleToolCall(
-      { ticketId: session.ticketId, jobId: session.jobId, worktreePath, toolset: session.toolset ?? null },
+      {
+        ticketId: session.ticketId,
+        jobId: session.jobId,
+        sessionId: session.sessionId ?? null,
+        worktreePath,
+        toolset: session.toolset ?? null,
+      },
       tool,
       payload.input,
       { emit },
@@ -73,6 +85,7 @@ export async function handleMcpToolCall(
   } catch (err) {
     if (isReview) settleReviewSubmission(token, "released");
     if (err instanceof ToolInputError) return { ok: false, code: "invalid_input", error: err.message };
+    if (err instanceof ToolNotImplementedError) return { ok: false, code: "not_implemented", error: err.message };
     return { ok: false, code: "error", error: err instanceof Error ? err.message : String(err) };
   }
 }

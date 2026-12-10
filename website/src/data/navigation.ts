@@ -14,8 +14,6 @@ export const docsNavigation: NavItem[] = [
     href: '/docs/connectors',
     children: [
       { title: 'Slack', href: '/docs/connectors/slack' },
-      { title: 'Discord', href: '/docs/connectors/discord' },
-      { title: 'Telegram', href: '/docs/connectors/telegram' },
     ],
   },
   { title: 'Hook System', href: '/docs/hooks' },

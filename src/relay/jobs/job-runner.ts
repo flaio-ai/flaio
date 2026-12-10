@@ -10,6 +10,12 @@
 //
 // Success only comes from complete_phase. Terminal idleness can only produce
 // cli_job_failed { stuck: true } after a configurable timeout.
+//
+// Code-changing jobs in a dedicated ticket worktree (when `ticketGit` is
+// wired): the ticket branch is fetched and fast-forwarded before the agent
+// starts, and after complete_phase(success) the runner pushes it to origin and
+// reports the pushed head in cli_phase_complete.gitContext. The agent commits,
+// Flaio pushes; a failed push ends the job with cli_job_failed.
 // ---------------------------------------------------------------------------
 
 import fsp from "node:fs/promises";
@@ -17,7 +23,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { stripAnsi } from "../../strip-ansi.js";
 import { isPrJobKind, type Job, type JobKind, type TicketAgentSession, type TicketEventPayloads } from "../../contracts/agent-loop.js";
-import { TICKET_WORKSPACE_DIR, TICKET_WORKSPACE_FILES } from "../../contracts/mcp-tools.js";
+import type { SessionOutcome } from "../../contracts/supervisor.js";
+import { TICKET_WORKSPACE_DIR, TICKET_WORKSPACE_FILES, type FlaioMcpToolName } from "../../contracts/mcp-tools.js";
 import { ticketPhaseBus, type TicketPhaseBus, type TicketPhaseBusEvents } from "../../contracts/ticket-phase-bus.js";
 import { isSafeAgentArg, type AgentStatus, type BaseDriver, type TicketSpawnConfig, type TicketSpawnOptions } from "../../agents/drivers/base-driver.js";
 import type { AgentSessionInfo } from "../../agents/agent-session.js";
@@ -39,6 +46,8 @@ import {
 } from "./job-seams.js";
 import { buildJobPrompt, isPlanKind } from "./job-prompts.js";
 import { PrJobRunner, type PrJobOptions } from "./pr-job-runner.js";
+import { describeTicketPush, type TicketBranchState, type TicketGitOps } from "./ticket-git.js";
+import { isCodeChangingJob, ticketAgentPermissions } from "./ticket-permissions.js";
 import {
   isLegacyJobId,
   mapRequestChanges,
@@ -79,6 +88,14 @@ export interface JobRunnerDeps {
   createSession(driverName: string, cwd: string, opts: { print: boolean }): JobAgentSession | null;
   getSession(sessionId: string): JobAgentSession | null;
   closeSession(sessionId: string): void;
+  /**
+   * Say how a job's session ends, for its session summary (see
+   * markSessionOutcome in ../session-summary.ts). After complete_phase the
+   * agent stays open and Flaio closes it later (the next job, a cancel, the
+   * CLI quitting): without this the summary would say `stopped`. `null`
+   * removes the mark when the session is given new work.
+   */
+  markSessionOutcome?(sessionId: string, outcome: SessionOutcome | null): void;
   /** Called after spawn: set session meta / register with the relay. */
   announceSession(session: JobAgentSession, meta: { interactive: boolean; command: string }): void;
   tracker: TicketTracker;
@@ -96,6 +113,20 @@ export interface JobRunnerDeps {
   uuid?: () => string;
   /** Pull request jobs (pr_review / pr_fix): where to find clones, timeouts, git seams. */
   prJobs?: PrJobOptions;
+  /**
+   * Git for ticket jobs that run in a dedicated ticket worktree: fetch /
+   * fast-forward the ticket branch before the agent starts, push it after a
+   * successful code-changing phase. Unset: no git is run for ticket jobs and
+   * cli_phase_complete carries only the branch name (the pre-push behaviour).
+   */
+  ticketGit?: TicketGitOps;
+  /**
+   * The tools this process offers a ticket agent (servableTools("ticket") of
+   * src/mcp/tool-registry.ts), read when a job starts. Decides which read-only
+   * tools beyond the ticket loop are pre-allowed (search_team_memory when team
+   * memory is on). Unset: the ticket loop tools only.
+   */
+  offeredTicketTools?: () => readonly FlaioMcpToolName[];
 }
 
 interface RunContext {
@@ -110,6 +141,8 @@ interface RunContext {
   /** mcp.dispose() already called (shared by a fast-fail retry of the same job). */
   mcpReleased?: boolean;
   runnerId: string;
+  /** Ticket branch pinned before the agent started (set when the runner pushes it afterwards). */
+  git?: TicketBranchState;
 }
 
 /** Ticket event kinds the runner forwards as cli_ticket_event (phase completion has its own message). */
@@ -163,6 +196,8 @@ export class JobRunner {
   private finishedJobs = new Set<string>();
   /** Job-ending message sent for the most recent finished attempts (insertion-ordered, bounded). */
   private finishedOutcomes = new Map<string, JobEndMsg>();
+  /** Runs pushing their branch after complete_phase, by job id: still active for the relay, cancellable. */
+  private publishing = new Map<string, AbortController>();
   private reopenSeq = 0;
   private pendingSeq = 0;
   private workspace: TicketWorkspaceWriter;
@@ -188,6 +223,7 @@ export class JobRunner {
       createSession: (driverName, cwd, opts) => deps.createSession(driverName, cwd, opts),
       getSession: (id) => deps.getSession(id),
       closeSession: (id) => deps.closeSession(id),
+      markSessionOutcome: (id, outcome) => deps.markSessionOutcome?.(id, outcome),
       announceSession: (session, meta) => deps.announceSession(session, meta),
       workspace: () => this.workspace,
       mcpProvider: () => this.getMcpSpawnConfig,
@@ -228,7 +264,7 @@ export class JobRunner {
 
   /** Jobs this process is working on (setting up or running) — for runner heartbeats. */
   activeJobCount(): number {
-    let n = this.pending.size + this.prJobs.activeJobCount();
+    let n = this.pending.size + this.prJobs.activeJobCount() + this.publishing.size;
     for (const run of this.runs.values()) if (!run.finished) n++;
     return n;
   }
@@ -249,6 +285,8 @@ export class JobRunner {
       if (!run.finished && !run.legacy && !isLegacyJobId(run.job.id)) ids.add(run.job.id);
     }
     for (const id of this.prJobs.activeJobIds()) ids.add(id);
+    // A job whose branch is being pushed has not reported its outcome yet.
+    for (const id of this.publishing.keys()) ids.add(id);
     return [...ids];
   }
 
@@ -334,6 +372,22 @@ export class JobRunner {
     // One agent per ticket: a new job supersedes whatever is still running.
     this.supersede(ticket.id);
 
+    // Ticket branch: fetch and fast-forward before the agent starts (never
+    // while the superseded agent could still be writing), and pin what the
+    // push after the phase needs. Legacy runs keep their pre-push behaviour.
+    let git: TicketBranchState | undefined;
+    if (this.deps.ticketGit && !options.legacy && wt.worktreePath && wt.branchName) {
+      try {
+        git = await this.deps.ticketGit.prepare(wt.worktreePath, wt.branchName);
+      } catch (err) {
+        if (stale()) return null;
+        release();
+        this.reportStartFailure(job, options.legacy, `Ticket branch sync failed: ${errMessage(err)}`);
+        return null;
+      }
+      if (stale()) return null;
+    }
+
     await this.prepareWorkspace(workdir, ticket.id, job.id, msg.briefMarkdown, options.briefMode ?? "replace");
     if (stale()) return null;
     if (job.kind === "answer_resume") await this.recordAnswer(workdir, job);
@@ -354,7 +408,18 @@ export class JobRunner {
     let mcp: McpSpawnConfig | undefined;
     try {
       // Always bind the MCP session to the directory the agent runs in.
-      mcp = await this.getMcpSpawnConfig(ticket.id, job.id, { worktreePath: workdir });
+      // Legacy runs keep their settings file as it was (no permission rules).
+      mcp = await this.getMcpSpawnConfig(ticket.id, job.id, {
+        worktreePath: workdir,
+        ...(options.legacy
+          ? {}
+          : {
+              permissions: ticketAgentPermissions(job, {
+                flaioPushes: !!git && isCodeChangingJob(job),
+                offeredTools: this.deps.offeredTicketTools?.(),
+              }),
+            }),
+      });
     } catch (err) {
       debugLog(`jobs: getMcpSpawnConfig failed for ${ticket.id}: ${errMessage(err)}`);
     }
@@ -377,6 +442,7 @@ export class JobRunner {
       branchName: wt.branchName ?? prevEntry?.branchName ?? null,
       mcp,
       runnerId: job.runnerId ?? tracker.getRunnerId(),
+      ...(git ? { git } : {}),
     };
     return this.spawnRun(ctx, false);
   }
@@ -392,8 +458,16 @@ export class JobRunner {
       this.deps.tracker.updateStatus(msg.ticketId, "cancelled");
       return true;
     }
+    // Pushing after complete_phase: stop the push; its outcome is not reported.
+    const publish = this.publishing.get(msg.jobId);
+    publish?.abort();
     const run = this.runs.get(msg.ticketId);
     if (!run || run.job.id !== msg.jobId) {
+      if (publish) {
+        debugLog(`jobs: cancelling ${msg.jobId} while pushing: ${msg.reason}`);
+        this.deps.tracker.updateStatus(msg.ticketId, "cancelled");
+        return true;
+      }
       debugLog(`jobs: cancel for unknown job ${msg.jobId} (ticket ${msg.ticketId})`);
       return false;
     }
@@ -587,6 +661,8 @@ export class JobRunner {
       feedback: msg.feedback,
     };
     run.finished = false;
+    // The session has new work: its earlier phase no longer says how it ends.
+    this.deps.markSessionOutcome?.(run.session.id, null);
     run.submittedPlan = undefined;
     run.idleSince = null;
     run.lastActivityAt = now;
@@ -655,6 +731,7 @@ export class JobRunner {
           freshAfterPrevious: !resume && hadPrevious,
           hasMcp,
           branchName: ctx.branchName,
+          flaioPushes: !!ctx.git && isCodeChangingJob(job),
         });
 
     const session = this.deps.createSession(ctx.driverName, ctx.workdir, { print });
@@ -1215,6 +1292,22 @@ export class JobRunner {
     const tracker = this.deps.tracker;
     const status =
       result === "success" ? (isPlanKind(kind) ? "plan_ready" : "done") : result === "needs_info" ? "needs_info" : "failed";
+    // The runner pushes the branch first: the outcome (and the status) follows the push.
+    const git = run && !run.finished && !run.legacy && result === "success" && isCodeChangingJob(run.job) ? run.ctx.git : undefined;
+    const ticketGit = this.deps.ticketGit;
+    // How the session ends, for its summary: the agent stays open after
+    // complete_phase and Flaio closes it later. With a push pending, the
+    // outcome follows the push (publishAndComplete).
+    if (run && !run.finished && !(git && ticketGit)) {
+      this.deps.markSessionOutcome?.(run.session.id, result === "success" ? "completed" : result === "failed" ? "failed" : null);
+    }
+    if (run && git && ticketGit) {
+      this.markFinished(run);
+      tracker.setActiveJob(p.ticketId, null);
+      this.endRunTimersOnly(run);
+      void this.publishAndComplete(run, run.job, ticketGit, git, { kind, summary, testsRun });
+      return;
+    }
     tracker.updateStatus(p.ticketId, status);
 
     if (!run) {
@@ -1247,6 +1340,76 @@ export class JobRunner {
       ...(isPlanKind(kind) && run.submittedPlan ? { plan: run.submittedPlan } : {}),
       ...(branch ? { gitContext: { branch } } : {}),
     });
+  }
+
+  /**
+   * complete_phase(success) of a code-changing job in a ticket worktree: push
+   * the ticket branch, then end the job. Success carries the pushed head in
+   * gitContext; a push that could not happen ends the job with cli_job_failed
+   * (the commits stay on the local branch). The job counts as active until
+   * then; a cancel stops the push and nothing is reported.
+   */
+  private async publishAndComplete(
+    run: ActiveRun,
+    job: Job,
+    ticketGit: TicketGitOps,
+    git: TicketBranchState,
+    done: { kind: JobKind; summary: string; testsRun: string[] },
+  ): Promise<void> {
+    const tracker = this.deps.tracker;
+    const ticketId = run.ticketId;
+    const abort = new AbortController();
+    this.publishing.set(job.id, abort);
+    // Reported by Flaio, not the agent (same actor as the PR runner's own steps).
+    const progress = (status: "started" | "done" | "failed", note?: string) =>
+      this.deps.send({
+        type: "cli_ticket_event",
+        ticketId,
+        jobId: job.id,
+        event: {
+          kind: "progress_reported",
+          actor: { type: "agent", id: "flaio", displayName: "flaio" },
+          payload: { step: "Push branch", status, ...(note ? { note } : {}) },
+          at: this.now(),
+        },
+      });
+    // A run reopened meanwhile (request_changes typed into the live agent) owns the ticket status.
+    const setStatus = (status: "done" | "failed") => {
+      if (run.job === job) tracker.updateStatus(ticketId, status);
+    };
+    try {
+      progress("started", `${git.remote}/${git.branch}`);
+      const pushed = await ticketGit.publish(git, { signal: abort.signal });
+      if (abort.signal.aborted) return;
+      const note = describeTicketPush(pushed);
+      progress("done", note);
+      setStatus("done");
+      if (run.job === job) this.deps.markSessionOutcome?.(run.session.id, "completed");
+      this.sendJobEnd(job, {
+        type: "cli_phase_complete",
+        ticketId,
+        jobId: job.id,
+        phase: done.kind,
+        result: "success",
+        summary: `${done.summary}\n\n${note}`,
+        testsRun: done.testsRun,
+        // headSha only when that commit is on origin (the platform opens the pull request from it).
+        gitContext: { branch: pushed.branch, ...(pushed.headSha ? { headSha: pushed.headSha } : {}) },
+      });
+    } catch (err) {
+      if (abort.signal.aborted) {
+        debugLog(`jobs: ${job.id} cancelled while pushing ${git.branch}`);
+        return;
+      }
+      const error = errMessage(err);
+      debugLog(`jobs: ${job.id} push of ${git.branch} failed: ${error}`);
+      progress("failed", error.slice(0, 500));
+      setStatus("failed");
+      if (run.job === job) this.deps.markSessionOutcome?.(run.session.id, "failed");
+      this.sendJobEnd(job, { type: "cli_job_failed", jobId: job.id, ticketId, error });
+    } finally {
+      this.publishing.delete(job.id);
+    }
   }
 
   /** After completion keep the exit listener (to clear the PTY mapping) but drop the rest. */

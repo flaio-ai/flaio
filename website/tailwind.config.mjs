@@ -16,8 +16,6 @@ export default {
         'status-waiting': '#FFA500',
         'status-error': '#EF4444',
         'connector-slack': '#4A154B',
-        'connector-discord': '#5865F2',
-        'connector-telegram': '#0088CC',
         'border-default': '#30363d',
         'border-accent': '#06B6D4',
       },

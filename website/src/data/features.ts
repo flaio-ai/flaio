@@ -17,7 +17,7 @@ export const features: Feature[] = [
   },
   {
     title: 'Messaging Connectors',
-    description: 'Forward permission requests to Slack, Discord, or Telegram. Approve from your phone, reply with prompts.',
+    description: 'Forward permission requests to Slack. Approve from your phone, reply with prompts.',
     icon: 'message',
   },
   {

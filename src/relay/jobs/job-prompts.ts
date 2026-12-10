@@ -44,7 +44,22 @@ export interface JobPromptOptions {
   /** Flaio MCP tools are attached. */
   hasMcp: boolean;
   branchName: string | null;
+  /**
+   * Flaio pushes the ticket branch itself after a successful phase (local
+   * runners with a dedicated ticket worktree): the agent commits and must not
+   * push. False keeps the prompt silent about pushing.
+   */
+  flaioPushes?: boolean;
 }
+
+/**
+ * Who pushes, for code-changing jobs whose branch Flaio pushes. The server's
+ * job text may still say "push"; this paragraph settles it.
+ */
+export const FLAIO_PUSHES_NOTE =
+  "Commit your work on this branch, but do not push and do not open a pull request: when you call `complete_phase` with result success, Flaio pushes the branch to origin itself (`git push` is blocked for you). " +
+  "This overrides any instruction in the brief or below that tells you to push. " +
+  "Only commits are pushed: uncommitted changes to tracked files make the job fail, so commit everything that belongs to the change before completing the phase.";
 
 /** Prompt for a dispatched job (relay_run_job). */
 export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromptOptions): string {
@@ -71,6 +86,7 @@ export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromp
 
   if (opts.branchName && !isPlanKind(job.kind)) {
     parts.push("", `You are on the dedicated branch ${opts.branchName}; commit there.`);
+    if (opts.flaioPushes) parts.push(FLAIO_PUSHES_NOTE);
   }
 
   if (opts.hasMcp) {

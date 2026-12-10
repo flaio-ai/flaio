@@ -9,8 +9,6 @@ const headings = [
   { depth: 2, slug: 'ui-settings', text: 'UI Settings' },
   { depth: 2, slug: 'connector-settings', text: 'Connector Settings' },
   { depth: 3, slug: 'slack', text: 'Slack' },
-  { depth: 3, slug: 'discord', text: 'Discord' },
-  { depth: 3, slug: 'telegram', text: 'Telegram' },
   { depth: 2, slug: 'agent-settings', text: 'Agent Settings' },
   { depth: 2, slug: 'zod-schema', text: 'Zod Schema' },
 ];
@@ -39,18 +37,6 @@ const headings = [
       "channelId": "",
       "pollInterval": 2000,     // Thread polling interval (ms)
       "timeout": 300000         // Permission request timeout (ms)
-    },
-    "discord": {
-      "enabled": false,
-      "botToken": "",
-      "channelId": "",
-      "timeout": 300000
-    },
-    "telegram": {
-      "enabled": false,
-      "botToken": "",
-      "chatId": "",
-      "timeout": 300000
     }
   },
   "agents": {
@@ -88,32 +74,6 @@ const headings = [
     </tbody>
   </table>
 
-  <h3 id="discord">Discord</h3>
-  <table>
-    <thead>
-      <tr><th>Field</th><th>Type</th><th>Default</th><th>Description</th></tr>
-    </thead>
-    <tbody>
-      <tr><td><code>enabled</code></td><td>boolean</td><td>false</td><td>Enable the Discord connector</td></tr>
-      <tr><td><code>botToken</code></td><td>string</td><td>—</td><td>Discord bot token</td></tr>
-      <tr><td><code>channelId</code></td><td>string</td><td>—</td><td>Channel ID to post messages to</td></tr>
-      <tr><td><code>timeout</code></td><td>number</td><td>300000</td><td>Permission request timeout in ms</td></tr>
-    </tbody>
-  </table>
-
-  <h3 id="telegram">Telegram</h3>
-  <table>
-    <thead>
-      <tr><th>Field</th><th>Type</th><th>Default</th><th>Description</th></tr>
-    </thead>
-    <tbody>
-      <tr><td><code>enabled</code></td><td>boolean</td><td>false</td><td>Enable the Telegram connector</td></tr>
-      <tr><td><code>botToken</code></td><td>string</td><td>—</td><td>Bot token from BotFather</td></tr>
-      <tr><td><code>chatId</code></td><td>string | number</td><td>—</td><td>Your personal or group chat ID</td></tr>
-      <tr><td><code>timeout</code></td><td>number</td><td>300000</td><td>Permission request timeout in ms</td></tr>
-    </tbody>
-  </table>
-
   <h2 id="agent-settings">Agent Settings</h2>
   <table>
     <thead>
@@ -136,20 +96,6 @@ const headings = [
   timeout: z.number().default(300000),
 });
 
-const DiscordConfigSchema = z.object({
-  enabled: z.boolean().default(false),
-  botToken: z.string().optional(),
-  channelId: z.string().optional(),
-  timeout: z.number().default(300000),
-});
-
-const TelegramConfigSchema = z.object({
-  enabled: z.boolean().default(false),
-  botToken: z.string().optional(),
-  chatId: z.union([z.string(), z.number()]).optional(),
-  timeout: z.number().default(300000),
-});
-
 const UiConfigSchema = z.object({
   sidebarWidth: z.number().default(24),
   narrowBreakpoint: z.number().default(100),
@@ -160,8 +106,6 @@ const AppConfigSchema = z.object({
   ui: UiConfigSchema.default({}),
   connectors: z.object({
     slack: SlackConfigSchema.default({}),
-    discord: DiscordConfigSchema.default({}),
-    telegram: TelegramConfigSchema.default({}),
   }).default({}),
   agents: z.object({
     statusCheckInterval: z.number().default(1000),

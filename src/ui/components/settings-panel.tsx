@@ -38,16 +38,6 @@ function getConnectorFields(): FieldDef[] {
     { label: "Slack: Channel ID", type: "string", getValue: () => cfg().connectors.slack.channelId ?? "", setValue: (v) => store().updateConnector("slack", { channelId: v || undefined }) },
     { label: "Slack: Poll Interval", type: "number", getValue: () => cfg().connectors.slack.pollInterval, setValue: (v) => store().updateConnector("slack", { pollInterval: v }) },
     { label: "Slack: Timeout", type: "number", getValue: () => cfg().connectors.slack.timeout, setValue: (v) => store().updateConnector("slack", { timeout: v }) },
-    // Discord
-    { label: "Discord: Enabled", type: "boolean", getValue: () => cfg().connectors.discord.enabled, setValue: (v) => store().updateConnector("discord", { enabled: v }) },
-    { label: "Discord: Bot Token", type: "string", isToken: true, getValue: () => cfg().connectors.discord.botToken ?? "", setValue: (v) => store().updateConnector("discord", { botToken: v || undefined }) },
-    { label: "Discord: Channel ID", type: "string", getValue: () => cfg().connectors.discord.channelId ?? "", setValue: (v) => store().updateConnector("discord", { channelId: v || undefined }) },
-    { label: "Discord: Timeout", type: "number", getValue: () => cfg().connectors.discord.timeout, setValue: (v) => store().updateConnector("discord", { timeout: v }) },
-    // Telegram
-    { label: "Telegram: Enabled", type: "boolean", getValue: () => cfg().connectors.telegram.enabled, setValue: (v) => store().updateConnector("telegram", { enabled: v }) },
-    { label: "Telegram: Bot Token", type: "string", isToken: true, getValue: () => cfg().connectors.telegram.botToken ?? "", setValue: (v) => store().updateConnector("telegram", { botToken: v || undefined }) },
-    { label: "Telegram: Chat ID", type: "string", getValue: () => String(cfg().connectors.telegram.chatId ?? ""), setValue: (v) => store().updateConnector("telegram", { chatId: v || undefined }) },
-    { label: "Telegram: Timeout", type: "number", getValue: () => cfg().connectors.telegram.timeout, setValue: (v) => store().updateConnector("telegram", { timeout: v }) },
   ];
 }
 

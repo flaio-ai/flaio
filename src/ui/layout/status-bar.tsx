@@ -9,8 +9,6 @@ import { useUpdateCheck } from "../hooks/use-update-check.js";
 
 const CONNECTOR_ICONS: Record<string, string> = {
   slack: "#",
-  discord: "𝐃",
-  telegram: "✈",
 };
 
 const STATUS_STYLE: Record<ConnectorStatus, { symbol: string; color: string }> = {
