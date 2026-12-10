@@ -25,6 +25,7 @@ const RelayConfigSchema = z.object({
   e2eEncryption: z.boolean().default(DEFAULTS.relay.e2eEncryption),
   relayUrl: z.string().default(DEFAULTS.relay.relayUrl),
   authUrl: z.string().default(DEFAULTS.relay.authUrl),
+  sendSessionSummaries: z.boolean().default(DEFAULTS.relay.sendSessionSummaries),
 });
 
 const WorktreeConfigSchema = z.object({
@@ -52,6 +53,11 @@ const ConnectorsSchema = z.object({
   slack: SlackConfigSchema.default(() => SlackConfigSchema.parse({})),
 });
 
+const MemoryConfigSchema = z.object({
+  /** Team memory: approved notes from the Flaio platform reach agents (MCP tools, system prompt). */
+  enabled: z.boolean().default(true),
+});
+
 const ModelInfoSchema = z.object({ id: z.string(), displayName: z.string() });
 
 const AgentsSchema = z.object({
@@ -65,6 +71,28 @@ const AgentsSchema = z.object({
   ticketRetentionDays: z.number().min(0).default(DEFAULTS.agents.ticketRetentionDays),
 });
 
+/**
+ * The orchestrator: one pinned supervisor agent session that can see and
+ * control the user's other sessions (src/orchestrator). It spends the user's
+ * tokens, so it is off unless enabled here.
+ */
+const OrchestratorConfigSchema = z.object({
+  enabled: z.boolean().default(DEFAULTS.orchestrator.enabled),
+  /** Agent CLI the orchestrator runs on. Must accept an MCP config on the command line. */
+  driver: z.string().default(DEFAULTS.orchestrator.driver),
+  model: z.string().optional(),
+  /** Directories (and everything below them) in which the orchestrator may start sessions. Empty = none. */
+  allowedDirs: z.array(z.string()).default(() => [...DEFAULTS.orchestrator.allowedDirs]),
+  /**
+   * Event kinds that wake the orchestrator (ORCHESTRATOR_EVENT_KINDS in
+   * src/orchestrator/events.ts). Plain strings so a settings file naming a
+   * kind this version does not know still loads; unknown kinds never match.
+   */
+  wakeOn: z.array(z.string()).default(() => [...DEFAULTS.orchestrator.wakeOn]),
+  /** Most event batches delivered to the orchestrator per local day. 0 = never wake it. */
+  dailyWakeLimit: z.number().int().min(0).default(DEFAULTS.orchestrator.dailyWakeLimit),
+});
+
 const AppConfigSchema = z.object({
   ui: UiConfigSchema.default(() => UiConfigSchema.parse({})),
   connectors: ConnectorsSchema.default(() => ConnectorsSchema.parse({})),
@@ -72,12 +100,20 @@ const AppConfigSchema = z.object({
   relay: RelayConfigSchema.default(() => RelayConfigSchema.parse({})),
   worktree: WorktreeConfigSchema.default(() => WorktreeConfigSchema.parse({})),
   telemetry: TelemetryConfigSchema.default(() => TelemetryConfigSchema.parse({})),
+  memory: MemoryConfigSchema.default(() => MemoryConfigSchema.parse({})),
+  orchestrator: OrchestratorConfigSchema.default(() => OrchestratorConfigSchema.parse({})),
 });
 
 export type AppConfig = z.infer<typeof AppConfigSchema>;
 export type SlackConfig = z.infer<typeof SlackConfigSchema>;
 export type RelayConfig = z.infer<typeof RelayConfigSchema>;
 export type WorktreeConfig = z.infer<typeof WorktreeConfigSchema>;
+export type OrchestratorConfig = z.infer<typeof OrchestratorConfigSchema>;
+
+/** Parse a raw settings object (applies every default). Throws on an invalid one. */
+export function parseConfig(raw: unknown): AppConfig {
+  return AppConfigSchema.parse(raw);
+}
 
 const CONFIG_DIR = path.join(os.homedir(), ".config", "flaio");
 const CONFIG_FILE = path.join(CONFIG_DIR, "settings.json");

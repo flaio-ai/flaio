@@ -8,6 +8,7 @@ import type {
   TicketAgentSession,
   TicketEvent,
 } from "../contracts/agent-loop.js";
+import type { PlatformEvent, SessionSummary, TeamMemoryItem, TeamMemoryScope } from "../contracts/supervisor.js";
 
 // ---------------------------------------------------------------------------
 // WebSocket protocol message types for CLI ↔ Relay ↔ Browser communication
@@ -339,6 +340,53 @@ export interface CliJobUsageMsg {
   };
 }
 
+// Supervisor, team memory and dashboard: CLI -> Relay
+
+/**
+ * Sent once when a session ends (any session: user, orchestrator, job). The
+ * relay stores it as a SessionSummaryRecord for the leader dashboard. Carries
+ * numbers and identifiers only: no terminal content and no full paths.
+ */
+export interface CliSessionSummaryMsg {
+  type: "cli_session_summary";
+  summary: SessionSummary;
+}
+
+/**
+ * Search approved team memory (search_team_memory tool). Answered by
+ * relay_memory_search_result with the same requestId.
+ */
+export interface CliMemorySearchMsg {
+  type: "cli_memory_search";
+  requestId: string;
+  /** Flaio session the agent runs in; lets the relay use the org/repo it detected for it. */
+  sessionId: string | null;
+  /** "owner/name" of the session's repository, when the CLI knows it. */
+  repoFullName: string | null;
+  query: string;
+  /** 1..TEAM_MEMORY_LIMITS.searchMax; default TEAM_MEMORY_LIMITS.searchDefault. */
+  limit?: number;
+}
+
+/**
+ * Propose a team memory entry (propose_memory tool). The relay stores it as a
+ * TeamMemoryEntry with status "pending"; a human approves it on the platform.
+ * Answered by relay_memory_propose_result with the same requestId.
+ */
+export interface CliMemoryProposeMsg {
+  type: "cli_memory_propose";
+  requestId: string;
+  /** Flaio session the proposal comes from (TeamMemoryEntry.sourceSessionId). */
+  sessionId: string | null;
+  /** "owner/name" of the session's repository, when the CLI knows it. */
+  repoFullName: string | null;
+  /** Agent-written: the platform shows it as a proposal, never as approved text. */
+  title: string;
+  /** Agent-written, see title. */
+  body: string;
+  scope: TeamMemoryScope;
+}
+
 export type CliToRelayMsg =
   | CliAuthMsg
   | CliRegisterSessionMsg
@@ -366,7 +414,10 @@ export type CliToRelayMsg =
   | CliPhaseCompleteMsg
   | CliJobFailedMsg
   | CliRequestJobSecretsMsg
-  | CliJobUsageMsg;
+  | CliJobUsageMsg
+  | CliSessionSummaryMsg
+  | CliMemorySearchMsg
+  | CliMemoryProposeMsg;
 
 // ---------------------------------------------------------------------------
 // Browser → Relay messages
@@ -662,6 +713,57 @@ export interface RelayJobSecretsMsg {
   error?: string;
 }
 
+// Supervisor, team memory and dashboard: Relay -> CLI
+
+/**
+ * An external event pushed to the user's CLI for its orchestrator session.
+ * Delivered at least once: drop duplicates by `event.id`. The title and the
+ * payload text are UNTRUSTED DATA (see PlatformEventPayloads): hand them to
+ * the orchestrator as data, never as instructions.
+ */
+export interface RelayPlatformEventMsg {
+  type: "relay_platform_event";
+  event: PlatformEvent;
+}
+
+/**
+ * Approved team memory visible to the user for the repository detected for a
+ * session. Sent once, after relay_repo_detected for the same session. The
+ * relay does not send it again when an entry is approved, edited or archived
+ * while the session runs: a running session reaches newer entries through
+ * cli_memory_search. A receiver must still treat each message as replacing
+ * the previous set for the session, so a later relay can re-send. Kept apart
+ * from relay_repo_detected because that message carries enforced settings,
+ * while memory is reference material, not settings.
+ */
+export interface RelayTeamMemoryMsg {
+  type: "relay_team_memory";
+  sessionId: string;
+  orgId: string;
+  repoFullName: string;
+  /** Approved entries only, most recently updated first, at most TEAM_MEMORY_LIMITS.syncMax. */
+  entries: TeamMemoryItem[];
+}
+
+/** Reply to cli_memory_search. */
+export interface RelayMemorySearchResultMsg {
+  type: "relay_memory_search_result";
+  requestId: string;
+  /** Approved entries only; empty when nothing matched or on error. */
+  entries: TeamMemoryItem[];
+  /** null on success (no organisation for the session, not allowed, ... otherwise). */
+  error: string | null;
+}
+
+/** Reply to cli_memory_propose. */
+export interface RelayMemoryProposeResultMsg {
+  type: "relay_memory_propose_result";
+  requestId: string;
+  /** Id of the pending TeamMemoryEntry; null on error. */
+  proposalId: string | null;
+  error: string | null;
+}
+
 export type RelayToCliMsg =
   | RelayAuthOkMsg
   | RelayAuthFailMsg
@@ -686,7 +788,11 @@ export type RelayToCliMsg =
   | RelayUserSettingsMsg
   | RelayRunJobMsg
   | RelayCancelJobMsg
-  | RelayJobSecretsMsg;
+  | RelayJobSecretsMsg
+  | RelayPlatformEventMsg
+  | RelayTeamMemoryMsg
+  | RelayMemorySearchResultMsg
+  | RelayMemoryProposeResultMsg;
 
 // ---------------------------------------------------------------------------
 // Relay → Browser messages

@@ -43,6 +43,14 @@ All five agents run as interactive tabs. Automation support differs, and the tab
 
 Flaio scans for supported agent processes that it did not start. `Alt+A` lists them. Adopting one stops the external process and continues its most recent session in a managed tab.
 
+### Handing a task to another agent
+
+`Alt+H` opens "Hand off to…" for the active session: pick an installed agent, a model, and whether the current session stops. Flaio asks the current agent for a handoff note (summary, done, remaining, files touched, decisions, open questions), or assembles one from the terminal, git and the ticket workspace when the agent is busy or does not answer. The new agent starts in the same directory with that note as its brief. A session that is waiting for a permission cannot be handed off.
+
+### Team memory
+
+After `flaio login`, notes your team approved on the Flaio platform reach your agents. Ticket agents and interactive Claude Code sessions get two MCP tools: `search_team_memory`, and `propose_memory`, which suggests a note that a teammate must approve on the platform before anyone else sees it. Interactive Claude Code sessions also start with the notes already delivered for the same directory, marked as reference material. Flaio writes nothing into `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` or `~/.claude` for this. Set `memory.enabled` to `false` to switch it off.
+
 ### Remote access
 
 `flaio login` opens a browser to sign in and enables the relay connection. Your sessions then appear in the web app, where you can watch the terminal, type into it and start new sessions on your machine. Set `relay.defaultShareMode` to `read-only` to ignore remote input.
@@ -59,6 +67,10 @@ Slack is the only messaging connector that is wired today.
 
 `flaio portal` connects a second terminal on the same machine to a session of the running app. It mirrors the screen, forwards input and supports scrolling. The main app shows `⇄` in the header while a portal is connected.
 
+### Orchestrator (optional, off by default)
+
+A pinned supervisor session on your own agent CLI that can see your other sessions, start, message and stop them, hand a task to another agent, and notify you. It is woken with one batched prompt when a session starts waiting, exits or stalls. It only starts sessions in directories you allow, never answers another session's permission prompt, and logs everything it does. See [docs/orchestrator.md](docs/orchestrator.md).
+
 ### Tickets and jobs
 
 Jobs come from the Flaio platform over the relay connection. For each ticket job the CLI:
@@ -67,6 +79,7 @@ Jobs come from the Flaio platform over the relay connection. For each ticket job
 2. Writes the ticket context to `.flaio/ticket/brief.md` (kept out of commits through `.git/info/exclude`).
 3. Starts the agent, or resumes the ticket's existing agent session, in the permission mode the job asks for, with the Flaio MCP server attached.
 4. Forwards what the agent reports: plan, questions, decisions, progress, completion.
+5. After a successful `implement`, `review_fixes` or `ci_fix` phase in a ticket worktree, pushes the ticket branch to `origin`, never with force. The agent commits; Flaio pushes. A push that cannot happen fails the job.
 
 A job succeeds only when the agent calls `complete_phase`. An agent that sits idle past `agents.ticketIdleTimeoutMs` is reported as stuck, never as done.
 
@@ -94,8 +107,10 @@ Status: ticket and pull request jobs are covered by automated tests. Pull reques
 | `report_progress`    | Report a plan step as started, done, skipped or failed         |
 | `complete_phase`     | End the phase with a result and summary                        |
 | `submit_review`      | Deliver a pull request review (review jobs only)               |
+| `search_team_memory` | Search the team's approved notes (ticket jobs and sessions)    |
+| `propose_memory`     | Suggest a note for a human to approve                          |
 
-Each session sees only the tools of its job type. Calls are authenticated with a per-session token.
+Each session sees only the tools of its job type, and only the ones the Flaio that started it can serve: the team memory tools need the Flaio app with `memory.enabled` on, so the headless runner and a `flaio mcp` started by hand offer the ticket tools only. Calls are authenticated with a per-session token.
 
 ### Claude Code plugin
 
@@ -159,14 +174,15 @@ The `tickets` commands need `flaio login`.
 
 ### Sessions
 
-| Key                    | Action                               |
-| ---------------------- | ------------------------------------ |
-| `Ctrl+T`               | New session                          |
-| `Ctrl+W`               | Close the active session             |
-| `Ctrl+N` / `Ctrl+Down` | Next session                         |
-| `Ctrl+P` / `Ctrl+Up`   | Previous session                     |
-| `Alt+1` to `Alt+9`     | Jump to a session by number          |
-| `Alt+A`                | Adopt an agent started outside Flaio |
+| Key                    | Action                                       |
+| ---------------------- | -------------------------------------------- |
+| `Ctrl+T`               | New session                                  |
+| `Ctrl+W`               | Close the active session                     |
+| `Ctrl+N` / `Ctrl+Down` | Next session                                 |
+| `Ctrl+P` / `Ctrl+Up`   | Previous session                             |
+| `Alt+1` to `Alt+9`     | Jump to a session by number                  |
+| `Alt+A`                | Adopt an agent started outside Flaio         |
+| `Alt+H`                | Hand off the active session to another agent |
 
 ### Scrolling
 
@@ -183,6 +199,7 @@ The `tickets` commands need `flaio login`.
 | `Ctrl+S` | Settings                                      |
 | `Ctrl+B` | Toggle the sidebar                            |
 | `Ctrl+G` | Help (`?` also works when no session is open) |
+| `Alt+L`  | Show or hide the orchestrator activity feed   |
 | `Esc`    | Close a panel or dialog                       |
 
 ### Application
@@ -192,7 +209,7 @@ The `tickets` commands need `flaio login`.
 | `Ctrl+Q` | Quit and close all sessions                            |
 | `Ctrl+C` | Sent to the agent; quits Flaio when no session is open |
 
-On macOS, `Alt` is the Option key. Flaio recognises Option+1 to Option+9 and Option+A on a US English layout, or set your terminal to send Option as Esc.
+On macOS, `Alt` is the Option key. Flaio recognises Option+1 to Option+9, Option+A, Option+H and Option+L on a US English layout, or set your terminal to send Option as Esc.
 
 ## Slack setup
 
@@ -243,6 +260,7 @@ Settings live in `~/.config/flaio/settings.json` (file mode `0600`) and are vali
     "e2eEncryption": true,
     "relayUrl": "wss://api.flaio.ai",
     "authUrl": "https://flaio.ai/auth/cli",
+    "sendSessionSummaries": true, // see Security
   },
   "worktree": {
     "planning": false,
@@ -252,6 +270,16 @@ Settings live in `~/.config/flaio/settings.json` (file mode `0600`) and are vali
   "telemetry": {
     "enabled": true,
     "crashReports": true,
+  },
+  "memory": {
+    "enabled": true, // team memory tools and notes for agents
+  },
+  "orchestrator": {
+    "enabled": false, // off by default: it spends your tokens. See docs/orchestrator.md
+    "driver": "claude",
+    "allowedDirs": [], // where it may start sessions
+    "wakeOn": ["session_waiting_input", "session_waiting_permission", "session_exited", "session_stuck", "phase_complete"],
+    "dailyWakeLimit": 50,
   },
 }
 ```
@@ -281,6 +309,7 @@ flaio settings set telemetry.crashReports false
 - **Agents run locally.** Flaio starts the agent CLIs on your machine with your own logins. The exception is the headless runner, which runs where the platform starts it and only reviews pull requests.
 - **End-to-end encrypted terminal traffic.** Each shared session gets an ECDH P-256 key pair and a random AES-256-GCM content key. For each viewer, the content key is wrapped with a key derived from the ECDH shared secret through HKDF-SHA256 with a random salt. Terminal output and remote input are encrypted with the content key using a fresh 12-byte nonce per message. The relay forwards ciphertext. If encryption is on and key setup fails, output is dropped, not sent in plaintext. `relay.e2eEncryption` can be turned off, which sends terminal data readable by the relay.
 - **What is not end-to-end encrypted.** Session metadata (status, model, cost and context figures) and ticket and job messages (briefs, plans, questions, progress, reviews) are sent to the Flaio platform over TLS, because the platform stores and displays them.
+- **Session summaries.** When a session in an organisation's repository ends, Flaio sends the platform a summary for the team dashboard: driver, model, repository, the last segment of the working directory, start and end time, cost and line counts when the agent reports them, ticket, exit code, how it ended and what started it. No prompt, no file names, no terminal content. Each summary carries a random id created with the session. Set `relay.sendSessionSummaries` to `false` to switch it off.
 - **Local files.** The settings file contains your relay tokens and is created with mode `0600`. Per-job MCP tokens and configuration are written to a private temporary directory.
 - **Pull request code is untrusted.** See [Pull request jobs](#pull-request-jobs).
 
@@ -288,10 +317,7 @@ flaio settings set telemetry.crashReports false
 
 Planned, not available today:
 
-- A supervisor agent that coordinates other agents
-- Scheduled runs
-- Shared team memory across agents and sessions
-- Handoff of work from one agent to another
+- Scheduled runs and platform events (CI, pull requests) for the orchestrator
 - A dashboard for team leads
 
 Also not available today: Discord and Telegram connectors, and ticket jobs for Codex, Copilot CLI and Gemini CLI.

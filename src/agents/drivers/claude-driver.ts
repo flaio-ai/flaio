@@ -4,6 +4,7 @@ import {
   type AgentStatus,
   type SpawnConfig,
   type ModelInfo,
+  type SessionSpawnCapabilities,
   type TicketCapabilities,
   type TicketSpawnConfig,
   type TicketSpawnOptions,
@@ -40,6 +41,11 @@ export class ClaudeDriver extends BaseDriver {
     untrustedWorkspaceEdits: true,
   };
 
+  override readonly sessionSpawnCapabilities: SessionSpawnCapabilities = {
+    mcpConfig: true,
+    appendSystemPrompt: true,
+  };
+
   async checkInstalled(): Promise<boolean> {
     try {
       execSync("which claude", { stdio: "ignore" });
@@ -63,10 +69,24 @@ export class ClaudeDriver extends BaseDriver {
     mode?: "interactive" | "print";
     allowedTools?: string[];
     model?: string;
+    mcpConfigPath?: string;
+    settingsPath?: string;
+    appendSystemPrompt?: string;
   }): SpawnConfig {
     const args: string[] = [];
     if (options.model) {
       args.push("--model", assertSafeAgentArg("model", options.model));
+    }
+    // Same flags as ticket runs (see buildTicketSpawnArgs): `--mcp-config` is
+    // variadic, so it uses the `=` form and cannot swallow the prompt.
+    if (options.appendSystemPrompt?.trim()) {
+      args.push("--append-system-prompt", options.appendSystemPrompt.trim());
+    }
+    if (options.mcpConfigPath) {
+      args.push(`--mcp-config=${options.mcpConfigPath}`);
+    }
+    if (options.settingsPath) {
+      args.push("--settings", options.settingsPath);
     }
     if (options.allowedTools?.length) {
       args.push("--allowedTools", options.allowedTools.join(","));
