@@ -25,7 +25,7 @@ import {
   getSessionOrgSettings,
   setWorktreeDefaults,
 } from "./relay-store.js";
-import { refreshAuthToken, getTokenExpiry } from "./relay-auth.js";
+import { refreshAuthTokenDetailed, getTokenExpiry } from "./relay-auth.js";
 import { appStore, getSessionInstance } from "../store/app-store.js";
 import { settingsStore } from "../store/settings-store.js";
 import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
@@ -214,6 +214,8 @@ export class RelayClient extends EventEmitter {
   private reconnectAttempt = 0;
   private shouldReconnect = false;
   private isHandlingAuthFailure = false;
+  /** An access token the relay refused and that could not be refreshed. */
+  private deadAuthToken: string | null = null;
   private tokenRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private tokenRefreshRetries = 0;
   private static readonly MAX_TOKEN_REFRESH_RETRIES = 10;
@@ -369,7 +371,16 @@ export class RelayClient extends EventEmitter {
   // -------------------------------------------------------------------------
 
   private async connect(): Promise<void> {
+    // Pick up a refresh or a new login done by another Flaio process.
+    settingsStore.getState().reloadTokens();
     const token = settingsStore.getState().config.relay.authToken;
+    if (token && token === this.deadAuthToken) {
+      // The relay refused this token and it cannot be refreshed. Wait for a
+      // new login (`flaio login` in any terminal) instead of knocking again.
+      this.scheduleReconnect();
+      return;
+    }
+    this.deadAuthToken = null;
     if (!token) {
       debugLog("relay: no auth token — skipping connect");
       setRelayConnectionStatus("disconnected");
@@ -621,18 +632,23 @@ export class RelayClient extends EventEmitter {
 
   private async handleAuthFailure(): Promise<void> {
     this.isHandlingAuthFailure = true;
+    const failedToken = settingsStore.getState().config.relay.authToken ?? null;
     debugLog("relay: attempting token refresh...");
-    const newToken = await refreshAuthToken();
-    if (newToken) {
+    const result = await refreshAuthTokenDetailed();
+    this.isHandlingAuthFailure = false;
+    if (result.ok) {
       debugLog("relay: token refreshed, reconnecting");
       this.reconnectAttempt = 0;
-      this.isHandlingAuthFailure = false;
-      this.scheduleReconnect();
-    } else {
+    } else if (result.reason === "network") {
       debugLog("relay: token refresh failed — will retry on next reconnect");
-      this.isHandlingAuthFailure = false;
-      this.scheduleReconnect();
+    } else {
+      // Only a new login helps. Keep polling the config file so that
+      // `flaio login` in another terminal reconnects this process without a
+      // restart (see connect()).
+      debugLog(`relay: token cannot be refreshed (${result.reason}) — waiting for a new login`);
+      this.deadAuthToken = failedToken;
     }
+    this.scheduleReconnect();
   }
 
   private handleRelayInput(sessionId: string, base64Data: string): void {
@@ -1602,27 +1618,32 @@ export class RelayClient extends EventEmitter {
 
   private async performProactiveRefresh(): Promise<void> {
     debugLog("relay: proactive token refresh...");
-    const newToken = await refreshAuthToken();
-    if (newToken) {
+    const result = await refreshAuthTokenDetailed();
+    if (result.ok) {
       debugLog("relay: token refreshed proactively, reconnecting with new token");
       this.reconnectAttempt = 0;
       this.tokenRefreshRetries = 0;
       if (this.ws) {
         this.ws.close(1000, "Token refreshed");
       }
-    } else {
-      this.tokenRefreshRetries++;
-      if (this.tokenRefreshRetries >= RelayClient.MAX_TOKEN_REFRESH_RETRIES) {
-        debugLog(`relay: token refresh failed after ${this.tokenRefreshRetries} attempts, giving up`);
-        this.tokenRefreshRetries = 0;
-        return;
-      }
-      debugLog(`relay: proactive token refresh failed (attempt ${this.tokenRefreshRetries}/${RelayClient.MAX_TOKEN_REFRESH_RETRIES}), will retry in 1 minute`);
-      this.tokenRefreshTimer = setTimeout(() => {
-        this.tokenRefreshTimer = null;
-        this.performProactiveRefresh();
-      }, 60_000);
+      return;
     }
+    if (result.reason !== "network") {
+      // Only a new login helps; the reconnect loop notices one (connect()).
+      debugLog(`relay: proactive token refresh not possible (${result.reason})`);
+      this.tokenRefreshRetries = 0;
+      return;
+    }
+    // The server could not be reached (asleep, offline). Keep trying: every
+    // minute at first, then every five, for as long as the client runs.
+    this.tokenRefreshRetries++;
+    const delay =
+      this.tokenRefreshRetries < RelayClient.MAX_TOKEN_REFRESH_RETRIES ? 60_000 : 5 * 60_000;
+    debugLog(`relay: proactive token refresh failed (attempt ${this.tokenRefreshRetries}), retrying in ${delay / 1000}s`);
+    this.tokenRefreshTimer = setTimeout(() => {
+      this.tokenRefreshTimer = null;
+      this.performProactiveRefresh();
+    }, delay);
   }
 
   private clearTokenRefreshTimer(): void {
@@ -1644,11 +1665,17 @@ export class RelayClient extends EventEmitter {
     this.reconnectAttempt++;
 
     debugLog(`relay: reconnecting in ${delay}ms (attempt ${this.reconnectAttempt})`);
-    setRelayConnectionStatus("connecting", undefined, this.reconnectAttempt);
-    trackCliEvent("cli_relay_reconnect", {
-      attempt: this.reconnectAttempt,
-      delayMs: delay,
-    });
+    if (this.deadAuthToken) {
+      setRelayConnectionStatus("error", "Run: flaio login", this.reconnectAttempt);
+    } else {
+      setRelayConnectionStatus("connecting", undefined, this.reconnectAttempt);
+    }
+    if (!this.deadAuthToken) {
+      trackCliEvent("cli_relay_reconnect", {
+        attempt: this.reconnectAttempt,
+        delayMs: delay,
+      });
+    }
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;

@@ -1,12 +1,26 @@
 import { createStore } from "zustand/vanilla";
-import { loadConfig, saveConfig, type AppConfig } from "../config/config.js";
+import {
+  loadConfig,
+  saveConfig,
+  readStoredTokens,
+  type AppConfig,
+  type StoredTokens,
+} from "../config/config.js";
 
 export interface SettingsState {
   config: AppConfig;
   loaded: boolean;
 
   load: () => void;
-  save: () => void;
+  /**
+   * Write the config file. Sign-in tokens are taken from the file, not from
+   * memory, unless `writeTokens` is set: another Flaio process may have
+   * refreshed them since this one read them, and writing a stale pair back
+   * would sign every process out.
+   */
+  save: (opts?: { writeTokens?: boolean }) => void;
+  /** Adopt the sign-in tokens currently on disk. Does not write. */
+  reloadTokens: () => StoredTokens | null;
   update: (patch: Partial<AppConfig>) => void;
   updateConnector: (
     name: "slack",
@@ -25,8 +39,28 @@ export const settingsStore = createStore<SettingsState>((set, get) => ({
     set({ config, loaded: true });
   },
 
-  save: () => {
+  save: (opts) => {
+    if (!opts?.writeTokens) get().reloadTokens();
     saveConfig(get().config);
+  },
+
+  reloadTokens: () => {
+    const stored = readStoredTokens();
+    if (!stored) return null;
+    const { relay } = get().config;
+    if (relay.authToken !== stored.authToken || relay.refreshToken !== stored.refreshToken) {
+      set((prev) => ({
+        config: {
+          ...prev.config,
+          relay: {
+            ...prev.config.relay,
+            authToken: stored.authToken,
+            refreshToken: stored.refreshToken,
+          },
+        },
+      }));
+    }
+    return stored;
   },
 
   update: (patch) => {
@@ -75,6 +109,8 @@ export const settingsStore = createStore<SettingsState>((set, get) => ({
         },
       },
     }));
-    get().save();
+    get().save({
+      writeTokens: "authToken" in patch || "refreshToken" in patch,
+    });
   },
 }));

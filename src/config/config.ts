@@ -140,13 +140,48 @@ export function loadConfig(): AppConfig {
   return AppConfigSchema.parse({});
 }
 
+/** The sign-in tokens as they are on disk right now. */
+export interface StoredTokens {
+  authToken?: string;
+  refreshToken?: string;
+}
+
+/**
+ * Read only the sign-in tokens from the config file.
+ *
+ * Several Flaio processes share this file (the TUI, `flaio mcp` children,
+ * one-off commands), and refresh tokens are single-use: whichever process
+ * refreshes last holds the only valid pair. The file is therefore the source
+ * of truth for tokens, and a process's in-memory copy is only a cache.
+ *
+ * Returns null when the file is missing or unreadable (nothing to adopt).
+ */
+export function readStoredTokens(): StoredTokens | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf-8")) as {
+      relay?: { authToken?: unknown; refreshToken?: unknown };
+    };
+    const relay = raw?.relay ?? {};
+    return {
+      authToken: typeof relay.authToken === "string" ? relay.authToken : undefined,
+      refreshToken: typeof relay.refreshToken === "string" ? relay.refreshToken : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function saveConfig(config: AppConfig): void {
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  // Write to a temp file and rename, so another process never reads a
+  // half-written file (which would look like "no tokens" to it).
+  const tmp = `${CONFIG_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(
-    CONFIG_FILE,
+    tmp,
     JSON.stringify(config, null, 2) + "\n",
     { encoding: "utf-8", mode: 0o600 },
   );
+  fs.renameSync(tmp, CONFIG_FILE);
 }
 
 export function getConfigPath(): string {
