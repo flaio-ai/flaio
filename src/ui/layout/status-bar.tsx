@@ -165,7 +165,13 @@ export function StatusBar({
             <Text dimColor> | </Text>
           </Text>
         )}
-        {relay.connectionStatus !== "disconnected" && (
+        {relay.needsLogin && (
+          <Text>
+            <Text backgroundColor="red" color="white" bold> Signed out · Ctrl+L to sign in </Text>
+            <Text dimColor> | </Text>
+          </Text>
+        )}
+        {relay.connectionStatus !== "disconnected" && !relay.needsLogin && (
           <Text>
             <Text color={RELAY_STATUS_STYLE[relay.connectionStatus].color}>
               {RELAY_STATUS_STYLE[relay.connectionStatus].symbol}

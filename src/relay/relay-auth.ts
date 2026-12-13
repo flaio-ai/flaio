@@ -1,6 +1,9 @@
 import http from "node:http";
 import { once } from "node:events";
 import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { getConfigDir } from "../config/config.js";
 import { settingsStore } from "../store/settings-store.js";
 import {
   identifyCliUser,
@@ -16,7 +19,9 @@ import { setSentryUser, clearSentryUser } from "../analytics/sentry.js";
  * 3. Wait for the browser to redirect back with ?token=<accessToken>&refresh=<refreshToken>
  * 4. Store tokens in settings and shut down the server
  */
-export async function login(): Promise<{ success: boolean; error?: string }> {
+export async function login(
+  opts: { quiet?: boolean } = {},
+): Promise<{ success: boolean; error?: string }> {
   const server = http.createServer();
 
   // Listen on random available port
@@ -32,8 +37,11 @@ export async function login(): Promise<{ success: boolean; error?: string }> {
 
   const authBaseUrl = process.env.AUTH_URL || settingsStore.getState().config.relay.authUrl;
   const authUrl = `${authBaseUrl}?port=${port}`;
-  process.stdout.write(`Opening browser to authenticate...\n`);
-  process.stdout.write(`If the browser doesn't open, visit:\n  ${authUrl}\n\n`);
+  // Inside the TUI, writing to stdout would scribble over the screen.
+  if (!opts.quiet) {
+    process.stdout.write(`Opening browser to authenticate...\n`);
+    process.stdout.write(`If the browser doesn't open, visit:\n  ${authUrl}\n\n`);
+  }
 
   // Open browser (best-effort — works on macOS, Linux, Windows)
   openBrowser(authUrl);
@@ -140,15 +148,32 @@ export async function login(): Promise<{ success: boolean; error?: string }> {
 }
 
 /**
- * Clear stored auth tokens.
+ * Clear stored auth tokens, then tell the server to revoke the session.
+ *
+ * The local tokens are gone when this function returns; the returned promise
+ * only covers the server call, which is best-effort (offline logout still
+ * works; the session then expires on the server after 30 unused days).
  */
-export function logout(): void {
+export function logout(): Promise<void> {
   clearCliUser();
   clearSentryUser();
+  const refreshToken =
+    settingsStore.getState().reloadTokens()?.refreshToken ??
+    settingsStore.getState().config.relay.refreshToken;
   settingsStore.getState().updateRelay({
     authToken: undefined,
     refreshToken: undefined,
   });
+  if (!refreshToken) return Promise.resolve();
+  return fetch(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ grant_type: "revoke", refresh_token: refreshToken }),
+    signal: AbortSignal.timeout(5_000),
+  }).then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 /**
@@ -170,44 +195,147 @@ export function getAuthToken(): string | null {
 /** Base URL for the CLI token endpoint. */
 const CLI_TOKEN_URL = "https://flaio.ai/api/auth/cli-token";
 
+export type RefreshResult =
+  | { ok: true; token: string }
+  /**
+   * `rejected`: the server refused the refresh token, so only a new login
+   * helps. `network`: the server could not be reached; worth retrying.
+   */
+  | { ok: false; reason: "no-refresh-token" | "rejected" | "network" };
+
+/** Seconds of validity an access token must have left to be reused as is. */
+const REUSE_MARGIN_S = 60;
+
+const LOCK_STALE_MS = 30_000;
+const LOCK_WAIT_MS = 15_000;
+
+/** A refresh token the server has refused; asking again cannot succeed. */
+let rejectedRefreshToken: string | null = null;
+let inFlight: Promise<RefreshResult> | null = null;
+
+function refreshLockPath(): string {
+  return path.join(getConfigDir(), "auth-refresh.lock");
+}
+
 /**
- * Refresh the access token using the stored refresh token.
- * Returns the new access token, or null if refresh failed.
+ * Take the cross-process refresh lock. Refresh tokens are single-use, so two
+ * Flaio processes refreshing at once would leave one of them with a dead
+ * token. Returns a release function; if the lock cannot be had in time the
+ * caller proceeds without it (a stuck lock must not block sign-in forever).
  */
-export async function refreshAuthToken(): Promise<string | null> {
-  const { config } = settingsStore.getState();
-  const refreshToken = config.relay.refreshToken;
-  if (!refreshToken) return null;
+async function acquireRefreshLock(): Promise<() => void> {
+  const lock = refreshLockPath();
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
+      fs.mkdirSync(lock);
+      return () => {
+        try { fs.rmdirSync(lock); } catch { /* already gone */ }
+      };
+    } catch {
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
+          fs.rmdirSync(lock);
+          continue;
+        }
+      } catch { /* released meanwhile — try again */ }
+      if (Date.now() > deadline) return () => {};
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}
 
+function isUsable(token: string | undefined): token is string {
+  if (!token) return false;
+  const exp = getTokenExpiry(token);
+  return exp != null && exp - Date.now() / 1000 > REUSE_MARGIN_S;
+}
+
+/** True when the stored access token has not expired yet. */
+export function hasUsableAccessToken(): boolean {
+  settingsStore.getState().reloadTokens();
+  return isUsable(settingsStore.getState().config.relay.authToken);
+}
+
+async function doRefresh(): Promise<RefreshResult> {
+  const before = settingsStore.getState().config.relay.authToken;
+  const release = await acquireRefreshLock();
   try {
-    const res = await fetch(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        grant_type: "refresh_token",
-        refresh_token: refreshToken,
-      }),
-    });
+    // Another Flaio process may have refreshed (or the user may have logged
+    // in again) since this one read the file. If so, use what it stored.
+    const stored = settingsStore.getState().reloadTokens();
+    const refreshToken = stored
+      ? stored.refreshToken
+      : settingsStore.getState().config.relay.refreshToken;
+    if (stored && stored.authToken !== before && isUsable(stored.authToken)) {
+      return { ok: true, token: stored.authToken };
+    }
+    if (!refreshToken) return { ok: false, reason: "no-refresh-token" };
+    if (refreshToken === rejectedRefreshToken) return { ok: false, reason: "rejected" };
 
-    if (!res.ok) return null;
+    let res: Response;
+    try {
+      res = await fetch(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+        }),
+        // Shorter than LOCK_STALE_MS, so a hung request cannot outlive the lock.
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch {
+      return { ok: false, reason: "network" };
+    }
 
-    const data = (await res.json()) as {
-      token?: string;
-      refreshToken?: string;
-    };
+    if (res.status === 400 || res.status === 401) {
+      rejectedRefreshToken = refreshToken;
+      return { ok: false, reason: "rejected" };
+    }
+    if (!res.ok) return { ok: false, reason: "network" };
 
-    if (!data.token) return null;
+    let data: { token?: string; refreshToken?: string };
+    try {
+      data = (await res.json()) as { token?: string; refreshToken?: string };
+    } catch {
+      return { ok: false, reason: "network" };
+    }
+    if (!data.token) return { ok: false, reason: "network" };
 
     // Persist the new tokens (refresh token is rotated)
     settingsStore.getState().updateRelay({
       authToken: data.token,
       refreshToken: data.refreshToken ?? refreshToken,
     });
-
-    return data.token;
-  } catch {
-    return null;
+    return { ok: true, token: data.token };
+  } finally {
+    release();
   }
+}
+
+/**
+ * Get a fresh access token, saying why when that fails.
+ *
+ * Safe to call from several places and several processes at once: calls in
+ * this process share one request, and processes take turns through a lock
+ * and pick up each other's result from the config file.
+ */
+export function refreshAuthTokenDetailed(): Promise<RefreshResult> {
+  inFlight ??= doRefresh().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
+}
+
+/**
+ * Refresh the access token using the stored refresh token.
+ * Returns the new access token, or null if refresh failed.
+ */
+export async function refreshAuthToken(): Promise<string | null> {
+  const result = await refreshAuthTokenDetailed();
+  return result.ok ? result.token : null;
 }
 
 /**

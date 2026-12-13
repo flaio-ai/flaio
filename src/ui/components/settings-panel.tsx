@@ -3,8 +3,8 @@ import { Box, Text, useInput } from "ink";
 import { TextInput } from "@inkjs/ui";
 import { settingsStore } from "../../store/settings-store.js";
 import { AgentsSettingsContent } from "./agents-settings-content.js";
-import { login, logout, isLoggedIn } from "../../relay/relay-auth.js";
-import { relayClient } from "../../store/connector-store.js";
+import { logout, isLoggedIn } from "../../relay/relay-auth.js";
+import { relayClient, signInAgain } from "../../store/connector-store.js";
 
 interface SettingsPanelProps {
   onClose: () => void;
@@ -226,11 +226,11 @@ export function SettingsPanel({
 
     if (section === "relay" && input === "l") {
       if (isLoggedIn()) {
-        logout();
+        void logout();
         settingsStore.getState().updateRelay({ enabled: false });
         showFeedback("Logged out successfully", "success");
       } else {
-        login();
+        void signInAgain();
         showFeedback("Opening browser for login...", "success");
       }
       return;

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { relayStore } from "../../relay/relay-store.js";
 import { useStdin } from "ink";
 import type { AgentSession } from "../../agents/agent-session.js";
 import { parseSgrMouse, routeScrollKey, routeWheel } from "../../terminal/mouse-routing.js";
@@ -119,6 +120,10 @@ export function useRawInput(
         ) {
           return;
         }
+
+        // Ctrl+L signs in again while the sign-in has expired (useKeybindings);
+        // at any other time it goes to the agent.
+        if (charCode === 0x0c && relayStore.getState().needsLogin) return;
 
         // On the alternate screen there is no scrollback: the key goes to the agent.
         if (session && routeScrollKey(session.getTerminalModes()) === "scrollback") {

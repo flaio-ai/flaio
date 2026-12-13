@@ -11,6 +11,9 @@ import { PortalPicker } from "./portal/portal-picker.js";
 import {
   login,
   logout,
+  refreshAuthTokenDetailed,
+  hasUsableAccessToken,
+  type RefreshResult,
   isLoggedIn,
   getAuthToken,
   extractUidFromToken,
@@ -176,8 +179,21 @@ program
     }
 
     if (isLoggedIn()) {
-      process.stdout.write("Already logged in. Use `flaio logout` to sign out first.\n");
-      process.exit(0);
+      // Only refuse when the stored session still works. An expired one is
+      // replaced in place, so a running Flaio picks the new one up without
+      // `flaio logout` or a restart.
+      const session: RefreshResult = hasUsableAccessToken()
+        ? { ok: true, token: "" }
+        : await refreshAuthTokenDetailed();
+      if (session.ok || session.reason === "network") {
+        process.stdout.write(
+          session.ok
+            ? "Already logged in. Use `flaio logout` to sign out first.\n"
+            : "Already logged in, but the Flaio service could not be reached to check the session. Try again when you are online.\n",
+        );
+        process.exit(0);
+      }
+      process.stdout.write("Your session has expired. Signing in again...\n");
     }
 
     const result = await login();
@@ -195,7 +211,7 @@ program
 program
   .command("logout")
   .description("Sign out from the remote relay service")
-  .action(() => {
+  .action(async () => {
     trackCliEvent("cli_command_executed", { command: "logout" });
     // Ensure settings are loaded
     if (!settingsStore.getState().loaded) {
@@ -207,7 +223,7 @@ program
       process.exit(0);
     }
 
-    logout();
+    await logout();
     settingsStore.getState().updateRelay({ enabled: false });
     process.stdout.write("Logged out. Remote access has been disabled.\n");
     process.exit(0);
