@@ -177,11 +177,28 @@ describe("settings saves from a process with stale tokens", () => {
     expect(diskTokens().refreshToken).toBeUndefined();
   });
 
-  it("logout still clears the tokens", async () => {
+  it("logout clears the tokens at once and revokes the session on the server", async () => {
     writeTokens("a1", "r1");
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+      sent.push(JSON.parse(init.body));
+      return new Response("{}", { status: 200 });
+    }));
     const { auth } = await freshProcess();
-    auth.logout();
+
+    const done = auth.logout();
     expect(diskTokens().authToken).toBeUndefined();
+    expect(diskTokens().refreshToken).toBeUndefined();
+    await done;
+    expect(sent).toEqual([{ grant_type: "revoke", refresh_token: "r1" }]);
+  });
+
+  it("logout works offline", async () => {
+    writeTokens("a1", "r1");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    const { auth } = await freshProcess();
+
+    await expect(auth.logout()).resolves.toBeUndefined();
     expect(diskTokens().refreshToken).toBeUndefined();
   });
 });

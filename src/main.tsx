@@ -211,7 +211,7 @@ program
 program
   .command("logout")
   .description("Sign out from the remote relay service")
-  .action(() => {
+  .action(async () => {
     trackCliEvent("cli_command_executed", { command: "logout" });
     // Ensure settings are loaded
     if (!settingsStore.getState().loaded) {
@@ -223,7 +223,7 @@ program
       process.exit(0);
     }
 
-    logout();
+    await logout();
     settingsStore.getState().updateRelay({ enabled: false });
     process.stdout.write("Logged out. Remote access has been disabled.\n");
     process.exit(0);

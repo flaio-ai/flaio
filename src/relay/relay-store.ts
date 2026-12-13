@@ -51,6 +51,11 @@ export interface RelayState {
   sessionViewerCounts: Map<string, number>;
   /** Whether the user is logged in (has auth token) */
   isLoggedIn: boolean;
+  /**
+   * The stored session can no longer be renewed: only signing in again
+   * (Ctrl+L, or `flaio login` in any terminal) brings the relay back.
+   */
+  needsLogin: boolean;
   /** Per-session E2E encryption status */
   sessionEncryptionStatus: Map<string, SessionEncryptionStatus>;
   /** Per-session detected org/repo settings from relay */
@@ -65,10 +70,15 @@ export const relayStore = createStore<RelayState>(() => ({
   totalViewerCount: 0,
   sessionViewerCounts: new Map(),
   isLoggedIn: false,
+  needsLogin: false,
   sessionEncryptionStatus: new Map(),
   sessionOrgSettings: new Map(),
   worktreeDefaults: null,
 }));
+
+export function setRelayNeedsLogin(needsLogin: boolean): void {
+  if (relayStore.getState().needsLogin !== needsLogin) relayStore.setState({ needsLogin });
+}
 
 export function setRelayConnectionStatus(
   status: RelayConnectionStatus,

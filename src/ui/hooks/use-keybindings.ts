@@ -1,6 +1,8 @@
 import { useInput, useApp } from "ink";
 import { appStore } from "../../store/app-store.js";
 import { orchestratorStore } from "../../orchestrator/orchestrator-store.js";
+import { relayStore } from "../../relay/relay-store.js";
+import { signInAgain } from "../../store/connector-store.js";
 
 // macOS Option key sends Unicode chars instead of ESC prefix (US English layout)
 // Option+1 through Option+9:
@@ -40,6 +42,13 @@ export function useKeybindings(actions: KeybindingActions): void {
         return;
       }
       // Otherwise let it pass through to the PTY via use-raw-input
+      return;
+    }
+
+    // Ctrl+L, only while the sign-in has expired: sign in again (browser).
+    // Otherwise Ctrl+L belongs to the agent (clear screen).
+    if (key.ctrl && input === "l" && relayStore.getState().needsLogin) {
+      void signInAgain();
       return;
     }
 

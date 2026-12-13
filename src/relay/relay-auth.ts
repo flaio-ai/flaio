@@ -19,7 +19,9 @@ import { setSentryUser, clearSentryUser } from "../analytics/sentry.js";
  * 3. Wait for the browser to redirect back with ?token=<accessToken>&refresh=<refreshToken>
  * 4. Store tokens in settings and shut down the server
  */
-export async function login(): Promise<{ success: boolean; error?: string }> {
+export async function login(
+  opts: { quiet?: boolean } = {},
+): Promise<{ success: boolean; error?: string }> {
   const server = http.createServer();
 
   // Listen on random available port
@@ -35,8 +37,11 @@ export async function login(): Promise<{ success: boolean; error?: string }> {
 
   const authBaseUrl = process.env.AUTH_URL || settingsStore.getState().config.relay.authUrl;
   const authUrl = `${authBaseUrl}?port=${port}`;
-  process.stdout.write(`Opening browser to authenticate...\n`);
-  process.stdout.write(`If the browser doesn't open, visit:\n  ${authUrl}\n\n`);
+  // Inside the TUI, writing to stdout would scribble over the screen.
+  if (!opts.quiet) {
+    process.stdout.write(`Opening browser to authenticate...\n`);
+    process.stdout.write(`If the browser doesn't open, visit:\n  ${authUrl}\n\n`);
+  }
 
   // Open browser (best-effort — works on macOS, Linux, Windows)
   openBrowser(authUrl);
@@ -143,15 +148,32 @@ export async function login(): Promise<{ success: boolean; error?: string }> {
 }
 
 /**
- * Clear stored auth tokens.
+ * Clear stored auth tokens, then tell the server to revoke the session.
+ *
+ * The local tokens are gone when this function returns; the returned promise
+ * only covers the server call, which is best-effort (offline logout still
+ * works; the session then expires on the server after 30 unused days).
  */
-export function logout(): void {
+export function logout(): Promise<void> {
   clearCliUser();
   clearSentryUser();
+  const refreshToken =
+    settingsStore.getState().reloadTokens()?.refreshToken ??
+    settingsStore.getState().config.relay.refreshToken;
   settingsStore.getState().updateRelay({
     authToken: undefined,
     refreshToken: undefined,
   });
+  if (!refreshToken) return Promise.resolve();
+  return fetch(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ grant_type: "revoke", refresh_token: refreshToken }),
+    signal: AbortSignal.timeout(5_000),
+  }).then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 /**
@@ -237,7 +259,7 @@ export function hasUsableAccessToken(): boolean {
 }
 
 async function doRefresh(): Promise<RefreshResult> {
-  const before = settingsStore.getState().config.relay.refreshToken;
+  const before = settingsStore.getState().config.relay.authToken;
   const release = await acquireRefreshLock();
   try {
     // Another Flaio process may have refreshed (or the user may have logged
@@ -246,7 +268,7 @@ async function doRefresh(): Promise<RefreshResult> {
     const refreshToken = stored
       ? stored.refreshToken
       : settingsStore.getState().config.relay.refreshToken;
-    if (stored && stored.refreshToken !== before && isUsable(stored.authToken)) {
+    if (stored && stored.authToken !== before && isUsable(stored.authToken)) {
       return { ok: true, token: stored.authToken };
     }
     if (!refreshToken) return { ok: false, reason: "no-refresh-token" };

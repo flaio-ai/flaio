@@ -7,6 +7,7 @@ import type { ConnectorStatus } from "../connectors/connector-interface.js";
 import { HookServer, type HookResponse } from "../hooks/hook-server.js";
 import { PortalServer } from "../portal/portal-server.js";
 import { RelayClient } from "../relay/relay-client.js";
+import { login } from "../relay/relay-auth.js";
 import { wireTicketIntegrations } from "../relay/jobs/ticket-integration.js";
 import { initTeamMemory } from "../memory/index.js";
 import { wireSessionOutcomes } from "../relay/session-outcomes.js";
@@ -97,6 +98,37 @@ const connectorManager = new ConnectorManager();
 const hookServer = new HookServer();
 const portalServer = new PortalServer();
 export const relayClient = new RelayClient();
+
+// A session that can no longer be renewed is easy to miss in the TUI when
+// nobody is looking at it: say so in the connected chat too.
+relayClient.onNeedsLogin = () => {
+  void connectorManager
+    .postNotification({
+      sessionId: "flaio",
+      type: "error",
+      message:
+        "[Flaio] Signed out of remote access: the sign-in could not be renewed. Your agent sessions keep running. Press Ctrl+L in Flaio, or run `flaio login` in any terminal, to reconnect.",
+    })
+    .catch(() => {});
+};
+
+let signInRunning = false;
+
+/**
+ * Sign in again from inside the TUI (browser flow) and reconnect, without
+ * closing any session. Safe to call repeatedly; one flow runs at a time.
+ */
+export async function signInAgain(): Promise<boolean> {
+  if (signInRunning) return false;
+  signInRunning = true;
+  try {
+    const result = await login({ quiet: true });
+    if (result.success) relayClient.reconnectNow();
+    return result.success;
+  } finally {
+    signInRunning = false;
+  }
+}
 // Ticket jobs: real ticket workspace (brief/questions) + Flaio MCP server.
 wireTicketIntegrations(relayClient);
 initTeamMemory();
