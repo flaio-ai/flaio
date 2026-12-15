@@ -31,6 +31,8 @@ interface MainPaneProps {
   width: number;
   height: number;
   portalConnected: boolean;
+  /** What the session is and who started it (orchestrator, its child, a job). */
+  originLabel?: string | null;
 }
 
 export function MainPane({
@@ -39,6 +41,7 @@ export function MainPane({
   width,
   height,
   portalConnected,
+  originLabel = null,
 }: MainPaneProps): React.ReactElement {
   const headerHeight = 3; // 1 content + 2 border rows
   const termHeight = height - headerHeight;
@@ -64,7 +67,8 @@ export function MainPane({
             <Box>
               <Text color={iconColor}>{icon} </Text>
               <Text bold>{sessionState.displayName}</Text>
-              <Text dimColor>  {shortenPath(sessionState.cwd)}</Text>
+              {originLabel && <Text color="magenta" wrap="truncate-end">  {originLabel}</Text>}
+              <Text dimColor wrap="truncate-start">  {shortenPath(sessionState.cwd)}</Text>
             </Box>
             <Box>
               {gitInfo && (

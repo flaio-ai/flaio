@@ -45,7 +45,16 @@ export interface SessionState {
   startedAt?: number;
   /** True for the pinned orchestrator session (src/orchestrator). */
   isOrchestrator?: boolean;
+  /** Id of the orchestrator session that started this one (startedBy "orchestrator"). */
+  parentSessionId?: string;
+  /** Job this session runs (startedBy "job"). */
+  jobId?: string;
+  /** Ticket this session works on, when the starter knows it. */
+  ticketId?: string;
 }
+
+/** Where a session came from; set after creation with setSessionMeta. */
+export type SessionOrigin = Pick<SessionState, "parentSessionId" | "jobId" | "ticketId">;
 
 export interface AppState {
   sessions: SessionState[];
@@ -64,7 +73,7 @@ export interface AppState {
   updateSessionStatus: (sessionId: string, status: AgentStatus) => void;
   updateSessionDetailed: (sessionId: string, detailed: DetailedStatus, toolName?: string) => void;
   updateSessionMetadata: (sessionId: string, meta: { modelId?: string; modelDisplayName?: string; totalCostUsd?: number; usedPercentage?: number; totalLinesAdded?: number; totalLinesRemoved?: number }) => void;
-  setSessionMeta: (sessionId: string, meta: { interactive?: boolean; command?: string }) => void;
+  setSessionMeta: (sessionId: string, meta: { interactive?: boolean; command?: string } & SessionOrigin) => void;
   adoptAgent: (agent: DetectedAgent, cols?: number, rows?: number) => Promise<AgentSession | null>;
 }
 
@@ -222,7 +231,7 @@ export const appStore = createStore<AppState>((set, get) => ({
     return sessionInstances.get(activeSessionId) ?? null;
   },
 
-  setSessionMeta: (sessionId: string, meta: { interactive?: boolean; command?: string }) => {
+  setSessionMeta: (sessionId: string, meta: { interactive?: boolean; command?: string } & SessionOrigin) => {
     set((prev) => ({
       sessions: prev.sessions.map((s) =>
         s.id === sessionId ? { ...s, ...meta } : s,

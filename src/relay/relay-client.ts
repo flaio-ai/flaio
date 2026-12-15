@@ -36,6 +36,7 @@ import { buildRunnerRegisterMsg } from "./runner-info.js";
 import { registrationWorkspaceId } from "../account/workspace-selection.js";
 import { flushSessionSummaries, markSessionOutcome, startSessionSummaries } from "./session-summary.js";
 import { waitForSocketDrain } from "./socket-drain.js";
+import { lineageKey, sessionLineage, type LineageSession } from "./session-lineage.js";
 import { cleanupTickets, DAY_MS } from "./ticket-cleanup.js";
 import type { McpSpawnConfigProvider, TicketWorkspaceWriter } from "./jobs/job-seams.js";
 import {
@@ -208,6 +209,8 @@ class ReplayBuffer {
 export class RelayClient extends EventEmitter {
   private ws: import("ws").WebSocket | null = null;
   private trackedSessions = new Map<string, TrackedSession>();
+  /** Lineage key each session was last registered with (re-register when it changes). */
+  private registeredLineage = new Map<string, string>();
   private replayBuffer: ReplayBuffer;
   private storeUnsub: (() => void) | null = null;
 
@@ -362,6 +365,7 @@ export class RelayClient extends EventEmitter {
       this.untrackSession(tracked);
     }
     this.trackedSessions.clear();
+    this.registeredLineage.clear();
     this.replayBuffer.clear();
     this.cachedDriversResult = null;
     clearViewerCounts();
@@ -1450,6 +1454,13 @@ export class RelayClient extends EventEmitter {
 
       const currentIdList = state.sessions.map((s) => s.id);
 
+      // A session that became the orchestrator, or learned its parent, job or
+      // ticket after it was created, is registered again with its lineage.
+      for (const s of state.sessions) {
+        const known = this.registeredLineage.get(s.id);
+        if (known !== undefined && known !== lineageKey(this.lineageFor(s))) this.registerSession(s.id);
+      }
+
       // Fast path: same length and same IDs in order → no add/remove
       if (
         currentIdList.length === prevIdList.length &&
@@ -1490,6 +1501,7 @@ export class RelayClient extends EventEmitter {
             this.trackedSessions.delete(id);
           }
           this.replayBuffer.remove(id);
+          this.registeredLineage.delete(id);
           setSessionEncryptionStatus(id, "none");
           this.send({ type: "cli_unregister_session", sessionId: id });
         }
@@ -1629,6 +1641,15 @@ export class RelayClient extends EventEmitter {
   // Session registration — send current sessions to relay
   // -------------------------------------------------------------------------
 
+  /** Lineage sent with cli_register_session (kind, parent, job, ticket, driver, agent label, runner). */
+  private lineageFor(session: LineageSession) {
+    return sessionLineage(session, {
+      runnerId: ticketTracker.getRunnerId(),
+      trackedTicketId: ticketTracker.getTicketForSession(session.id),
+      driverDisplayName: getDriver(session.driverName)?.displayName,
+    });
+  }
+
   private registerAllSessions(): void {
     for (const s of appStore.getState().sessions) {
       this.registerSession(s.id);
@@ -1641,6 +1662,8 @@ export class RelayClient extends EventEmitter {
     if (!sessionState || !instance) return;
 
     const tracked = this.trackedSessions.get(sessionId);
+    const lineage = this.lineageFor(sessionState);
+    this.registeredLineage.set(sessionId, lineageKey(lineage));
 
     this.send({
       type: "cli_register_session",
@@ -1654,6 +1677,7 @@ export class RelayClient extends EventEmitter {
       publicKey: tracked?.keyPair?.publicKeyBase64,
       interactive: sessionState.interactive,
       command: sessionState.command,
+      ...lineage,
     });
 
     // Send metadata if available (e.g. on reconnect)

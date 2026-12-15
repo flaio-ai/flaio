@@ -9,6 +9,7 @@ import type {
   TicketEvent,
 } from "../contracts/agent-loop.js";
 import type { PlatformEvent, SessionSummary, TeamMemoryItem, TeamMemoryScope } from "../contracts/supervisor.js";
+import type { SessionLineage } from "../contracts/session-lineage.js";
 
 // ---------------------------------------------------------------------------
 // WebSocket protocol message types for CLI ↔ Relay ↔ Browser communication
@@ -61,7 +62,8 @@ export interface CliAuthMsg {
   token: string;
 }
 
-export interface CliRegisterSessionMsg {
+/** Lineage fields (kind, parentSessionId, jobId, ticketId, driver, agentLabel, runnerId) are optional; older relays ignore them. */
+export interface CliRegisterSessionMsg extends SessionLineage {
   type: "cli_register_session";
   sessionId: string;
   driverName: string;

@@ -68,6 +68,9 @@ export function appToolDeps(
       const active = previousActive ? getSessionInstance(previousActive) : null;
       // "orchestrator" is what the session's summary reports as startedBy.
       const session = store.createSession(driverName, cwd, active?.cols, active?.rows, undefined, "orchestrator");
+      // The web and the TUI show it under the orchestrator that started it.
+      const parentSessionId = getOrchestratorSessionId();
+      if (session && parentSessionId) appStore.getState().setSessionMeta(session.id, { parentSessionId });
       // A session the orchestrator starts runs in the background: the user keeps their focus.
       if (session && previousActive) appStore.getState().switchSession(previousActive);
       return session;

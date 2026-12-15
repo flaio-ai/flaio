@@ -6,6 +6,7 @@ import type { SessionState } from "../../store/app-store.js";
 import { truncateToWidth } from "../../terminal/span-ansi.js";
 import { useSpinner } from "../hooks/use-spinner.js";
 import { STATUS_INDICATORS } from "./agent-tab.js";
+import { ROLE_MARKERS, type SessionRowRole } from "../session-rows.js";
 
 // Ink caches the measurement of every distinct <Text> string forever (see
 // terminal-view.tsx). The "what is it doing" line changes all the time (tool
@@ -57,9 +58,21 @@ export function describeSessionActivity(
   return STATUS_LABELS[session.status];
 }
 
-/** Second line of an overview row: `agent · what it is doing`, cut to the row width. */
-export function overviewDetailLine(session: SessionState, width: number): string {
-  return truncateToWidth(`${session.driverName} · ${describeSessionActivity(session)}`, Math.max(0, width));
+/**
+ * Replaces the agent name on the second line where the origin matters more
+ * than the driver: a job session, or a session whose orchestrator has ended.
+ * Children of a running orchestrator are shown under it with a "↳" marker,
+ * so they keep `agent · activity`.
+ */
+const ORIGIN_LABEL: Partial<Record<SessionRowRole, string>> = {
+  orphan: "orch ended",
+  job: "job",
+};
+
+/** Second line of an overview row: `agent · what it is doing` (or `job · ...`), cut to the row width. */
+export function overviewDetailLine(session: SessionState, width: number, role: SessionRowRole = "plain"): string {
+  const who = ORIGIN_LABEL[role] ?? session.driverName;
+  return truncateToWidth(`${who} · ${describeSessionActivity(session)}`, Math.max(0, width));
 }
 
 function SpinnerSymbol({ color }: { color: string }): React.ReactElement {
@@ -73,9 +86,19 @@ interface SessionOverviewRowProps {
   index: number;
   isActive: boolean;
   width: number;
+  /** Orchestrator, a session it started, a job worker or a plain session (default). */
+  role?: SessionRowRole;
 }
 
-function SessionOverviewRowInner({ session, index, isActive, width }: SessionOverviewRowProps): React.ReactElement {
+const MARKER_COLORS: Record<SessionRowRole, string | undefined> = {
+  orchestrator: "magenta",
+  child: "magenta",
+  orphan: "gray",
+  job: "cyan",
+  plain: undefined,
+};
+
+function SessionOverviewRowInner({ session, index, isActive, width, role = session.isOrchestrator ? "orchestrator" : "plain" }: SessionOverviewRowProps): React.ReactElement {
   const indicator =
     session.status === "exited"
       ? session.exitCode === 0
@@ -86,18 +109,23 @@ function SessionOverviewRowInner({ session, index, isActive, width }: SessionOve
   // borders take 2 columns; index + space take 2 or 3; the status symbol takes 2
   const innerWidth = Math.max(8, width - 2);
   const label = `${index + 1} `;
-  const maxName = Math.max(4, innerWidth - label.length - 2);
+  // A session the orchestrator started sits one column in, under it.
+  const indent = role === "child" ? 1 : 0;
+  const rowWidth = width - indent;
+  const marker = ROLE_MARKERS[role];
+  const maxName = Math.max(4, innerWidth - indent - label.length - marker.length - 2);
   const rawName = session.isOrchestrator ? "Orchestrator" : path.basename(session.cwd) || session.cwd;
   const name = truncateToWidth(rawName, maxName);
-  const detail = chalk.dim(overviewDetailLine(session, innerWidth));
+  const detail = chalk.dim(overviewDetailLine(session, innerWidth - indent, role));
   const borderColor = isActive ? "cyan" : session.isOrchestrator ? "magenta" : "gray";
 
   return (
-    <Box borderStyle="round" borderColor={borderColor} width={width} flexDirection="column" flexShrink={0}>
+    <Box borderStyle="round" borderColor={borderColor} width={rowWidth} marginLeft={indent} flexDirection="column" flexShrink={0}>
       <Box justifyContent="space-between" width="100%" height={1}>
         <Box>
           <Text color="gray">{label}</Text>
-          <Text bold={isActive} color={session.isOrchestrator ? "magenta" : isActive ? "white" : undefined}>
+          {marker !== "" && <Text color={MARKER_COLORS[role]}>{marker}</Text>}
+          <Text bold={isActive || session.isOrchestrator} color={session.isOrchestrator ? "magenta" : isActive ? "white" : undefined}>
             {name}
           </Text>
         </Box>
