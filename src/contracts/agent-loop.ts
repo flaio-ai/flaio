@@ -7,6 +7,8 @@
 // Additive only: nothing here changes existing ticket or protocol behaviour.
 // ---------------------------------------------------------------------------
 
+import type { WorkspaceId } from "./workspace.js";
+
 // ---- Ticket continuity ----------------------------------------------------
 
 /** Agent permission mode a job runs in. Maps to the driver's own flags. */
@@ -311,6 +313,16 @@ export interface Runner {
   id: string;
   ownerUid: string;
   orgId: string | null;
+  /**
+   * Workspace the document belongs to (`workspaceIdFor({ orgId, uid })`). Every
+   * new write sets it; documents written before migration step M1 lack it until
+   * the backfill runs, so readers use `resolveWorkspaceId`.
+   *
+   * On cli_runner_register it is the workspace the CLI asks for (`flaio
+   * workspace use`). The relay keeps an org workspace only for a verified
+   * member; absent (or an older relay) means the personal workspace.
+   */
+  workspaceId?: WorkspaceId;
   kind: RunnerKind;
   hostname: string;
   /** Installed agent drivers, e.g. ["claude", "codex"]. */

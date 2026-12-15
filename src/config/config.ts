@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { DEFAULTS } from "./defaults.js";
+import { normalizeUserIds } from "../connectors/sender-allowlist.js";
+import { parseWorkspaceId } from "../contracts/workspace.js";
 
 const SlackConfigSchema = z.object({
   enabled: z.boolean().default(false),
@@ -11,6 +13,15 @@ const SlackConfigSchema = z.object({
   channelId: z.string().optional(),
   pollInterval: z.number().default(DEFAULTS.connectors.slack.pollInterval),
   timeout: z.number().default(DEFAULTS.connectors.slack.timeout),
+  /**
+   * Slack member ids allowed to send prompts and answer permission requests.
+   * Accepts an array or a comma separated string (as `flaio settings set`
+   * writes it). Empty: every human reply is ignored (fail closed).
+   */
+  allowedUserIds: z.preprocess(
+    (v) => (v === undefined ? undefined : normalizeUserIds(v)),
+    z.array(z.string()).default(() => []),
+  ),
 });
 
 const RelayConfigSchema = z.object({
@@ -93,6 +104,26 @@ const OrchestratorConfigSchema = z.object({
   dailyWakeLimit: z.number().int().min(0).default(DEFAULTS.orchestrator.dailyWakeLimit),
 });
 
+/**
+ * The workspace this machine works in (`flaio workspace use`). Only an org
+ * workspace is stored: no id means the personal workspace. `uid` is the
+ * account that chose it, so signing in as someone else falls back to personal
+ * instead of claiming the previous account's org. An id that is not a valid
+ * org workspace id is dropped (personal), never an error.
+ */
+const WorkspaceConfigSchema = z
+  .object({
+    id: z.string().optional().catch(undefined),
+    name: z.string().optional().catch(undefined),
+    uid: z.string().optional().catch(undefined),
+  })
+  .transform((ws): { id?: string; name?: string; uid?: string } =>
+    ws.id !== undefined && parseWorkspaceId(ws.id)?.kind === "org" && ws.uid
+      ? { id: ws.id, name: ws.name, uid: ws.uid }
+      : {},
+  )
+  .catch({});
+
 const AppConfigSchema = z.object({
   ui: UiConfigSchema.default(() => UiConfigSchema.parse({})),
   connectors: ConnectorsSchema.default(() => ConnectorsSchema.parse({})),
@@ -102,6 +133,7 @@ const AppConfigSchema = z.object({
   telemetry: TelemetryConfigSchema.default(() => TelemetryConfigSchema.parse({})),
   memory: MemoryConfigSchema.default(() => MemoryConfigSchema.parse({})),
   orchestrator: OrchestratorConfigSchema.default(() => OrchestratorConfigSchema.parse({})),
+  workspace: WorkspaceConfigSchema.default(() => WorkspaceConfigSchema.parse({})),
 });
 
 export type AppConfig = z.infer<typeof AppConfigSchema>;
@@ -109,6 +141,7 @@ export type SlackConfig = z.infer<typeof SlackConfigSchema>;
 export type RelayConfig = z.infer<typeof RelayConfigSchema>;
 export type WorktreeConfig = z.infer<typeof WorktreeConfigSchema>;
 export type OrchestratorConfig = z.infer<typeof OrchestratorConfigSchema>;
+export type WorkspaceConfig = z.infer<typeof WorkspaceConfigSchema>;
 
 /** Parse a raw settings object (applies every default). Throws on an invalid one. */
 export function parseConfig(raw: unknown): AppConfig {

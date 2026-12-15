@@ -358,6 +358,12 @@ export function extractUidFromToken(token: string): string | null {
   }
 }
 
+/** uid of the signed-in account (from the stored token, display/selection only), or null. */
+export function getCurrentUid(): string | null {
+  const token = getAuthToken();
+  return token ? extractUidFromToken(token) : null;
+}
+
 export function getTokenExpiry(token: string): number | null {
   try {
     const parts = token.split(".");

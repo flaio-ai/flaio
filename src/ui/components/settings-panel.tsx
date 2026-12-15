@@ -5,6 +5,7 @@ import { settingsStore } from "../../store/settings-store.js";
 import { AgentsSettingsContent } from "./agents-settings-content.js";
 import { logout, isLoggedIn } from "../../relay/relay-auth.js";
 import { relayClient, signInAgain } from "../../store/connector-store.js";
+import { normalizeUserIds } from "../../connectors/sender-allowlist.js";
 
 interface SettingsPanelProps {
   onClose: () => void;
@@ -36,6 +37,7 @@ function getConnectorFields(): FieldDef[] {
     { label: "Slack: Bot Token", type: "string", isToken: true, getValue: () => cfg().connectors.slack.botToken ?? "", setValue: (v) => store().updateConnector("slack", { botToken: v || undefined }) },
     { label: "Slack: App Token", type: "string", isToken: true, getValue: () => cfg().connectors.slack.appToken ?? "", setValue: (v) => store().updateConnector("slack", { appToken: v || undefined }) },
     { label: "Slack: Channel ID", type: "string", getValue: () => cfg().connectors.slack.channelId ?? "", setValue: (v) => store().updateConnector("slack", { channelId: v || undefined }) },
+    { label: "Slack: Allowed User IDs", type: "string", getValue: () => cfg().connectors.slack.allowedUserIds.join(", "), setValue: (v) => store().updateConnector("slack", { allowedUserIds: normalizeUserIds(v) }) },
     { label: "Slack: Poll Interval", type: "number", getValue: () => cfg().connectors.slack.pollInterval, setValue: (v) => store().updateConnector("slack", { pollInterval: v }) },
     { label: "Slack: Timeout", type: "number", getValue: () => cfg().connectors.slack.timeout, setValue: (v) => store().updateConnector("slack", { timeout: v }) },
   ];
@@ -184,6 +186,10 @@ function validateField(field: FieldDef, value: string): string | null {
   }
   if (label.includes("app token") && label.includes("slack")) {
     if (value && !value.startsWith("xapp-")) return "Slack app token should start with \"xapp-\"";
+  }
+  if (label.includes("allowed user ids") && label.includes("slack")) {
+    const bad = normalizeUserIds(value).find((id) => !/^[UW][A-Z0-9]+$/.test(id));
+    if (bad) return `"${bad}" is not a Slack member ID (like U012ABCDEF)`;
   }
   if (label.includes("relay") && label.includes("url")) {
     if (value && !value.startsWith("ws://") && !value.startsWith("wss://")) return "URL must start with ws:// or wss://";

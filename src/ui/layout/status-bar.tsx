@@ -6,6 +6,8 @@ import type { ConnectorStatus } from "../../connectors/connector-interface.js";
 import { relayStore, type RelayConnectionStatus } from "../../relay/relay-store.js";
 import { settingsStore } from "../../store/settings-store.js";
 import { useUpdateCheck } from "../hooks/use-update-check.js";
+import { extractUidFromToken } from "../../relay/relay-auth.js";
+import { workspaceStatusLabel } from "../../account/workspace-selection.js";
 
 const CONNECTOR_ICONS: Record<string, string> = {
   slack: "#",
@@ -37,6 +39,28 @@ function useRelayState() {
   return useSyncExternalStore(
     relayStore.subscribe,
     () => relayStore.getState(),
+  );
+}
+
+/** Label of the current workspace (Personal or the org's name); null when signed out. */
+function useWorkspaceLabel(): string | null {
+  return useSyncExternalStore(settingsStore.subscribe, () => {
+    const { config } = settingsStore.getState();
+    const token = config.relay.authToken;
+    return workspaceStatusLabel(config.workspace, token ? extractUidFromToken(token) : null);
+  });
+}
+
+/** Current workspace (`flaio workspace use`), e.g. "◆ Acme |". Nothing when signed out. */
+export function WorkspaceBadge(): React.ReactElement | null {
+  const label = useWorkspaceLabel();
+  if (!label) return null;
+  return (
+    <Text>
+      <Text color="magenta">◆</Text>
+      <Text>{label}</Text>
+      <Text dimColor> | </Text>
+    </Text>
   );
 }
 
@@ -171,6 +195,7 @@ export function StatusBar({
             <Text dimColor> | </Text>
           </Text>
         )}
+        {!relay.needsLogin && <WorkspaceBadge />}
         {relay.connectionStatus !== "disconnected" && !relay.needsLogin && (
           <Text>
             <Text color={RELAY_STATUS_STYLE[relay.connectionStatus].color}>

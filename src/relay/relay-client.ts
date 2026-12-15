@@ -26,13 +26,14 @@ import {
   getSessionOrgSettings,
   setWorktreeDefaults,
 } from "./relay-store.js";
-import { refreshAuthTokenDetailed, getTokenExpiry } from "./relay-auth.js";
+import { refreshAuthTokenDetailed, getTokenExpiry, getCurrentUid } from "./relay-auth.js";
 import { appStore, getSessionInstance } from "../store/app-store.js";
 import { settingsStore } from "../store/settings-store.js";
 import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
 import { JobRunner } from "./jobs/job-runner.js";
 import { flaioTicketGit } from "./jobs/ticket-git.js";
 import { buildRunnerRegisterMsg } from "./runner-info.js";
+import { registrationWorkspaceId } from "../account/workspace-selection.js";
 import { flushSessionSummaries, markSessionOutcome, startSessionSummaries } from "./session-summary.js";
 import { waitForSocketDrain } from "./socket-drain.js";
 import { cleanupTickets, DAY_MS } from "./ticket-cleanup.js";
@@ -911,6 +912,7 @@ export class RelayClient extends EventEmitter {
         drivers,
         projectCwds: ticketTracker.getTrackedProjectCwds(),
         maxConcurrent: settingsStore.getState().config.agents.maxConcurrentJobs,
+        workspaceId: registrationWorkspaceId(settingsStore.getState().config.workspace, getCurrentUid()),
       });
     } catch (err) {
       debugLog(`relay: building runner registration failed: ${err instanceof Error ? err.message : String(err)}`);

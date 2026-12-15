@@ -6,7 +6,7 @@ function getApiBaseUrl(): string {
   return relayUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:");
 }
 
-async function apiRequest(
+export async function apiRequest(
   path: string,
   options: RequestInit = {},
 ): Promise<Response> {

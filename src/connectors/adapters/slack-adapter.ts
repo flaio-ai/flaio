@@ -6,6 +6,11 @@ import type {
   ToolResult,
   SessionNotification,
 } from "../connector-interface.js";
+import {
+  NoticeRateLimiter,
+  SenderAllowlist,
+  type SenderDecision,
+} from "../sender-allowlist.js";
 
 const ALLOW_WORDS = ["allow", "yes", "y", "approve", "ok", "accept"];
 const DENY_WORDS = ["deny", "no", "n", "reject", "block"];
@@ -16,7 +21,21 @@ export interface SlackConfig {
   channelId: string;
   pollInterval?: number;
   timeout?: number;
+  /**
+   * Slack member ids (e.g. `U012ABCDEF`) allowed to send prompts and answer
+   * permission requests. Empty or missing: all human input is ignored.
+   */
+  allowedUserIds?: readonly string[];
 }
+
+/** One "you are not allowed" notice per Slack user per window. */
+const REJECTION_NOTICE_WINDOW_MS = 10 * 60 * 1000;
+
+const SETUP_HINT =
+  "Flaio ignores Slack replies until at least one Slack member ID is allowed. " +
+  "In Flaio press Ctrl+S and set *Slack: Allowed User IDs*, or run " +
+  "`flaio settings set connectors.slack.allowedUserIds <your member ID>`. " +
+  "Your member ID is under your Slack profile, More (⋮), Copy member ID.";
 
 import { makeDebugLog } from "../debug.js";
 
@@ -48,7 +67,17 @@ export class SlackAdapter implements IConnector {
   private consecutiveErrors = 0;
   private static readonly MAX_BACKOFF_MS = 60_000;
 
-  constructor(private config: SlackConfig) {}
+  // Sender authorisation: only allowlisted Slack users can drive a session.
+  private readonly allowlist: SenderAllowlist;
+  private readonly noticeLimiter: NoticeRateLimiter;
+
+  constructor(
+    private config: SlackConfig,
+    options: { now?: () => number } = {},
+  ) {
+    this.allowlist = new SenderAllowlist(config.allowedUserIds ?? []);
+    this.noticeLimiter = new NoticeRateLimiter(REJECTION_NOTICE_WINDOW_MS, options.now);
+  }
 
   get status(): ConnectorStatus {
     return this._status;
@@ -96,6 +125,7 @@ export class SlackAdapter implements IConnector {
 
       this._status = "connected";
       this.startThreadPolling();
+      await this.postSetupHintIfUnconfigured();
     } catch (err) {
       this._status = "error";
       throw err;
@@ -119,6 +149,7 @@ export class SlackAdapter implements IConnector {
     this.threadToSession.clear();
     this.threadLastSeen.clear();
     this.typingMessages.clear();
+    this.noticeLimiter.clear();
     this.botUserId = null;
     this._status = "disconnected";
   }
@@ -448,6 +479,81 @@ export class SlackAdapter implements IConnector {
   }
 
   // ---------------------------------------------------------------------------
+  // Sender authorisation
+  // ---------------------------------------------------------------------------
+
+  /** Classify who sent a Slack message: a bot, or a human against the allowlist. */
+  classifySender(msg: { user?: string; bot_id?: string; subtype?: string }): SenderDecision {
+    if (msg.bot_id || msg.subtype === "bot_message") return "bot";
+    if (this.botUserId && msg.user === this.botUserId) return "bot";
+    return this.allowlist.decide(msg.user);
+  }
+
+  /**
+   * True only for an allowlisted human. Every other message is dropped here,
+   * before it can reach permission approval or prompt injection; a rejected
+   * human gets at most one ephemeral notice per window.
+   */
+  private isAuthorisedSender(msg: {
+    user?: string;
+    bot_id?: string;
+    subtype?: string;
+    thread_ts?: string;
+  }): boolean {
+    const decision = this.classifySender(msg);
+    if (decision === "allowed") return true;
+    if (decision === "bot") return false;
+
+    debugLog(
+      decision === "unconfigured"
+        ? `ignored message from ${msg.user ?? "unknown user"}: no allowed Slack user IDs configured`
+        : `ignored message from ${msg.user ?? "unknown user"}: not in allowed Slack user IDs`,
+    );
+    void this.noticeRejectedSender(msg.user, decision, msg.thread_ts);
+    return false;
+  }
+
+  private async noticeRejectedSender(
+    userId: string | undefined,
+    decision: "not_allowed" | "unconfigured",
+    threadTs: string | undefined,
+  ): Promise<void> {
+    if (!this.webClient || !userId) return;
+    if (!this.noticeLimiter.tryAcquire(userId)) return;
+
+    const text =
+      decision === "unconfigured"
+        ? `Flaio ignored your message. ${SETUP_HINT} Your member ID is \`${userId}\`.`
+        : "Flaio ignored your message: only allowed Slack users can send prompts or answer " +
+          `permission requests. To allow you, the owner adds \`${userId}\` to *Slack: Allowed User IDs* in Flaio.`;
+
+    try {
+      await this.webClient.chat.postEphemeral({
+        channel: this.config.channelId,
+        user: userId,
+        text,
+        ...(threadTs ? { thread_ts: threadTs } : {}),
+      });
+    } catch (err) {
+      debugLog(`rejection notice to ${userId} failed:`, String(err));
+    }
+  }
+
+  private async postSetupHintIfUnconfigured(): Promise<void> {
+    if (this.allowlist.isConfigured || !this.webClient) return;
+    debugLog("no allowed Slack user IDs configured: all Slack replies will be ignored");
+    try {
+      await this.webClient.chat.postMessage({
+        channel: this.config.channelId,
+        text: `*Flaio connected, replies disabled.* ${SETUP_HINT}`,
+        unfurl_links: false,
+      });
+    } catch (err) {
+      debugLog("setup hint post failed:", String(err));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Socket Mode — messages
   // ---------------------------------------------------------------------------
 
@@ -458,12 +564,11 @@ export class SlackAdapter implements IConnector {
     const text = (msg?.text ?? "").trim();
     if (!text) return;
 
-    // Filter: own bot messages
-    if (this.botUserId && msg.user === this.botUserId) return;
-    if (msg.bot_id || msg.subtype === "bot_message") return;
-
     // Filter: wrong channel
     if (msg.channel && msg.channel !== this.config.channelId) return;
+
+    // Filter: bots, and humans who are not allowed to drive a session
+    if (!this.isAuthorisedSender(msg)) return;
 
     // Filter: allow/deny keywords — those are handled by permission polling, not prompts
     const lower = text.toLowerCase();
@@ -542,11 +647,10 @@ export class SlackAdapter implements IConnector {
           if (msg.ts <= currentLastSeen) continue;
           if (msg.ts > maxTs) maxTs = msg.ts;
 
-          if (msg.bot_id || msg.subtype === "bot_message") continue;
-          if (this.botUserId && msg.user === this.botUserId) continue;
-
           const text = (msg.text ?? "").trim();
           if (!text) continue;
+
+          if (!this.isAuthorisedSender(msg)) continue;
 
           const lower = text.toLowerCase();
           if (ALLOW_WORDS.includes(lower) || DENY_WORDS.includes(lower)) continue;
@@ -609,10 +713,11 @@ export class SlackAdapter implements IConnector {
         if (result.messages) {
           for (const msg of result.messages) {
             if (msg.ts <= afterTs) continue;
-            if (msg.bot_id || msg.subtype === "bot_message") continue;
-            if (this.botUserId && msg.user === this.botUserId) continue;
 
             const msgText = (msg.text ?? "").trim().toLowerCase();
+            if (!msgText) continue;
+            if (!this.isAuthorisedSender(msg)) continue;
+
             if (ALLOW_WORDS.includes(msgText)) return { allowed: true };
             if (DENY_WORDS.includes(msgText)) return { allowed: false, message: "Denied by user" };
           }
