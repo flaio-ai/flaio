@@ -708,6 +708,7 @@ async function syncSlackFromConfig(): Promise<void> {
       appToken: slack.appToken,
       pollInterval: slack.pollInterval,
       timeout: slack.timeout,
+      allowedUserIds: slack.allowedUserIds,
     };
     const adapter = new SlackAdapter(adapterConfig);
     connectorManager.register(adapter);
@@ -818,5 +819,6 @@ function serializeSlackConfig(): string {
     s.channelId,
     s.pollInterval,
     s.timeout,
+    s.allowedUserIds,
   ]);
 }

@@ -61,6 +61,8 @@ Terminal output and remote input are end-to-end encrypted by default (see [Secur
 
 The Slack connector posts one thread per session. Agent responses appear in the thread, permission requests wait for a reply of `allow` or `deny`, and a reply in the thread is sent to the agent as a prompt. Permission requests and tool results come from Claude Code hooks, so those need a Claude Code session.
 
+Only Slack users you allow can drive a session. A reply from anyone else in the channel, including an `allow` or `deny`, is ignored: it never answers a permission request and never reaches the agent. That person gets one private notice (at most every 10 minutes) with their member ID, so you can add them if you meant to. Bot messages are always ignored. With no allowed users configured, Flaio ignores every reply and posts a setup hint to the channel when it connects.
+
 Slack is the only messaging connector that is wired today.
 
 ### Portal
@@ -219,6 +221,7 @@ On macOS, `Alt` is the Option key. Flaio recognises Option+1 to Option+9, Option
 4. Invite the bot to a channel (`/invite @YourBotName`) and copy the channel ID from the channel details.
 5. Optional: enable **Socket Mode** and create an app-level token with `connections:write` (`xapp-...`). Without it, Flaio polls the threads.
 6. In Flaio press `Ctrl+S`, enable Slack and enter the bot token, channel ID and, if you have one, the app token.
+7. Add your Slack member ID under **Slack: Allowed User IDs** (in Slack: your profile, More, Copy member ID; it looks like `U012ABCDEF`). Separate several IDs with commas. From a terminal: `flaio settings set connectors.slack.allowedUserIds U012ABCDEF,U034GHIJKL`. Until at least one ID is set, Flaio posts to the channel but ignores every reply.
 
 Flaio installs its Claude Code hooks in `~/.claude/settings.json` at startup and keeps your existing hooks.
 
@@ -242,6 +245,7 @@ Settings live in `~/.config/flaio/settings.json` (file mode `0600`) and are vali
       "channelId": "",
       "pollInterval": 2000, // ms
       "timeout": 300000, // ms to wait for a permission reply
+      "allowedUserIds": [], // Slack member IDs that may send prompts and answer permissions; empty = ignore all replies
     },
   },
   "agents": {
