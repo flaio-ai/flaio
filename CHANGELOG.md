@@ -1,5 +1,12 @@
 # flaio
 
+## 1.5.0
+
+### Minor Changes
+
+- 94d2a48: Workspaces: `flaio workspace list` shows Personal and the organizations you belong to (from the relay's new `GET /api/workspaces`), `flaio workspace use <id|name|personal>` stores the choice in `settings.json` (`workspace`), and `flaio workspace current` prints it. Ambiguous names and workspaces you do not belong to are rejected. The runner sends the chosen organization as an optional `workspaceId` on `cli_runner_register`; no value means personal, and older relays ignore it. `flaio status` and the TUI status bar show the current workspace.
+- 9e8a4e9: Slack connector: only allowlisted Slack users can drive a session. New setting `connectors.slack.allowedUserIds` (Settings, "Slack: Allowed User IDs"). Replies from anyone else in the channel, including `allow`/`deny`, no longer approve tool permissions or reach the agent as prompts; they get one private notice with their member ID, rate-limited. Bot messages stay ignored. With no IDs configured the connector fails closed: it ignores every reply and posts a setup hint when it connects. Existing Slack setups must add their member ID to keep replying from Slack.
+
 ## 1.4.1
 
 ### Patch Changes
