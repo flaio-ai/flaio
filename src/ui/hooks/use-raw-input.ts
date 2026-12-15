@@ -3,6 +3,9 @@ import { relayStore } from "../../relay/relay-store.js";
 import { useStdin } from "ink";
 import type { AgentSession } from "../../agents/agent-session.js";
 import { parseSgrMouse, routeScrollKey, routeWheel } from "../../terminal/mouse-routing.js";
+import { SelectionGesture } from "../../terminal/selection.js";
+import { copyToClipboard } from "../../terminal/clipboard.js";
+import { showNotice } from "../../store/notice-store.js";
 
 const SCROLL_LINES = 3;
 
@@ -19,7 +22,8 @@ const MAC_OPT_INTERCEPT = new Set(["¡", "™", "£", "¢", "∞", "§", "¶", "
  * Forward raw stdin bytes to the active agent's PTY.
  * Intercepts global shortcuts, scroll (mouse wheel + keyboard), and mouse events.
  * Scroll goes to xterm's scrollback, or to the agent itself when it runs on the
- * alternate screen or handles the mouse (see mouse-routing.ts).
+ * alternate screen or handles the mouse (see mouse-routing.ts). Dragging with
+ * the left button selects text in the agent pane and copies it (selection.ts).
  *
  * `paneLeft` / `paneTop` are the columns and rows of chrome before the pane,
  * used to translate mouse coordinates into the agent's own screen.
@@ -67,8 +71,17 @@ export function useRawInput(
       }
     };
 
+    const selectionGesture = new SelectionGesture((text) => {
+      copyToClipboard(text);
+      const lines = text.split("\n").length;
+      showNotice(lines > 1 ? `Copied ${lines} lines` : `Copied ${text.length} characters`);
+    });
+
     const onData = (data: Buffer | string) => {
-      if (!enabledRef.current) return;
+      if (!enabledRef.current) {
+        selectionGesture.cancel();
+        return;
+      }
       // Ink 6 sets stdin.setEncoding('utf8'), so data arrives as a string.
       // Support both for safety.
       const str = typeof data === "string" ? data : data.toString();
@@ -89,12 +102,12 @@ export function useRawInput(
       }
       if (str === FOCUS_OUT) return;
 
-      // SGR mouse events: ESC[< prefix. Only handle scroll wheel
-      // (buttons 64/65), consume all others so they don't reach the PTY.
-      // Hold Shift in the terminal emulator to bypass mouse mode for text selection.
+      // SGR mouse events: ESC[< prefix. The left button selects text in the
+      // pane, the wheel scrolls; nothing else reaches the PTY.
       if (str.includes("\x1B[<")) {
-        if (session) {
-          for (const event of parseSgrMouse(str)) {
+        for (const event of parseSgrMouse(str)) {
+          if (selectionGesture.handle(event, paneDimsRef.current, session)) continue;
+          if (session) {
             const action = routeWheel(event, session.getTerminalModes(), paneDimsRef.current, SCROLL_LINES);
             if (!action) continue;
             syncDims(session);
@@ -125,20 +138,9 @@ export function useRawInput(
         // at any other time it goes to the agent.
         if (charCode === 0x0c && relayStore.getState().needsLogin) return;
 
-        // On the alternate screen there is no scrollback: the key goes to the agent.
-        if (session && routeScrollKey(session.getTerminalModes()) === "scrollback") {
-          // Scroll: Ctrl+U = 0x15 (up), Ctrl+D = 0x04 (down)
-          if (charCode === 0x15) {
-            syncDims(session);
-            session.scroll(-SCROLL_LINES);
-            return;
-          }
-          if (charCode === 0x04) {
-            syncDims(session);
-            session.scroll(SCROLL_LINES);
-            return;
-          }
-        }
+        // Ctrl+U and Ctrl+D are not scroll keys here: they belong to the
+        // agent's prompt (delete to line start / delete forward). Terminals
+        // also send Cmd+Backspace as Ctrl+U.
       }
 
       // Alt shortcuts — handled by useKeybindings, must intercept before PTY
@@ -173,7 +175,9 @@ export function useRawInput(
 
       syncDims(session);
 
-      // Any keypress scrolls back to bottom (like a real terminal)
+      // Any keypress drops the selection and scrolls back to the bottom
+      // (like a real terminal)
+      session.clearSelection();
       session.scrollToBottom();
       session.write(str);
     };

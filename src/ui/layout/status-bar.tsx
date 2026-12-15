@@ -5,6 +5,7 @@ import { connectorStatusStore, type ConnectorBadge } from "../../store/connector
 import type { ConnectorStatus } from "../../connectors/connector-interface.js";
 import { relayStore, type RelayConnectionStatus } from "../../relay/relay-store.js";
 import { settingsStore } from "../../store/settings-store.js";
+import { noticeStore } from "../../store/notice-store.js";
 import { useUpdateCheck } from "../hooks/use-update-check.js";
 import { extractUidFromToken } from "../../relay/relay-auth.js";
 import { workspaceStatusLabel } from "../../account/workspace-selection.js";
@@ -169,6 +170,7 @@ export function StatusBar({
   const connectors = useConnectorBadges();
   const updateInfo = useUpdateCheck();
   const relay = useRelayState();
+  const notice = useSyncExternalStore(noticeStore.subscribe, () => noticeStore.getState().notice);
   const showCost = useSyncExternalStore(
     settingsStore.subscribe,
     () => settingsStore.getState().config.ui.showCost,
@@ -177,6 +179,12 @@ export function StatusBar({
   return (
     <Box height={1} paddingX={1} justifyContent="flex-end">
       <Box>
+        {notice && (
+          <Text>
+            <Text color="green">{notice}</Text>
+            <Text dimColor> | </Text>
+          </Text>
+        )}
         {updateInfo && (
           <Text>
             <Text color="yellow">v{updateInfo.latest} available</Text>

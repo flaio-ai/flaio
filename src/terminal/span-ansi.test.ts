@@ -125,3 +125,47 @@ describe("spanLineToAnsi cursor", () => {
     expect(spanLineToAnsi([span("hi")], 80, -1)).toBe("hi");
   });
 });
+
+describe("spanLineToAnsi selection", () => {
+  beforeAll(() => {
+    chalk.level = 3;
+  });
+
+  const selected = (text: string): string => chalk.bgHex("#2f5d9b")(chalk.hex("#ffffff")(text));
+  const block = (text: string): string => chalk.bgWhite(chalk.black(text));
+
+  it("draws the selected columns, end exclusive", () => {
+    expect(spanLineToAnsi([span("hello")], 80, undefined, [1, 4])).toBe(`h${selected("ell")}o`);
+  });
+
+  it("runs across spans and replaces their colors", () => {
+    const line = [span("ab", { fg: "#ff0000" }), span("cd", { dim: true })];
+    const out = spanLineToAnsi(line, 80, undefined, [1, 3]);
+    expect(out).toBe(chalk.hex("#ff0000")("a") + selected("b") + selected("c") + chalk.dim("d"));
+    expect(stripAnsi(out)).toBe("abcd");
+  });
+
+  it("covers the blank part of a row", () => {
+    expect(spanLineToAnsi([span("hi")], 10, undefined, [0, 10])).toBe(selected("hi") + selected("        "));
+    expect(spanLineToAnsi([], 4, undefined, [1, 3])).toBe(` ${selected("  ")}`);
+  });
+
+  it("never draws past the pane", () => {
+    expect(stripAnsi(spanLineToAnsi([span("hi")], 5, undefined, [0, 500]))).toBe("hi   ");
+  });
+
+  it("keeps the cursor visible inside a selection", () => {
+    expect(spanLineToAnsi([span("hello")], 80, 2, [0, 5])).toBe(
+      selected("he") + block("l") + selected("lo"),
+    );
+  });
+
+  it("selects a double-width character by its first column", () => {
+    expect(stripAnsi(spanLineToAnsi([span("世界ab")], 80, undefined, [0, 2]))).toBe("世界ab");
+    expect(spanLineToAnsi([span("世界ab")], 80, undefined, [0, 2])).toBe(`${selected("世")}界ab`);
+  });
+
+  it("ignores an empty range", () => {
+    expect(spanLineToAnsi([span("hello")], 80, undefined, [3, 3])).toBe("hello");
+  });
+});
