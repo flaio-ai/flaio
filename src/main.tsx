@@ -18,6 +18,7 @@ import {
   getAuthToken,
   extractUidFromToken,
   extractEmailFromToken,
+  getCurrentUid,
 } from "./relay/relay-auth.js";
 import { settingsStore } from "./store/settings-store.js";
 import { initAnalytics, shutdownAnalytics, trackCliEvent, startHeartbeat } from "./analytics/index.js";
@@ -32,6 +33,14 @@ import {
 } from "./agents/sideband/hook-scripts.js";
 import { parseSettingValue, setNestedValue, checkLatestVersion } from "./cli-utils.js";
 import { listTickets, getTicket, updateTicket } from "./api/ticket-client.js";
+import { fetchWorkspaces } from "./api/workspace-client.js";
+import {
+  runWorkspaceCurrent,
+  runWorkspaceList,
+  runWorkspaceUse,
+  type WorkspaceCommandDeps,
+} from "./account/workspace-commands.js";
+import { currentWorkspace } from "./account/workspace-selection.js";
 import { appStore } from "./store/app-store.js";
 import { getAllDrivers } from "./agents/agent-registry.js";
 
@@ -355,6 +364,10 @@ settingsCmd
       process.stderr.write(`Cannot set ${key} — managed by login/logout\n`);
       process.exit(1);
     }
+    if (key === "workspace" || key.startsWith("workspace.")) {
+      process.stderr.write(`Cannot set ${key} — use \`flaio workspace use <id|name|personal>\`\n`);
+      process.exit(1);
+    }
 
     const parsed = parseSettingValue(value);
     const config = structuredClone(settingsStore.getState().config);
@@ -388,6 +401,8 @@ program
       process.stdout.write(`Logged in:  yes\n`);
       if (email) process.stdout.write(`Email:      ${email}\n`);
       if (uid) process.stdout.write(`User ID:    ${uid}\n`);
+      const ws = currentWorkspace(settingsStore.getState().config.workspace, uid);
+      if (ws) process.stdout.write(`Workspace:  ${ws.kind === "personal" ? "Personal" : `${ws.name} (${ws.id})`}\n`);
     } else {
       process.stdout.write(`Logged in:  no\n`);
     }
@@ -412,6 +427,49 @@ program
     }
 
     process.exit(0);
+  });
+
+// ── workspace ────────────────────────────────────────────────────────
+function workspaceDeps(): WorkspaceCommandDeps {
+  ensureLoaded();
+  return {
+    uid: getCurrentUid(),
+    config: settingsStore.getState().config.workspace,
+    fetchWorkspaces: () => fetchWorkspaces(),
+    saveWorkspace: (workspace) => settingsStore.getState().setWorkspace(workspace),
+    out: (text) => process.stdout.write(text),
+    err: (text) => process.stderr.write(text),
+  };
+}
+
+const workspaceCmd = program
+  .command("workspace")
+  .description("Show or switch the workspace (personal or an organization) this machine works in");
+
+workspaceCmd
+  .command("list")
+  .description("List your workspaces: Personal and the organizations you belong to (* = current)")
+  .option("--json", "Output raw JSON")
+  .action(async (opts: { json?: boolean }) => {
+    trackCliEvent("cli_command_executed", { command: "workspace list" });
+    process.exit(await runWorkspaceList(workspaceDeps(), opts));
+  });
+
+workspaceCmd
+  .command("use <workspace>")
+  .description("Switch workspace by id, name or \"personal\"")
+  .action(async (query: string) => {
+    trackCliEvent("cli_command_executed", { command: "workspace use" });
+    process.exit(await runWorkspaceUse(workspaceDeps(), query));
+  });
+
+workspaceCmd
+  .command("current")
+  .description("Show the current workspace")
+  .option("--json", "Output raw JSON")
+  .action((opts: { json?: boolean }) => {
+    trackCliEvent("cli_command_executed", { command: "workspace current" });
+    process.exit(runWorkspaceCurrent(workspaceDeps(), opts));
   });
 
 // ── tickets ──────────────────────────────────────────────────────────

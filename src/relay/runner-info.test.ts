@@ -90,3 +90,32 @@ describe("relay_run_job schema", () => {
     expect(parsed.type === "relay_run_job" && parsed.job.runOptions).toEqual({ iteration: 2, useWorktree: true });
   });
 });
+
+describe("buildRunnerRegisterMsg workspace", () => {
+  const base = {
+    runnerId: "runner-1",
+    drivers: [],
+    projectCwds: [],
+    maxConcurrent: 1,
+    hostname: "box",
+    cliVersion: "1.0.0",
+  };
+
+  it("sends the chosen org workspace, with orgId left for the relay to derive", async () => {
+    const msg = await buildRunnerRegisterMsg({ ...base, workspaceId: "org_1" });
+    expect(msg.runner.workspaceId).toBe("org_1");
+    expect(msg.runner.orgId).toBeNull();
+  });
+
+  it("omits workspaceId for the personal workspace (missing = personal)", async () => {
+    const msg = await buildRunnerRegisterMsg(base);
+    expect(msg.runner).not.toHaveProperty("workspaceId");
+    expect(msg.runner.orgId).toBeNull();
+    expect(JSON.parse(JSON.stringify(msg)).runner).not.toHaveProperty("workspaceId");
+  });
+
+  it("treats an empty workspaceId as personal", async () => {
+    const msg = await buildRunnerRegisterMsg({ ...base, workspaceId: "" });
+    expect(msg.runner).not.toHaveProperty("workspaceId");
+  });
+});

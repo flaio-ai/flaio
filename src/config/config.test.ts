@@ -208,3 +208,43 @@ describe("slack allowedUserIds", () => {
     expect(config.connectors.slack.allowedUserIds).toEqual([]);
   });
 });
+
+describe("workspace", () => {
+  it("defaults to personal (no id) for existing settings files", () => {
+    expect(parseConfig({ relay: { enabled: true } }).workspace).toEqual({});
+  });
+
+  it("keeps a stored org workspace with the account that chose it", () => {
+    const config = parseConfig({ workspace: { id: "org_1", name: "Acme", uid: "user_1" } });
+    expect(config.workspace).toEqual({ id: "org_1", name: "Acme", uid: "user_1" });
+  });
+
+  it.each([
+    ["a personal id", { id: "u_user_1", uid: "user_1" }],
+    ["an id without its account", { id: "org_1", name: "Acme" }],
+    ["a path-unsafe id", { id: "org/1", uid: "user_1" }],
+    ["a non-string id", { id: 42, uid: "user_1" }],
+    ["a non-object", "org_1"],
+  ])("drops %s (personal) without failing the whole file", (_label, workspace) => {
+    const config = parseConfig({ ui: { showCost: true }, workspace });
+    expect(config.workspace).toEqual({});
+    expect(config.ui.showCost).toBe(true);
+  });
+
+  it("persists the choice to settings.json and loads it back", async () => {
+    const fresh = await loadWith({ relay: { authToken: "tok", refreshToken: "ref" } });
+    const { settingsStore } = await import("../store/settings-store.js");
+    settingsStore.getState().load();
+    settingsStore.getState().setWorkspace({ id: "org_9", name: "Nine", uid: "user_1" });
+
+    const onDisk = JSON.parse(fs.readFileSync(fresh.getConfigPath(), "utf-8")) as Record<string, unknown>;
+    expect(onDisk.workspace).toEqual({ id: "org_9", name: "Nine", uid: "user_1" });
+    // Switching workspace never touches the sign-in tokens.
+    expect(onDisk.relay).toMatchObject({ authToken: "tok", refreshToken: "ref" });
+    expect(fresh.loadConfig().workspace).toEqual({ id: "org_9", name: "Nine", uid: "user_1" });
+
+    settingsStore.getState().setWorkspace({});
+    expect(fresh.loadConfig().workspace).toEqual({});
+    expect(settingsStore.getState().config.workspace).toEqual({});
+  });
+});

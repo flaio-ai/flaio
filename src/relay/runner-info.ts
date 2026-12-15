@@ -75,6 +75,11 @@ export interface RunnerRegistrationInput {
   hostname?: string;
   cliVersion?: string;
   getOrigin?: (cwd: string) => Promise<string | null>;
+  /**
+   * Org workspace chosen with `flaio workspace use`. Omitted for the personal
+   * workspace: a missing value means personal, to this relay and older ones.
+   */
+  workspaceId?: string;
 }
 
 export async function buildRunnerRegisterMsg(input: RunnerRegistrationInput): Promise<CliRunnerRegisterMsg> {
@@ -89,6 +94,9 @@ export async function buildRunnerRegisterMsg(input: RunnerRegistrationInput): Pr
       repos: await collectRepos(input.projectCwds, input.getOrigin),
       maxConcurrent: Math.max(1, Math.floor(input.maxConcurrent)),
       cliVersion: input.cliVersion ?? getCliVersion(),
+      // orgId stays null: the relay derives the org from workspaceId and keeps
+      // it only for a verified member. Relays that predate workspaces ignore it.
+      ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
     },
   };
 }

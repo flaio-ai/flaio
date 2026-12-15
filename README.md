@@ -159,7 +159,10 @@ npm start        # or: npm run dev
 | ---------------------------------- | --------------------------------------------------------------------------- |
 | `flaio`                            | Start the terminal UI                                                       |
 | `flaio login` / `flaio logout`     | Sign in or out; enables or disables remote access                           |
-| `flaio status`                     | Version, login state, relay settings, hook status, available update         |
+| `flaio status`                     | Version, login state, workspace, relay settings, hook status, update        |
+| `flaio workspace list`             | Your workspaces: Personal and your organizations (`*` = current); `--json`  |
+| `flaio workspace use <workspace>`  | Switch workspace by id, name or `personal`                                  |
+| `flaio workspace current`          | Show the current workspace; `--json`                                        |
 | `flaio settings`                   | Print the settings (tokens masked)                                          |
 | `flaio settings set <key> <value>` | Change a setting, for example `flaio settings set ui.showCost true`         |
 | `flaio portal [sessionId]`         | Attach to a session of the running app; `--list` prints a table             |
@@ -170,7 +173,13 @@ npm start        # or: npm run dev
 | `flaio mcp`                        | Run the Flaio MCP server over stdio (started by agent CLIs)                 |
 | `flaio runner --once`              | Run one job headless and exit                                               |
 
-The `tickets` commands need `flaio login`.
+The `tickets` and `workspace` commands need `flaio login`.
+
+### Workspaces
+
+A workspace is where this machine's work belongs: your personal workspace, or an organization you are a member of. `flaio workspace list` asks the Flaio relay for the organizations it has verified you belong to. `flaio workspace use Acme` (or the org id, or `personal`) stores the choice in `settings.json` under `workspace`. A name shared by two organizations is rejected; use the id from the list. A workspace not in the list is rejected.
+
+The choice is sent as `workspaceId` when the CLI registers as a job runner, so jobs for that organization can reach it. The relay keeps an organization only while you are a verified member; otherwise, and on relays that predate workspaces, the runner counts as personal. The choice belongs to the account that made it: after signing in as someone else, Flaio uses that account's personal workspace. The status bar shows the current workspace (`◆ Acme`). A running TUI keeps its workspace until restarted.
 
 ## Keyboard shortcuts
 
