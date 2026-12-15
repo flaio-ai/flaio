@@ -5,6 +5,7 @@ import { TerminalView } from "../components/terminal-view.js";
 import { useGitInfo } from "../hooks/use-git-info.js";
 import type { AgentSession } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
+import { ORCHESTRATOR_GLYPH } from "../session-rows.js";
 
 const AGENT_ICONS: Record<string, string> = {
   claude: "◈",
@@ -47,12 +48,17 @@ export function MainPane({
   const termHeight = height - headerHeight;
   const gitInfo = useGitInfo(sessionState?.cwd ?? null);
 
-  const icon = sessionState
-    ? (AGENT_ICONS[sessionState.driverName] ?? DEFAULT_ICON)
-    : DEFAULT_ICON;
-  const iconColor = sessionState
-    ? (AGENT_COLORS[sessionState.driverName] ?? DEFAULT_COLOR)
-    : DEFAULT_COLOR;
+  // The orchestrator keeps its own glyph and colour everywhere (sidebar, tab, header).
+  const icon = sessionState?.isOrchestrator
+    ? ORCHESTRATOR_GLYPH
+    : sessionState
+      ? (AGENT_ICONS[sessionState.driverName] ?? DEFAULT_ICON)
+      : DEFAULT_ICON;
+  const iconColor = sessionState?.isOrchestrator
+    ? "magenta"
+    : sessionState
+      ? (AGENT_COLORS[sessionState.driverName] ?? DEFAULT_COLOR)
+      : DEFAULT_COLOR;
 
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">

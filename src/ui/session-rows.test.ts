@@ -43,7 +43,7 @@ describe("sessionOriginLabel", () => {
   const orch = s("session-2", { isOrchestrator: true });
   const child = s("session-3", { parentSessionId: "session-2", startedBy: "orchestrator" });
   it("describes the orchestrator and its children", () => {
-    expect(sessionOriginLabel(orch, [s("session-1"), orch, child])).toBe("◆ 1 session started");
+    expect(sessionOriginLabel(orch, [s("session-1"), orch, child])).toBe("1 session started");
     expect(sessionOriginLabel(child, [s("session-1"), orch, child])).toBe("↳ started by the orchestrator (2)");
     expect(sessionOriginLabel(child, [child])).toBe("↳ started by an orchestrator that has ended");
   });

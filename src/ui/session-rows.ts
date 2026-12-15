@@ -14,9 +14,15 @@ export interface SessionRow {
   role: SessionRowRole;
 }
 
+/**
+ * The orchestrator's own glyph, used for its sidebar row, its tab and its
+ * header icon. Not ◆: that one is the workspace marker and the Gemini icon.
+ */
+export const ORCHESTRATOR_GLYPH = "◎";
+
 /** Name prefix that marks a row's role (one column plus a space, ASCII-safe widths). */
 export const ROLE_MARKERS: Record<SessionRowRole, string> = {
-  orchestrator: "◆ ",
+  orchestrator: `${ORCHESTRATOR_GLYPH} `,
   child: "↳ ",
   orphan: "↳ ",
   job: "» ",
@@ -51,7 +57,7 @@ export function orderSessionRows(sessions: readonly SessionState[]): SessionRow[
 export function sessionOriginLabel(session: SessionState, sessions: readonly SessionState[]): string | null {
   if (session.isOrchestrator) {
     const started = sessions.filter((s) => s.parentSessionId === session.id).length;
-    return `◆ ${started} session${started === 1 ? "" : "s"} started`;
+    return `${started} session${started === 1 ? "" : "s"} started`;
   }
   if (session.parentSessionId || session.startedBy === "orchestrator") {
     const index = sessions.findIndex((s) => s.isOrchestrator && s.id === session.parentSessionId);

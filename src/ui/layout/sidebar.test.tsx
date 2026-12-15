@@ -77,8 +77,8 @@ describe("Sidebar", () => {
     ]);
     const frame = out.last();
     const pos = (text: string) => frame.indexOf(text);
-    expect(pos("3 ◆ Orchestrator")).toBeGreaterThan(-1);
-    expect(pos("3 ◆ Orchestrator")).toBeLessThan(pos("1 app"));
+    expect(pos("3 ◎ Orchestrator")).toBeGreaterThan(-1);
+    expect(pos("3 ◎ Orchestrator")).toBeLessThan(pos("1 app"));
     expect(pos("1 app")).toBeLessThan(pos("2 api"));
     expect(frame).not.toMatch(/workspace/);
   });
@@ -94,9 +94,9 @@ describe("Sidebar", () => {
     ]);
     const frame = out.last();
     const pos = (text: string) => frame.indexOf(text);
-    expect(pos("2 ◆ Orchestrator")).toBeGreaterThan(-1);
+    expect(pos("2 ◎ Orchestrator")).toBeGreaterThan(-1);
     // children follow the orchestrator, in store order, each marked and attributed
-    expect(pos("2 ◆ Orchestrator")).toBeLessThan(pos("3 ↳ api"));
+    expect(pos("2 ◎ Orchestrator")).toBeLessThan(pos("3 ↳ api"));
     expect(pos("3 ↳ api")).toBeLessThan(pos("4 ↳ web"));
     expect(pos("4 ↳ web")).toBeLessThan(pos("5 ↳ docs"));
     expect(pos("5 ↳ docs")).toBeLessThan(pos("1 site"));
