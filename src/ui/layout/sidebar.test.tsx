@@ -77,10 +77,34 @@ describe("Sidebar", () => {
     ]);
     const frame = out.last();
     const pos = (text: string) => frame.indexOf(text);
-    expect(pos("3 Orchestrator")).toBeGreaterThan(-1);
-    expect(pos("3 Orchestrator")).toBeLessThan(pos("1 app"));
+    expect(pos("3 ◎ Orchestrator")).toBeGreaterThan(-1);
+    expect(pos("3 ◎ Orchestrator")).toBeLessThan(pos("1 app"));
     expect(pos("1 app")).toBeLessThan(pos("2 api"));
     expect(frame).not.toMatch(/workspace/);
+  });
+
+  it("nests the sessions the orchestrator started under it and says who started them", async () => {
+    const out = await draw([
+      session("session-1", { cwd: "/work/site" }),
+      session("session-2", { isOrchestrator: true, cwd: "/cfg/orchestrator/workspace", displayName: "Orchestrator (Claude Code)" }),
+      session("session-3", { cwd: "/work/api", startedBy: "orchestrator", parentSessionId: "session-2", status: "running", currentTool: "Edit" }),
+      session("session-4", { cwd: "/work/web", startedBy: "orchestrator", parentSessionId: "session-2" }),
+      session("session-5", { cwd: "/work/docs", startedBy: "orchestrator", parentSessionId: "session-2" }),
+      session("session-6", { cwd: "/work/tkt", startedBy: "job", jobId: "j1" }),
+    ]);
+    const frame = out.last();
+    const pos = (text: string) => frame.indexOf(text);
+    expect(pos("2 ◎ Orchestrator")).toBeGreaterThan(-1);
+    // children follow the orchestrator, in store order, each marked and attributed
+    expect(pos("2 ◎ Orchestrator")).toBeLessThan(pos("3 ↳ api"));
+    expect(pos("3 ↳ api")).toBeLessThan(pos("4 ↳ web"));
+    expect(pos("4 ↳ web")).toBeLessThan(pos("5 ↳ docs"));
+    expect(pos("5 ↳ docs")).toBeLessThan(pos("1 site"));
+    expect(frame).toMatch(/│ │3 ↳ api/); // indented one column under the orchestrator
+    expect(frame).toMatch(/claude · Edit/);
+    expect(frame).toMatch(/6 » tkt/);
+    expect(frame).toMatch(/job · waiting/);
+    for (const line of frame.split("\n")) expect(line.trimEnd().length).toBeLessThanOrEqual(24);
   });
 
   it("shows the orchestrator's latest actions, and hides them when toggled", async () => {

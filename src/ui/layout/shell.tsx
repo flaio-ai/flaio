@@ -5,6 +5,7 @@ import { Sidebar } from "./sidebar.js";
 import { MainPane } from "./main-pane.js";
 import { StatusBar } from "./status-bar.js";
 import { AgentTab } from "../components/agent-tab.js";
+import { ROLE_MARKERS, orderSessionRows, sessionOriginLabel } from "../session-rows.js";
 import type { AgentSession } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
 import type { DetectedAgent } from "../../agents/agent-detector.js";
@@ -31,14 +32,15 @@ function TopTabs({
 }): React.ReactElement {
   return (
     <Box height={3} flexDirection="row" flexWrap="wrap">
-      {sessions.map((session, i) => (
+      {orderSessionRows(sessions).map(({ session, index, role }) => (
         <AgentTab
           key={session.id}
-          name={path.basename(session.cwd)}
+          name={`${ROLE_MARKERS[role]}${session.isOrchestrator ? "Orchestrator" : path.basename(session.cwd)}`}
           status={session.status}
           isActive={session.id === activeSessionId}
-          index={i}
+          index={index}
           exitCode={session.exitCode}
+          accent={session.isOrchestrator ? "magenta" : undefined}
         />
       ))}
     </Box>
@@ -89,6 +91,7 @@ export function Shell({
           width={mainWidth}
           height={mainHeight}
           portalConnected={portalConnected}
+          originLabel={activeSessionState ? sessionOriginLabel(activeSessionState, sessions) : null}
         />
       </Box>
 

@@ -105,7 +105,7 @@ export interface PrJobRunnerDeps {
   closeSession(sessionId: string): void;
   /** How the job's session ends, for its session summary (JobRunnerDeps.markSessionOutcome). */
   markSessionOutcome?(sessionId: string, outcome: SessionOutcome | null): void;
-  announceSession(session: JobAgentSession, meta: { interactive: boolean; command: string }): void;
+  announceSession(session: JobAgentSession, meta: { interactive: boolean; command: string; jobId?: string; ticketId?: string }): void;
   workspace(): TicketWorkspaceWriter;
   mcpProvider(): McpSpawnConfigProvider;
   runnerId(job: Job): string;
@@ -462,7 +462,7 @@ export class PrJobRunner {
       this.fail(run, `Agent failed to start: ${errMessage(err)}`);
       return null;
     }
-    this.deps.announceSession(session, { interactive: false, command: `${run.driverName} -p "<${kind} prompt>"` });
+    this.deps.announceSession(session, { interactive: false, command: `${run.driverName} -p "<${kind} prompt>"`, jobId: job.id });
     debugLog(`pr-jobs: started ${kind} job=${job.id} review=${run.reviewId} session=${session.id} cwd=${wt}`);
     return session.id;
   }

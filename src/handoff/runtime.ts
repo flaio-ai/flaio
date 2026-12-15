@@ -7,6 +7,7 @@ import { getDriver } from "../agents/agent-registry.js";
 import { sessionMetadataStore } from "../agents/session-metadata.js";
 import { ticketTracker } from "../relay/ticket-tracker.js";
 import { appStore, getSessionInstance } from "../store/app-store.js";
+import { getOrchestratorSessionId } from "../orchestrator/orchestrator-store.js";
 import { appendProgress } from "../workspace/ticket-workspace.js";
 import {
   preflightHandoff,
@@ -47,7 +48,9 @@ async function startSession(request: StartHandoffSession): Promise<string> {
     if (previousActive) appStore.getState().switchSession(previousActive);
     throw err;
   }
-  appStore.getState().setSessionMeta(session.id, { interactive: true });
+  // A handoff the orchestrator asked for belongs under the orchestrator.
+  const parentSessionId = request.startedBy === "orchestrator" ? getOrchestratorSessionId() : null;
+  appStore.getState().setSessionMeta(session.id, { interactive: true, ...(parentSessionId ? { parentSessionId } : {}) });
   if (!request.focus && previousActive) appStore.getState().switchSession(previousActive);
   return session.id;
 }

@@ -25,6 +25,8 @@ interface AgentTabProps {
   index: number;
   width?: number;
   exitCode?: number;
+  /** Border and name colour when not active (the orchestrator's tab is magenta). */
+  accent?: string;
 }
 
 function truncate(str: string, max: number): string {
@@ -45,6 +47,7 @@ function AgentTabInner({
   index,
   width,
   exitCode,
+  accent,
 }: AgentTabProps): React.ReactElement {
   const indicator = status === "exited"
     ? (exitCode === 0 ? EXIT_INDICATORS.clean : EXIT_INDICATORS.error)
@@ -59,13 +62,13 @@ function AgentTabInner({
   return (
     <Box
       borderStyle="round"
-      borderColor={isActive ? "cyan" : "gray"}
+      borderColor={isActive ? "cyan" : (accent ?? "gray")}
       width={width}
     >
       <Box justifyContent="space-between" width="100%">
         <Box>
           <Text color="gray">{index + 1} </Text>
-          <Text bold={isActive} color={isActive ? "white" : undefined}>
+          <Text bold={isActive} color={isActive ? "white" : accent}>
             {displayName}
           </Text>
         </Box>
