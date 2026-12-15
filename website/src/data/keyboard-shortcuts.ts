@@ -22,9 +22,11 @@ export const shortcutGroups: ShortcutGroup[] = [
   {
     title: 'Scrolling',
     shortcuts: [
-      { key: 'Ctrl+U', action: 'Scroll up' },
-      { key: 'Ctrl+D', action: 'Scroll down' },
+      { key: 'PageUp / Shift+Up', action: 'Scroll up' },
+      { key: 'PageDown / Shift+Down', action: 'Scroll down' },
       { key: 'Mouse Wheel', action: 'Scroll up/down' },
+      { key: 'Drag', action: 'Select text and copy it' },
+      { key: 'Double / triple click', action: 'Select a word / a line' },
     ],
   },
   {

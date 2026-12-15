@@ -59,14 +59,17 @@ program
     process.stdout.write("\x1B[?1049h");
     // Hide the hardware cursor — agents render their own cursor in ANSI output
     process.stdout.write("\x1B[?25l");
-    // Enable SGR extended mouse mode for wheel scroll support
-    // (hold Shift to select text in most terminal emulators)
+    // Mouse reports in SGR encoding: the wheel scrolls, and presses plus drags
+    // (1002) drive Flaio's own text selection, which stays inside the agent
+    // pane. Holding Shift still gives the terminal emulator's native selection.
     process.stdout.write("\x1B[?1000h");
+    process.stdout.write("\x1B[?1002h");
     process.stdout.write("\x1B[?1006h");
 
     const cleanup = () => {
       // Disable mouse reporting
       process.stdout.write("\x1B[?1006l");
+      process.stdout.write("\x1B[?1002l");
       process.stdout.write("\x1B[?1000l");
       // Show cursor and exit alternate screen buffer
       process.stdout.write("\x1B[?25h");

@@ -5,16 +5,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSession, CursorState } from "../../agents/agent-session.js";
 import type { ScreenContent, Span } from "../../terminal/screen-buffer.js";
 import type { SessionState } from "../../store/app-store.js";
+import type { RowSelection } from "../../terminal/selection.js";
 
-// Record which rows are rendered, and with which cursor column
-const rendered: { text: string; cursorX: number | undefined }[] = [];
+// Record which rows are rendered, and with which cursor column and selection
+const rendered: { text: string; cursorX: number | undefined; selection?: readonly [number, number] }[] = [];
 vi.mock("../../terminal/span-ansi.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../terminal/span-ansi.js")>();
   return {
     ...actual,
-    spanLineToAnsi: (line: Span[], width: number, cursorX?: number) => {
-      rendered.push({ text: line.map((s) => s.text).join(""), cursorX });
-      return actual.spanLineToAnsi(line, width, cursorX);
+    spanLineToAnsi: (
+      line: Span[],
+      width: number,
+      cursorX?: number,
+      selection?: readonly [number, number],
+    ) => {
+      const text = line.map((s) => s.text).join("");
+      rendered.push(selection ? { text, cursorX, selection } : { text, cursorX });
+      return actual.spanLineToAnsi(line, width, cursorX, selection);
     },
   };
 });
@@ -47,6 +54,14 @@ class FakeSession extends EventEmitter {
   }
   getCursorState(): CursorState {
     return this.cursor;
+  }
+  selection: (RowSelection | undefined)[] | null = null;
+  getSelectionRows(): (RowSelection | undefined)[] | null {
+    return this.selection;
+  }
+  select(selection: (RowSelection | undefined)[] | null): void {
+    this.selection = selection;
+    this.emit("content", screen(), this.cursor);
   }
   update(cursor: CursorState): void {
     this.cursor = cursor;
@@ -148,6 +163,31 @@ describe("TerminalView cursor", () => {
     session.cursor = { x: 3, y: 1, visible: true };
     await mount(state({ status: "exited" }));
     expect(cursorColumns()).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("draws the selection on its rows and re-renders only those", async () => {
+    session.cursor = { x: 0, y: 0, visible: false };
+    await mount();
+    rendered.length = 0;
+
+    session.select([undefined, [1, 4], [0, 20]]);
+    await tick();
+    expect(rendered).toEqual([
+      { text: "row 1", cursorX: undefined, selection: [1, 4] },
+      { text: "row 2", cursorX: undefined, selection: [0, 20] },
+    ]);
+
+    rendered.length = 0;
+    session.select([undefined, [1, 4], [0, 20]]);
+    await tick();
+    expect(rendered).toEqual([]);
+
+    session.select(null);
+    await tick();
+    expect(rendered).toEqual([
+      { text: "row 1", cursorX: undefined },
+      { text: "row 2", cursorX: undefined },
+    ]);
   });
 
   it("draws no cursor for a non-interactive session", async () => {

@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import type * as Sentry from "@sentry/node";
 import { PtyManager } from "../terminal/pty-manager.js";
 import { XtermBridge, type TerminalModes } from "../terminal/xterm-bridge.js";
+import type { RowSelection, SelectionUnit } from "../terminal/selection.js";
 import { ScreenBuffer, type ScreenContent } from "../terminal/screen-buffer.js";
 import type { BaseDriver, AgentStatus, TicketSpawnConfig, TicketSpawnOptions } from "./drivers/base-driver.js";
 import { SidebandReceiver } from "./sideband/sideband-receiver.js";
@@ -476,6 +477,31 @@ export class AgentSession extends EventEmitter {
   scrollToBottom(): void {
     this.xterm.scrollToBottom();
     this.screenBuffer.markDirty();
+  }
+
+  // ── Text selection (mouse, in the local TUI) ───────────────────
+
+  beginSelection(row: number, col: number, unit: SelectionUnit): void {
+    this.xterm.beginSelection(row, col, unit);
+    this.screenBuffer.markDirty();
+  }
+
+  dragSelection(row: number, col: number): void {
+    this.xterm.dragSelection(row, col);
+    this.screenBuffer.markDirty();
+  }
+
+  clearSelection(): void {
+    if (this.xterm.clearSelection()) this.screenBuffer.markDirty();
+  }
+
+  getSelectionText(): string {
+    return this.xterm.getSelectionText();
+  }
+
+  /** Selected columns per visible row, or null when nothing is selected. */
+  getSelectionRows(): (RowSelection | undefined)[] | null {
+    return this.xterm.getSelectionRows();
   }
 
   kill(): void {

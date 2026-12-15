@@ -1,5 +1,35 @@
 import xtermHeadless from "@xterm/headless";
+import { wordRangeAt, type RowSelection, type SelectionUnit } from "./selection.js";
+
 const { Terminal } = xtermHeadless;
+
+/**
+ * One end of a selection: a column range on one buffer line. The line is held
+ * by an xterm marker where possible, so it follows the text when output
+ * scrolls or old scrollback is dropped; `line` is the fallback (the alternate
+ * screen has no markers, and no scrollback to move under them).
+ */
+interface SelectionEnd {
+  marker: { readonly line: number; readonly isDisposed: boolean; dispose(): void } | null;
+  line: number;
+  startCol: number;
+  endCol: number;
+}
+
+interface SelectionState {
+  unit: SelectionUnit;
+  anchor: SelectionEnd;
+  head: SelectionEnd;
+  /** A plain click selects nothing; cells are selected once the pointer moves. */
+  moved: boolean;
+}
+
+interface SelectionRange {
+  startLine: number;
+  startCol: number;
+  endLine: number;
+  endCol: number;
+}
 
 export interface Cell {
   char: string;
@@ -115,6 +145,7 @@ export class XtermBridge {
   /** DECTCEM state: false once the program hides its cursor with CSI ? 25 l. */
   private cursorShown = true;
   private sgrMouse = false;
+  private selection: SelectionState | null = null;
 
   constructor(cols: number = 120, rows: number = 40, scrollback: number = 5_000) {
     this.terminal = new Terminal({
@@ -184,6 +215,8 @@ export class XtermBridge {
 
   resize(cols: number, rows: number): void {
     if (cols === this.terminal.cols && rows === this.terminal.rows) return;
+    // Resizing rewraps lines, which moves the selected columns
+    this.clearSelection();
     this.terminal.resize(cols, rows);
     this.allocateGrid(cols, rows);
   }
@@ -311,6 +344,150 @@ export class XtermBridge {
     }
 
     return lines;
+  }
+
+  // ── Text selection ──────────────────────────────────────────────
+
+  private clampRow(row: number): number {
+    return Math.max(0, Math.min(row, this.terminal.rows - 1));
+  }
+
+  private clampCol(col: number): number {
+    return Math.max(0, Math.min(col, this.terminal.cols - 1));
+  }
+
+  /** The text of one buffer line, one entry per column (see wordRangeAt). */
+  private lineCells(absLine: number): string[] {
+    const line = this.terminal.buffer.active.getLine(absLine);
+    const cells: string[] = [];
+    for (let x = 0; x < this.terminal.cols; x++) {
+      const cell = line?.getCell(x);
+      cells.push(!cell ? " " : cell.getWidth() === 0 ? "" : cell.getChars() || " ");
+    }
+    return cells;
+  }
+
+  private makeEnd(row: number, col: number, unit: SelectionUnit): SelectionEnd {
+    const buffer = this.terminal.buffer.active;
+    const line = buffer.viewportY + this.clampRow(row);
+    const at = this.clampCol(col);
+    let startCol = at;
+    let endCol = at + 1;
+    if (unit === "line") {
+      startCol = 0;
+      endCol = this.terminal.cols;
+    } else if (unit === "word") {
+      [startCol, endCol] = wordRangeAt(this.lineCells(line), at);
+    }
+    const marker =
+      buffer.type === "normal"
+        ? this.terminal.registerMarker(line - (buffer.baseY + buffer.cursorY)) ?? null
+        : null;
+    return { marker, line, startCol, endCol };
+  }
+
+  /** Start selecting at a viewport cell (0-based). Replaces any selection. */
+  beginSelection(row: number, col: number, unit: SelectionUnit): void {
+    this.clearSelection();
+    this.selection = {
+      unit,
+      anchor: this.makeEnd(row, col, unit),
+      head: this.makeEnd(row, col, unit),
+      moved: unit !== "char",
+    };
+  }
+
+  /** Move the free end of the selection to a viewport cell (0-based). */
+  dragSelection(row: number, col: number): void {
+    const selection = this.selection;
+    if (!selection) return;
+    const head = this.makeEnd(row, col, selection.unit);
+    selection.head.marker?.dispose();
+    selection.head = head;
+    selection.moved = true;
+  }
+
+  /** Drop the selection. Returns whether there was one. */
+  clearSelection(): boolean {
+    const selection = this.selection;
+    if (!selection) return false;
+    selection.anchor.marker?.dispose();
+    selection.head.marker?.dispose();
+    this.selection = null;
+    return true;
+  }
+
+  /** The selection in buffer lines, or null when nothing is selected. */
+  private selectionRange(): SelectionRange | null {
+    const selection = this.selection;
+    if (!selection || !selection.moved) return null;
+    const lineOf = (end: SelectionEnd): number | null => {
+      if (!end.marker) return end.line;
+      return end.marker.isDisposed || end.marker.line < 0 ? null : end.marker.line;
+    };
+    const anchorLine = lineOf(selection.anchor);
+    const headLine = lineOf(selection.head);
+    if (anchorLine === null || headLine === null) {
+      // The selected text scrolled out of the scrollback
+      this.clearSelection();
+      return null;
+    }
+    const { anchor, head } = selection;
+    if (anchorLine === headLine) {
+      return {
+        startLine: anchorLine,
+        startCol: Math.min(anchor.startCol, head.startCol),
+        endLine: anchorLine,
+        endCol: Math.max(anchor.endCol, head.endCol),
+      };
+    }
+    const [first, firstLine, last, lastLine] =
+      anchorLine < headLine
+        ? [anchor, anchorLine, head, headLine]
+        : [head, headLine, anchor, anchorLine];
+    return { startLine: firstLine, startCol: first.startCol, endLine: lastLine, endCol: last.endCol };
+  }
+
+  /**
+   * The selected columns of each viewport row (undefined = none on that row),
+   * or null when nothing is selected.
+   */
+  getSelectionRows(): (RowSelection | undefined)[] | null {
+    const range = this.selectionRange();
+    if (!range) return null;
+    const viewportY = this.terminal.buffer.active.viewportY;
+    const rows: (RowSelection | undefined)[] = [];
+    for (let y = 0; y < this.terminal.rows; y++) {
+      const line = viewportY + y;
+      if (line < range.startLine || line > range.endLine) {
+        rows.push(undefined);
+        continue;
+      }
+      const start = line === range.startLine ? range.startCol : 0;
+      const end = line === range.endLine ? range.endCol : this.terminal.cols;
+      rows.push(end > start ? [start, end] : undefined);
+    }
+    return rows;
+  }
+
+  /**
+   * The selected text. Rows are joined with newlines, except where a long
+   * line was wrapped by the terminal: that comes back as the one line it is.
+   */
+  getSelectionText(): string {
+    const range = this.selectionRange();
+    if (!range) return "";
+    const buffer = this.terminal.buffer.active;
+    let text = "";
+    for (let y = range.startLine; y <= range.endLine; y++) {
+      const line = buffer.getLine(y);
+      const start = y === range.startLine ? range.startCol : 0;
+      const end = y === range.endLine ? range.endCol : this.terminal.cols;
+      const continues = y < range.endLine && buffer.getLine(y + 1)?.isWrapped === true;
+      text += line ? line.translateToString(!continues, start, end) : "";
+      if (y < range.endLine && !continues) text += "\n";
+    }
+    return text;
   }
 
   scrollLines(count: number): void {

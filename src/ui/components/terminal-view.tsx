@@ -4,6 +4,7 @@ import type { ScreenContent, SpanLine } from "../../terminal/screen-buffer.js";
 import { spanLineToAnsi } from "../../terminal/span-ansi.js";
 import type { AgentSession, CursorState } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
+import type { RowSelection } from "../../terminal/selection.js";
 import { useSpinner } from "../hooks/use-spinner.js";
 
 interface TerminalViewProps {
@@ -53,13 +54,21 @@ interface TerminalLineProps {
   width: number;
   /** Column to draw the cursor in; set only on the row the cursor is on. */
   cursorX: number | undefined;
+  /** Selected columns `[selStart, selEnd)` of this row; both undefined when none. */
+  selStart: number | undefined;
+  selEnd: number | undefined;
 }
 
 const TerminalLine = React.memo(
-  function TerminalLine({ line, width, cursorX }: TerminalLineProps): React.ReactElement {
+  function TerminalLine({ line, width, cursorX, selStart, selEnd }: TerminalLineProps): React.ReactElement {
     // The cursor is drawn inside the row's ANSI string: the agent's real
     // cursor cannot show, because the hardware cursor stays hidden.
-    const ansi = spanLineToAnsi(line, width, cursorX);
+    const ansi = spanLineToAnsi(
+      line,
+      width,
+      cursorX,
+      selStart !== undefined && selEnd !== undefined ? [selStart, selEnd] : undefined,
+    );
     return (
       <Box flexDirection="row" height={1}>
         <Transform transform={() => ansi}>{ROW_PLACEHOLDER}</Transform>
@@ -69,6 +78,8 @@ const TerminalLine = React.memo(
   (prev, next) =>
     prev.width === next.width &&
     prev.cursorX === next.cursorX &&
+    prev.selStart === next.selStart &&
+    prev.selEnd === next.selEnd &&
     linesEqual(prev.line, next.line),
 );
 
@@ -99,9 +110,15 @@ function StartingOverlay({
 interface ScreenState {
   content: ScreenContent;
   cursor: CursorState;
+  /** Selected columns per row, or null when nothing is selected. */
+  selection: (RowSelection | undefined)[] | null;
 }
 
-const EMPTY_SCREEN: ScreenState = { content: [], cursor: { x: 0, y: 0, visible: false } };
+const EMPTY_SCREEN: ScreenState = {
+  content: [],
+  cursor: { x: 0, y: 0, visible: false },
+  selection: null,
+};
 
 export function TerminalView({
   session,
@@ -110,17 +127,21 @@ export function TerminalView({
   height,
 }: TerminalViewProps): React.ReactElement {
   const [screen, setScreen] = useState<ScreenState>(EMPTY_SCREEN);
-  const { content, cursor } = screen;
+  const { content, cursor, selection } = screen;
 
   useEffect(() => {
     if (!session) return;
 
     const onContent = (newContent: ScreenContent, newCursor: CursorState) => {
-      setScreen({ content: newContent, cursor: newCursor });
+      setScreen({ content: newContent, cursor: newCursor, selection: session.getSelectionRows() });
     };
 
     session.on("content", onContent);
-    setScreen({ content: session.getContent(), cursor: session.getCursorState() });
+    setScreen({
+      content: session.getContent(),
+      cursor: session.getCursorState(),
+      selection: session.getSelectionRows(),
+    });
 
     return () => {
       session.off("content", onContent);
@@ -201,6 +222,8 @@ export function TerminalView({
           line={line}
           width={width}
           cursorX={showCursor && cursor.y === i ? cursor.x : undefined}
+          selStart={selection?.[i]?.[0]}
+          selEnd={selection?.[i]?.[1]}
         />
       ))}
     </Box>

@@ -37,7 +37,7 @@ All five agents run as interactive tabs. Automation support differs, and the tab
 - Tabs backed by a real PTY ([node-pty](https://github.com/microsoft/node-pty)) and a headless terminal emulator ([xterm-headless](https://github.com/xtermjs/xterm.js)), rendered with [Ink](https://github.com/vadimdemedes/ink).
 - Start a new session, resume one by id, or continue the most recent one in a directory.
 - Sidebar layout on wide terminals (100 columns or more), compact tab bar on narrow ones.
-- Mouse wheel and keyboard scrollback. Hold Shift to select text in most terminal emulators.
+- Mouse wheel and keyboard scrollback. Drag to select text in the agent pane; it is copied when you release the button.
 
 ### Adopting agents started elsewhere
 
@@ -188,9 +188,11 @@ The `tickets` commands need `flaio login`.
 
 | Key                                  | Action      |
 | ------------------------------------ | ----------- |
-| `Ctrl+U` / `PageUp` / `Shift+Up`     | Scroll up   |
-| `Ctrl+D` / `PageDown` / `Shift+Down` | Scroll down |
-| Mouse wheel                          | Scroll      |
+| `PageUp` / `Shift+Up`     | Scroll up                        |
+| `PageDown` / `Shift+Down` | Scroll down                      |
+| Mouse wheel               | Scroll                           |
+| Drag                      | Select text and copy it          |
+| Double / triple click     | Select a word / a line and copy  |
 
 ### Panels
 

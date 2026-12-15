@@ -108,7 +108,7 @@ export function routeWheel(
 }
 
 /**
- * Scroll keys (Ctrl+U/D, PageUp/Down, Shift+Up/Down) scroll Flaio's scrollback.
+ * Scroll keys (PageUp/Down, Shift+Up/Down) scroll Flaio's scrollback.
  * On the alternate screen there is none, so the key belongs to the agent.
  */
 export function routeScrollKey(modes: TerminalModes): ScrollKeyAction {
