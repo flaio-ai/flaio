@@ -1,5 +1,15 @@
 # flaio
 
+## 1.6.0
+
+### Minor Changes
+
+- cd9d556: The orchestrator and the sessions it starts are now easy to tell apart. In the TUI the orchestrator is marked `◎` in its row, tab and header, the sessions it started sit under it marked `↳`, job sessions are marked `»`, and the header of the active session says who started it. Sessions also report their role (orchestrator, worker, interactive), parent orchestrator, job, ticket, driver and runner when they register with the relay, so the web app can show the orchestrator with its sessions nested under it. Older relays ignore the new fields.
+
+### Patch Changes
+
+- 8c44a5e: Team memory: agents are now asked to propose what they learned (at most two short notes per session) with `propose_memory`, so the team's Knowledge page on the Flaio platform fills up. Notes still need a teammate's approval before any agent sees them.
+
 ## 1.5.1
 
 ### Patch Changes
