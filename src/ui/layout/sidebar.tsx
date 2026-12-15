@@ -3,6 +3,7 @@ import { Box, Text } from "ink";
 import { SessionOverviewRow } from "../components/session-overview-row.js";
 import { OrchestratorFeed } from "../components/orchestrator-feed.js";
 import { StandaloneAgents } from "../components/standalone-agents.js";
+import { orderSessionRows } from "../session-rows.js";
 import type { SessionState } from "../../store/app-store.js";
 import type { DetectedAgent } from "../../agents/agent-detector.js";
 
@@ -19,10 +20,9 @@ export function Sidebar({
   width,
   detectedAgents,
 }: SidebarProps): React.ReactElement {
-  // The orchestrator is pinned first; every row keeps its store position as its number (Alt+N).
-  const rows = sessions
-    .map((session, index) => ({ session, index }))
-    .sort((a, b) => Number(!!b.session.isOrchestrator) - Number(!!a.session.isOrchestrator));
+  // The orchestrator is pinned first with the sessions it started under it;
+  // every row keeps its store position as its number (Alt+N).
+  const rows = orderSessionRows(sessions);
 
   return (
     <Box
@@ -44,11 +44,12 @@ export function Sidebar({
           <Text dimColor>No sessions</Text>
         </Box>
       ) : (
-        rows.map(({ session, index }) => (
+        rows.map(({ session, index, role }) => (
           <SessionOverviewRow
             key={session.id}
             session={session}
             index={index}
+            role={role}
             isActive={session.id === activeSessionId}
             width={width - 2}
           />

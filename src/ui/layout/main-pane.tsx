@@ -5,6 +5,7 @@ import { TerminalView } from "../components/terminal-view.js";
 import { useGitInfo } from "../hooks/use-git-info.js";
 import type { AgentSession } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
+import { ORCHESTRATOR_GLYPH } from "../session-rows.js";
 
 const AGENT_ICONS: Record<string, string> = {
   claude: "◈",
@@ -31,6 +32,8 @@ interface MainPaneProps {
   width: number;
   height: number;
   portalConnected: boolean;
+  /** What the session is and who started it (orchestrator, its child, a job). */
+  originLabel?: string | null;
 }
 
 export function MainPane({
@@ -39,17 +42,23 @@ export function MainPane({
   width,
   height,
   portalConnected,
+  originLabel = null,
 }: MainPaneProps): React.ReactElement {
   const headerHeight = 3; // 1 content + 2 border rows
   const termHeight = height - headerHeight;
   const gitInfo = useGitInfo(sessionState?.cwd ?? null);
 
-  const icon = sessionState
-    ? (AGENT_ICONS[sessionState.driverName] ?? DEFAULT_ICON)
-    : DEFAULT_ICON;
-  const iconColor = sessionState
-    ? (AGENT_COLORS[sessionState.driverName] ?? DEFAULT_COLOR)
-    : DEFAULT_COLOR;
+  // The orchestrator keeps its own glyph and colour everywhere (sidebar, tab, header).
+  const icon = sessionState?.isOrchestrator
+    ? ORCHESTRATOR_GLYPH
+    : sessionState
+      ? (AGENT_ICONS[sessionState.driverName] ?? DEFAULT_ICON)
+      : DEFAULT_ICON;
+  const iconColor = sessionState?.isOrchestrator
+    ? "magenta"
+    : sessionState
+      ? (AGENT_COLORS[sessionState.driverName] ?? DEFAULT_COLOR)
+      : DEFAULT_COLOR;
 
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
@@ -64,7 +73,8 @@ export function MainPane({
             <Box>
               <Text color={iconColor}>{icon} </Text>
               <Text bold>{sessionState.displayName}</Text>
-              <Text dimColor>  {shortenPath(sessionState.cwd)}</Text>
+              {originLabel && <Text color="magenta" wrap="truncate-end">  {originLabel}</Text>}
+              <Text dimColor wrap="truncate-start">  {shortenPath(sessionState.cwd)}</Text>
             </Box>
             <Box>
               {gitInfo && (

@@ -97,7 +97,7 @@ export interface JobRunnerDeps {
    */
   markSessionOutcome?(sessionId: string, outcome: SessionOutcome | null): void;
   /** Called after spawn: set session meta / register with the relay. */
-  announceSession(session: JobAgentSession, meta: { interactive: boolean; command: string }): void;
+  announceSession(session: JobAgentSession, meta: { interactive: boolean; command: string; jobId?: string; ticketId?: string }): void;
   tracker: TicketTracker;
   bus?: TicketPhaseBus;
   workspace?: TicketWorkspaceWriter;
@@ -821,7 +821,7 @@ export class JobRunner {
     }
 
     const command = `${ctx.driverName}${config.resumed ? ` --resume ${prev?.id ?? ""}` : ""}${print ? " -p" : ""} "<${job.kind} prompt>"`;
-    this.deps.announceSession(session, { interactive: !print, command });
+    this.deps.announceSession(session, { interactive: !print, command, jobId: job.id, ticketId: ticket.id });
 
     if (config.agentSessionId) {
       const now = this.now();

@@ -85,6 +85,8 @@ interface Harness {
   mcpConfigs: { worktreePath: string; disposed: number; rebound: string[]; permissions?: { allow: string[]; deny: string[] } }[];
   ofType<T extends CliToRelayMsg["type"]>(type: T): Extract<CliToRelayMsg, { type: T }>[];
   last(): FakeSession;
+  /** announceSession calls: session id + meta. */
+  announced: [string, { interactive: boolean; command: string; jobId?: string; ticketId?: string }][];
 }
 
 let tmp: string;
@@ -102,6 +104,7 @@ function makeHarness(
   const mcpCalls: [string, string][] = [];
   const outcomes: Harness["outcomes"] = [];
   const mcpConfigs: Harness["mcpConfigs"] = [];
+  const announced: Harness["announced"] = [];
   let uuidIdx = 0;
   let sessionIdx = 0;
 
@@ -136,7 +139,9 @@ function makeHarness(
       }
     },
     markSessionOutcome: (id, outcome) => outcomes.push([id, outcome]),
-    announceSession: () => undefined,
+    announceSession: (session, meta) => {
+      announced.push([session.id, meta]);
+    },
     tracker,
     bus,
     getMcpSpawnConfig: (ticketId, jobId, ctx) => {
@@ -164,6 +169,7 @@ function makeHarness(
 
   return {
     runner,
+    announced,
     sent,
     sessions,
     tracker,
@@ -259,6 +265,8 @@ describe("JobRunner.runJob", () => {
     expect(h.tracker.getAgentSession("t1")?.id).toBe(UUIDS[0]);
     // No legacy messages for job-path runs.
     expect(h.ofType("cli_ticket_status")).toEqual([]);
+    // The session is announced as the job's worker, so the web nests it under the job.
+    expect(h.announced).toEqual([["session-1", expect.objectContaining({ jobId: "job1", ticketId: "t1" })]]);
   });
 
   it("later jobs resume the SAME session id and bump resumeCount", async () => {
