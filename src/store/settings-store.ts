@@ -5,6 +5,7 @@ import {
   readStoredTokens,
   type AppConfig,
   type StoredTokens,
+  type WorkspaceConfig,
 } from "../config/config.js";
 
 export interface SettingsState {
@@ -28,6 +29,8 @@ export interface SettingsState {
   ) => void;
   updateUi: (patch: Record<string, unknown>) => void;
   updateRelay: (patch: Record<string, unknown>) => void;
+  /** Store the workspace choice (`flaio workspace use`); an empty object means personal. */
+  setWorkspace: (workspace: WorkspaceConfig) => void;
 }
 
 export const settingsStore = createStore<SettingsState>((set, get) => ({
@@ -112,5 +115,12 @@ export const settingsStore = createStore<SettingsState>((set, get) => ({
     get().save({
       writeTokens: "authToken" in patch || "refreshToken" in patch,
     });
+  },
+
+  setWorkspace: (workspace) => {
+    set((prev) => ({
+      config: { ...prev.config, workspace: { ...workspace } },
+    }));
+    get().save();
   },
 }));
