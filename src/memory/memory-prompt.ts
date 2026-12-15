@@ -16,6 +16,14 @@ export const MEMORY_PROMPT_BUDGET = 16_000;
 export const MEMORY_PROMPT_ENTRY_BODY_MAX = 2_000;
 
 const ENTRY_TAG = "team_memory_entry";
+
+/**
+ * When to use propose_memory. Without a concrete prompt agents never
+ * proposed anything (no proposal had ever been stored in production), so the
+ * team's Knowledge page stayed empty. Bounded to keep the review queue short.
+ */
+export const PROPOSE_NUDGE =
+  "When you learn something a teammate's agent would need and could not quickly learn from the code (a convention, a pitfall, a decision and its reason), propose it with propose_memory before you finish: at most two short notes per session, no secrets or personal data. A teammate approves a note before any agent sees it.";
 const TRUNCATED = "\n[shortened: search_team_memory returns the full note]";
 
 export interface MemoryPromptOptions {
@@ -69,7 +77,7 @@ export function buildMemoryPrompt(entries: readonly TeamMemoryItem[], opts: Memo
   const repo = opts.repoFullName ? ` for ${attribute(opts.repoFullName)}` : "";
 
   const tools = opts.toolsAvailable
-    ? "The search_team_memory tool of the flaio MCP server looks up the team's notes (also ones added after this session started). propose_memory suggests a new note; a teammate approves it before anyone else sees it."
+    ? `The search_team_memory tool of the flaio MCP server looks up the team's notes (also ones added after this session started). ${PROPOSE_NUDGE}`
     : "";
 
   if (entries.length === 0) {

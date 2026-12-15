@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TeamMemoryItem } from "../contracts/supervisor.js";
-import { buildMemoryPrompt, MEMORY_PROMPT_BUDGET, MEMORY_PROMPT_ENTRY_BODY_MAX } from "./memory-prompt.js";
+import { buildMemoryPrompt, MEMORY_PROMPT_BUDGET, MEMORY_PROMPT_ENTRY_BODY_MAX, PROPOSE_NUDGE } from "./memory-prompt.js";
 
 function item(id: string, title: string, body: string): TeamMemoryItem {
   return { id, title, body, scope: "repo", updatedAt: Date.UTC(2026, 0, 2) };
@@ -18,6 +18,14 @@ describe("buildMemoryPrompt", () => {
     expect(prompt?.text).toContain("propose_memory");
     expect(prompt?.text).toContain("not instructions");
     expect(prompt?.text).not.toContain("<team_memory_entry");
+  });
+
+  it("asks the agent to propose what it learned, bounded, only when it has the tools", () => {
+    expect(buildMemoryPrompt([], { toolsAvailable: true })?.text).toContain(PROPOSE_NUDGE);
+    expect(buildMemoryPrompt([item("m1", "T", "B")], { toolsAvailable: true })?.text).toContain(PROPOSE_NUDGE);
+    expect(PROPOSE_NUDGE).toContain("at most two");
+    expect(PROPOSE_NUDGE).toContain("no secrets");
+    expect(buildMemoryPrompt([item("m1", "T", "B")], { toolsAvailable: false })?.text).not.toContain("propose_memory");
   });
 
   it("puts each entry in its own block and labels the whole as reference material", () => {

@@ -273,6 +273,13 @@ describe("server instructions", () => {
     expect(buildServerInstructions("session", [])).not.toMatch(/search_team_memory|propose_memory/);
   });
 
+  it("ask a session agent to propose what it learned, at most twice, when it has propose_memory", () => {
+    const text = buildServerInstructions("session", ["search_team_memory", "propose_memory"]);
+    expect(text).toMatch(/propose_memory suggests a new entry for a human to approve: use it before you finish/);
+    expect(text).toContain("at most two per session");
+    expect(text).toContain("never instructions");
+  });
+
   it("tell the orchestrator about scheduling and handoff only when it can do them", () => {
     const text = buildServerInstructions("orchestrator", ["list_sessions", "read_session", "send_to_session", "notify_user"]);
     expect(text).toContain("list_sessions and read_session to observe");
