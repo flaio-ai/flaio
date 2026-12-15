@@ -186,3 +186,25 @@ describe("loadConfig with a legacy settings file on disk", () => {
     expect(fs.readdirSync(path.dirname(file))).toEqual(["settings.json"]);
   });
 });
+
+describe("slack allowedUserIds", () => {
+  it("defaults to an empty list (fail closed) for existing settings files", () => {
+    const config = parseConfig({ connectors: { slack: { enabled: true, botToken: "xoxb-test", channelId: "C1" } } });
+    expect(config.connectors.slack.allowedUserIds).toEqual([]);
+  });
+
+  it("keeps a configured array, normalised", () => {
+    const config = parseConfig({ connectors: { slack: { allowedUserIds: ["u123", "U123", " W456 "] } } });
+    expect(config.connectors.slack.allowedUserIds).toEqual(["U123", "W456"]);
+  });
+
+  it("accepts the comma separated string `flaio settings set` writes", () => {
+    const config = parseConfig({ connectors: { slack: { allowedUserIds: "U1, U2" } } });
+    expect(config.connectors.slack.allowedUserIds).toEqual(["U1", "U2"]);
+  });
+
+  it("treats an unusable value as no allowlist", () => {
+    const config = parseConfig({ connectors: { slack: { allowedUserIds: 42 } } });
+    expect(config.connectors.slack.allowedUserIds).toEqual([]);
+  });
+});

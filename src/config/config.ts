@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { DEFAULTS } from "./defaults.js";
+import { normalizeUserIds } from "../connectors/sender-allowlist.js";
 
 const SlackConfigSchema = z.object({
   enabled: z.boolean().default(false),
@@ -11,6 +12,15 @@ const SlackConfigSchema = z.object({
   channelId: z.string().optional(),
   pollInterval: z.number().default(DEFAULTS.connectors.slack.pollInterval),
   timeout: z.number().default(DEFAULTS.connectors.slack.timeout),
+  /**
+   * Slack member ids allowed to send prompts and answer permission requests.
+   * Accepts an array or a comma separated string (as `flaio settings set`
+   * writes it). Empty: every human reply is ignored (fail closed).
+   */
+  allowedUserIds: z.preprocess(
+    (v) => (v === undefined ? undefined : normalizeUserIds(v)),
+    z.array(z.string()).default(() => []),
+  ),
 });
 
 const RelayConfigSchema = z.object({
