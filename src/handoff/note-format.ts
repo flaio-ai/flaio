@@ -90,13 +90,15 @@ function cleanPath(item: string): string {
   return p.length > HANDOFF_NOTE_LIMITS.path ? p.slice(0, HANDOFF_NOTE_LIMITS.path) : p;
 }
 
+export type MarkedBlockResult = { ok: true; lines: string[] } | { ok: false; reason: "no_markers" | "incomplete" };
+
 /**
- * Parse the agent's note out of terminal text (ANSI is stripped here). The
- * note is the text between the last begin marker and the first end marker
- * after it. Lists tolerate wrapped lines; "none" items are dropped.
+ * The cleaned lines between the last `begin` marker and the first `end`
+ * marker after it (ANSI and terminal decoration stripped; the markers
+ * themselves removed). Shared by the handoff note and the session summary
+ * (src/summaries), which use the same request-and-parse scheme.
  */
-export function parseHandoffNote(text: string, nonce: string, source: HandoffSource): ParseNoteResult {
-  const { begin, end } = handoffMarkers(nonce);
+export function extractMarkedBlock(text: string, begin: string, end: string): MarkedBlockResult {
   const lines = stripAnsi(text).split(/\r?\n|\r/).map(cleanLine);
 
   let beginIdx = -1;
@@ -123,6 +125,19 @@ export function parseHandoffNote(text: string, nonce: string, source: HandoffSou
   const last = body.length - 1;
   const endAt = body[last].indexOf(end);
   if (endAt >= 0) body[last] = body[last].slice(0, endAt);
+  return { ok: true, lines: body };
+}
+
+/**
+ * Parse the agent's note out of terminal text (ANSI is stripped here). The
+ * note is the text between the last begin marker and the first end marker
+ * after it. Lists tolerate wrapped lines; "none" items are dropped.
+ */
+export function parseHandoffNote(text: string, nonce: string, source: HandoffSource): ParseNoteResult {
+  const { begin, end } = handoffMarkers(nonce);
+  const block = extractMarkedBlock(text, begin, end);
+  if (!block.ok) return block;
+  const body = block.lines;
 
   const summary: string[] = [];
   const lists: Record<Exclude<Section, "SUMMARY">, string[]> = {

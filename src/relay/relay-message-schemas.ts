@@ -167,6 +167,7 @@ const RelayRepoDetectedSchema = z.object({
     model: z.boolean().optional(),
     worktree: z.boolean().optional(),
   }),
+  sessionSummariesEnabled: z.boolean().optional(),
 });
 
 const RelayUserSettingsSchema = z.object({

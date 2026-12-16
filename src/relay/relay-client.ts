@@ -855,6 +855,7 @@ export class RelayClient extends EventEmitter {
       repoFullName: msg.repoFullName,
       settings: msg.settings,
       enforced: msg.enforced,
+      sessionSummariesEnabled: msg.sessionSummariesEnabled === true,
     });
 
     this.emit("repo_detected", {
