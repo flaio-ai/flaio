@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SESSION_CONTEXT_LIMITS } from "../contracts/supervisor.js";
 import type { CliMemoryUsageMsg } from "../relay/relay-protocol.js";
-import { MemoryUsageReporter, USAGE_FLUSH_DELAY_MS } from "./usage-reporter.js";
+import { MemoryUsageReporter, USAGE_FLUSH_DELAY_MS, queueUses } from "./usage-reporter.js";
 
 function setup(opts: { connected?: boolean; throws?: boolean } = {}) {
   const state = { connected: opts.connected ?? true };
@@ -122,5 +122,24 @@ describe("MemoryUsageReporter", () => {
     fire();
     expect(sent).toEqual([]);
     expect(reporter.pendingCount()).toBe(0);
+  });
+});
+
+describe("queueUses", () => {
+  const use = (id: string, how: "cited" | "search" = "search") => ({ id, how, at: 1 });
+
+  it("adds each (note, how) once, skipping ones queued before, without changing the input", () => {
+    const first = queueUses({ pending: [], queued: new Set() }, [use("a"), use("a"), use("b")]);
+    expect(first.added).toEqual([use("a"), use("b")]);
+    const second = queueUses(first.usage, [use("b"), use("a", "cited"), use("c")]);
+    expect(second.added).toEqual([use("a", "cited"), use("c")]);
+    expect(second.usage.pending).toHaveLength(4);
+    expect(first.usage.pending).toHaveLength(2);
+  });
+
+  it("adds nothing past the per-session cap, and nothing for no uses", () => {
+    const queued = new Set(Array.from({ length: SESSION_CONTEXT_LIMITS.used - 1 }, (_, i) => `search\u0000n${i}`));
+    expect(queueUses({ pending: [], queued }, [use("x"), use("y")]).added).toEqual([use("x")]);
+    expect(queueUses({ pending: [], queued: new Set() }, []).added).toEqual([]);
   });
 });
