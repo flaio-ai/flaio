@@ -80,7 +80,7 @@ function seed() {
     myUid: "u-me",
     sessions: [
       teamSession("t1", { attention: [attention("q1", { text: "Ship the migration now?", options: ["Now", "After the demo"] })] }),
-      teamSession("t2", { ownerUid: "u-ben", ownerName: "Ben Ode", cwd: "/ben/api", attention: [attention("a1", { kind: "approval", text: "Bash: rm -rf dist", createdAt: 2_000 })] }),
+      teamSession("t2", { ownerUid: "u-ben", ownerName: "Ben Ode", cwd: "/ben/api", status: "waiting_permission", currentTool: "Bash", attention: [attention("a1", { kind: "approval", text: "Bash: rm -rf dist", createdAt: 2_000 })] }),
     ],
   });
 }
@@ -94,10 +94,14 @@ describe("TeamView", () => {
     expect(frame()).toContain("1 Now   2 After the demo   r reply");
     expect(frame()).toContain("Ana Ruiz · 1 session");
     expect(frame()).toContain("Ben Ode · 1 session");
+    // Ben's permission prompt is his alone: not in Needs you, still on his Live now row.
+    expect(frame()).not.toContain("Bash: rm -rf dist");
+    expect(frame()).toContain("permission: Bash");
+    expect(frame()).toContain("NEEDS YOU 1");
     expect(frame()).toContain("● live");
   });
 
-  it("answers with a digit, refuses a teammate's approval, replies with text", async () => {
+  it("answers with a digit, ignores keys that do not fit, replies with text", async () => {
     seed();
     const { stdin, answers, frame } = mount();
     await settle(() => expect(frame()).toContain("Ship the migration"));
@@ -105,10 +109,8 @@ describe("TeamView", () => {
     await settle(() => expect(answers).toHaveLength(1));
     expect(answers[0]?.answer).toEqual({ type: "option", option: "After the demo" });
 
-    stdin.press("j");
-    await settle(() => expect(frame()).toContain("only the owner can approve"));
+    // y means nothing for a question
     stdin.press("y");
-    stdin.press("k");
     await settle(() => expect(frame()).toContain("1 Now"));
     expect(answers).toHaveLength(1);
 
@@ -125,7 +127,6 @@ describe("TeamView", () => {
     seed();
     const { stdin, watched, frame, closed } = mount();
     await settle(() => expect(frame()).toContain("Ana Ruiz"));
-    stdin.press("j");
     stdin.press("j");
     await settle(() => expect(frame()).toMatch(/›\s+web-app/));
     stdin.press("\r");

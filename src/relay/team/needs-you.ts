@@ -9,8 +9,10 @@
 //
 // Who may answer what follows the relay: a permission prompt (approval) is
 // the owner's alone, since approving a tool on someone's machine is control
-// of that machine. A teammate's question can be answered by any member.
-// ci_failed and stuck items are information, not questions.
+// of that machine, so a teammate's approval is not listed here (like the web's
+// strip); it shows on their Live now row. A teammate's question can be
+// answered by any member. ci_failed and stuck items are information: listed
+// for everyone, answerable (stuck) only on your own sessions.
 // ---------------------------------------------------------------------------
 
 import type { AttentionAnswer, SessionAttention } from "../../contracts/live-sessions.js";
@@ -117,6 +119,12 @@ export function buildNeedsYou({ local, team, myUid }: BuildNeedsYouInput): Needs
     // This process's own session, as the stream echoes it back.
     if (isMine && localIds.has(session.sessionId)) continue;
     for (const attention of session.attention) {
+      // Same rule as the web home (web-app models/live/logic.ts): a teammate's
+      // permission prompt is the owner's alone, so it stays on their Live now
+      // row ("permission: Bash"). Their questions, CI failures and stuck
+      // agents are listed.
+      if (!isMine && attention.kind === "approval") continue;
+      const { mode, note } = modeFor(attention, isMine);
       theirs.push({
         key: needsYouKey(session.sessionId, attention.requestId),
         sessionId: session.sessionId,
@@ -125,7 +133,8 @@ export function buildNeedsYou({ local, team, myUid }: BuildNeedsYouInput): Needs
         mine: isMine,
         owner: isMine ? "you" : ownerLabel(session),
         sessionLabel: sessionLabelFor(session),
-        ...modeFor(attention, isMine),
+        mode,
+        note,
       });
     }
   }

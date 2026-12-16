@@ -107,8 +107,9 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now, answer: ans
         selected,
         width,
         now: now ?? clock,
+        ...(team.error && team.sessions.length === 0 ? { emptyNote: "   Teammates' sessions are not available (see above)." } : {}),
       }),
-    [needs, team.answered, team.pending, groups, selected, width, now, clock],
+    [needs, team.answered, team.pending, team.error, team.sessions.length, groups, selected, width, now, clock],
   );
 
   const current = model.selectables[selected] ?? null;
