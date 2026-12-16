@@ -466,11 +466,16 @@ describe("finishPrFix", () => {
   });
 
   it("aborts an in-flight push on cancel and reports truthfully that nothing was pushed", async () => {
-    // A slow transport: ssh to the bare repo through a wrapper that waits before receive-pack.
+    // A slow transport: ssh to the bare repo through a wrapper that announces
+    // the push (a marker file) and then stalls for up to 60 s, but only while
+    // the git that started it is alive, so a killed push leaves no stray process.
+    // Cancel is sent only once the push is really in flight, so the outcome
+    // does not depend on how fast the commit before it ran.
+    const pushStarted = path.join(fx.tmp, "push-started");
     const wrapper = path.join(fx.tmp, "slow-ssh.sh");
     fs.writeFileSync(
       wrapper,
-      `#!/bin/sh\ncase "$*" in *receive-pack*) sleep 4; exec git-receive-pack '${fx.bare}';; *) exec git-upload-pack '${fx.bare}';; esac\n`,
+      `#!/bin/sh\ncase "$*" in *receive-pack*) : > '${pushStarted}'; i=0; while [ $i -lt 600 ] && kill -0 $PPID 2>/dev/null; do sleep 0.1; i=$((i+1)); done; exec git-receive-pack '${fx.bare}';; *) exec git-upload-pack '${fx.bare}';; esac\n`,
       { mode: 0o755 },
     );
     g(fx.clone, "remote", "set-url", "--push", "origin", "ssh://slow.invalid/acme/widgets.git");
@@ -479,17 +484,20 @@ describe("finishPrFix", () => {
     process.env.GIT_SSH_COMMAND = wrapper;
     const ac = new AbortController();
     try {
-      const started = Date.now();
-      setTimeout(() => ac.abort(), 700);
-      const err = await finishPrFix(co, fx.subject, { findingIds: [], target: "same_branch" }, {
+      const pending = finishPrFix(co, fx.subject, { findingIds: [], target: "same_branch" }, {
         jobId: "j",
         commitMessage: "F",
         signal: ac.signal,
       }).catch((e: unknown) => e);
+      await vi.waitFor(() => expect(fs.existsSync(pushStarted)).toBe(true), { timeout: 20_000, interval: 25 });
+      const abortedAt = Date.now();
+      ac.abort();
+      const err = await pending;
       expect((err as PrJobError).code).toBe("cancelled");
       expect((err as PrJobError).pushed).toBe(false);
       expect((err as Error).message).toMatch(/not updated/);
-      expect(Date.now() - started).toBeLessThan(3500);
+      // The push was killed, not waited out (the transport stalls for 60 s).
+      expect(Date.now() - abortedAt).toBeLessThan(20_000);
     } finally {
       delete process.env.GIT_SSH_COMMAND;
     }

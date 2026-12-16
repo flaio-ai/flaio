@@ -64,6 +64,11 @@ class FakeSession extends EventEmitter implements JobAgentSession {
 
 // ---- git fixture -----------------------------------------------------------
 
+// Every test drives real git (a dozen processes to build the repos, more per
+// job). On a loaded machine that alone outlasts vitest's 5 s default, and the
+// waits below already allow 20 s, so give tests and hooks room to finish.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const savedEnv = { ...process.env };
 beforeAll(() => {
   process.env.GIT_CONFIG_GLOBAL = "/dev/null";
