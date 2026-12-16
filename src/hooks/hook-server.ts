@@ -75,6 +75,44 @@ export function ensurePrivateSocketDir(dir: string): void {
   if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
 }
 
+/**
+ * Whether a server is accepting connections on `socketPath` right now. A
+ * missing file, a stale socket (ECONNREFUSED) or no answer within `timeoutMs`
+ * all count as "not live".
+ */
+export function isSocketLive(socketPath: string, timeoutMs = 500): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (live: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      conn.destroy();
+      resolve(live);
+    };
+    const conn = net.createConnection(socketPath);
+    const timer = setTimeout(() => done(false), timeoutMs);
+    conn.once("connect", () => done(true));
+    conn.once("error", () => done(false));
+  });
+}
+
+/** The socket path a second Flaio process uses next to a live one: never the shared name. */
+export function perProcessSocketPath(sharedPath: string, pid: number = process.pid): string {
+  const ext = path.extname(sharedPath) || ".sock";
+  const base = path.basename(sharedPath, path.extname(sharedPath));
+  return path.join(path.dirname(sharedPath), `${base}-${pid}${ext}`);
+}
+
+/** Inode of the file at `p`, or null when it does not exist. */
+function inodeOf(p: string): number | null {
+  try {
+    return fs.statSync(p).ino;
+  } catch {
+    return null;
+  }
+}
+
 export interface HookMessage {
   /**
    * `mcp_tool_call` — a tool call forwarded by the `flaio mcp` stdio server.
@@ -110,6 +148,8 @@ export class HookServer extends EventEmitter {
   private path: string;
   private readonly usesDefaultDir: boolean;
   private readonly exportEnv: boolean;
+  /** Inode of the socket file this server created; stop() unlinks only that file. */
+  private boundInode: number | null = null;
 
   constructor(opts: HookServerOptions = {}) {
     super();
@@ -143,9 +183,19 @@ export class HookServer extends EventEmitter {
     } else {
       fs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 });
     }
+    // Another Flaio process (a second TUI, a daemon) may already serve this
+    // path. Unlinking its socket would silently cut its agents off (their MCP
+    // calls would reach us and fail with an unknown token), so take a path of
+    // our own instead. Only a stale socket (nobody answering) is replaced.
+    if (await isSocketLive(this.path)) {
+      const shared = this.path;
+      this.path = perProcessSocketPath(shared);
+      debugLog(`hooks: ${shared} is served by another Flaio process; using ${this.path}`);
+    }
     if (this.exportEnv) process.env.FLAIO_HOOK_SOCKET = this.path;
 
-    // Remove stale socket file
+    // Remove a stale socket file (no live server: checked above, or a
+    // per-process path left by a crashed process with our pid).
     try {
       fs.unlinkSync(this.path);
     } catch {
@@ -164,25 +214,44 @@ export class HookServer extends EventEmitter {
       const oldUmask = process.umask(0o077);
       this.server.listen(this.path, () => {
         process.umask(oldUmask);
+        this.boundInode = inodeOf(this.path);
         resolve();
       });
     });
   }
 
   async stop(): Promise<void> {
-    return new Promise((resolve) => {
-      if (this.server) {
-        this.server.close(() => resolve());
-        this.server = null;
-        try {
-          fs.unlinkSync(this.path);
-        } catch {
-          // Best effort
-        }
-      } else {
-        resolve();
+    const server = this.server;
+    if (!server) return;
+    this.server = null;
+    const ours = this.boundInode !== null && inodeOf(this.path) === this.boundInode;
+    this.boundInode = null;
+    // Closing a unix socket server makes libuv unlink the path by name. When
+    // the file there is no longer ours (another process bound its own socket
+    // after ours was removed), keep it: hard-link it aside, close, put it back.
+    let kept: string | null = null;
+    if (!ours && inodeOf(this.path) !== null) {
+      kept = `${this.path}.keep-${process.pid}`;
+      try {
+        fs.linkSync(this.path, kept);
+      } catch {
+        kept = null;
       }
-    });
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (kept) {
+      try {
+        fs.renameSync(kept, this.path);
+      } catch {
+        // Best effort: the other process can still be reached by its pid path.
+      }
+    } else if (ours) {
+      try {
+        fs.unlinkSync(this.path);
+      } catch {
+        // Already removed by close()
+      }
+    }
   }
 
   private safeWrite(conn: net.Socket, data: string): void {
