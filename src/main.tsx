@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
 import { render } from "ink";
+import { TUI_RENDER_OPTIONS } from "./ui/render-options.js";
 import { Command } from "commander";
 import { App } from "./app.js";
 import { listSessions, streamSession } from "./portal/portal-client.js";
@@ -85,14 +86,7 @@ program
       process.stdout.write("\x1B[?1049l");
     };
 
-    const instance = render(<App />, {
-      exitOnCtrlC: false,
-      // Ink repaints at most this often. Terminal content is already capped at
-      // 30 updates a second by ScreenBuffer; at 15 here only ~11 frames a second
-      // reached the screen and scrolling looked stepped. 60 lets all 30 through
-      // for about 2% more CPU while output is streaming, and nothing when idle.
-      maxFps: 60,
-    });
+    const instance = render(<App />, TUI_RENDER_OPTIONS);
 
     // Start crash-recovery heartbeat with session count getter
     startHeartbeat(() => appStore.getState().sessions.length);
