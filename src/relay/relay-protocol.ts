@@ -939,7 +939,18 @@ export interface RelayAnswerAttentionMsg {
   answeredBy: { uid: string; name: string | null };
 }
 
+/**
+ * cli_register_session refused: another user's session is registered under
+ * this id on the relay. The relay never replaces it; this session stays local.
+ */
+export interface RelaySessionRegisterRefusedMsg {
+  type: "relay_session_register_refused";
+  sessionId: string;
+  reason: "session_id_in_use";
+}
+
 export type RelayToCliMsg =
+  | RelaySessionRegisterRefusedMsg
   | RelayAuthOkMsg
   | RelayAuthFailMsg
   | RelayInputMsg

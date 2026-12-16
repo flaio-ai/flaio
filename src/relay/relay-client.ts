@@ -217,6 +217,8 @@ export class RelayClient extends EventEmitter {
   private trackedSessions = new Map<string, TrackedSession>();
   /** Lineage key each session was last registered with (re-register when it changes). */
   private registeredLineage = new Map<string, string>();
+  /** Sessions the relay refused to register (id held by another user): kept local. */
+  private refusedSessions = new Set<string>();
   private replayBuffer: ReplayBuffer;
   private storeUnsub: (() => void) | null = null;
 
@@ -696,6 +698,10 @@ export class RelayClient extends EventEmitter {
 
       case "relay_repo_detected":
         this.handleRepoDetected(msg);
+        break;
+
+      case "relay_session_register_refused":
+        this.handleRegisterRefused(msg.sessionId);
         break;
 
       case "relay_team_memory":
@@ -1724,7 +1730,19 @@ export class RelayClient extends EventEmitter {
     }
   }
 
+  /**
+   * The relay holds another user's session under this id. It refuses rather
+   * than replacing it, so this session stays local: it is not re-registered
+   * on reconnect or lineage changes, which would only be refused again.
+   */
+  private handleRegisterRefused(sessionId: string): void {
+    this.refusedSessions.add(sessionId);
+    this.registeredLineage.delete(sessionId);
+    debugLog(`relay: session ${sessionId} not shared, its id is in use by another user on the relay`);
+  }
+
   private registerSession(sessionId: string): void {
+    if (this.refusedSessions.has(sessionId)) return;
     const sessionState = appStore.getState().sessions.find((s) => s.id === sessionId);
     const instance = getSessionInstance(sessionId);
     if (!sessionState || !instance) return;

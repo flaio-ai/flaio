@@ -466,7 +466,7 @@ describe("session exit race", () => {
   it("gives every session its own report id and keeps the short local id", () => {
     const a = startFakeSession();
     const b = startFakeSession();
-    expect(a.id).toMatch(/^session-\d+$/);
+    expect(a.id).toMatch(/^session-\d+-[0-9a-f]{6}$/);
     expect(a.reportId).not.toBe(b.reportId);
     expect(appStore.getState().sessions.find((s) => s.id === a.id)?.reportId).toBe(a.reportId);
     appStore.getState().closeSession(a.id);
