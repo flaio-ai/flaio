@@ -4,6 +4,7 @@
 // Pure; ./team-memory.ts does the I/O and re-exports these names.
 // ---------------------------------------------------------------------------
 
+import type { KnowledgeKind, KnowledgeVisibility, TeamMemoryScope } from "../contracts/supervisor.js";
 import type { RelayMemoryProposeResultMsg } from "../relay/relay-protocol.js";
 
 export const MEMORY_DISABLED_MESSAGE =
@@ -28,6 +29,20 @@ export interface ProposeOutcome {
   status: "active" | "pending" | "unknown";
   /** One sentence for the agent. */
   message: string;
+}
+
+/** Who a tool call comes from. */
+export interface MemoryCaller {
+  /** Flaio session of the agent; null when the binding names none. */
+  sessionId: string | null;
+}
+
+export interface ProposeInput {
+  title: string;
+  body: string;
+  scope: TeamMemoryScope;
+  kind?: KnowledgeKind;
+  visibility?: KnowledgeVisibility;
 }
 
 /** What cite_team_memory recorded. */

@@ -21,13 +21,7 @@
 // reaches it through search_team_memory, which reads the delivered set first.
 // ---------------------------------------------------------------------------
 
-import {
-  TEAM_MEMORY_LIMITS,
-  type KnowledgeKind,
-  type KnowledgeVisibility,
-  type TeamMemoryItem,
-  type TeamMemoryScope,
-} from "../contracts/supervisor.js";
+import { TEAM_MEMORY_LIMITS, type TeamMemoryItem } from "../contracts/supervisor.js";
 import type {
   CliMemoryProposeMsg,
   CliMemorySearchMsg,
@@ -42,13 +36,15 @@ import { searchEntries } from "./memory-store.js";
 import { MemoryRequestError, PendingRequests } from "./pending-requests.js";
 import { MemoryUsageReporter, type UsageReporterDeps } from "./usage-reporter.js";
 import type { ContextTrackerStore } from "./context-tracker.js";
+import { SessionNoteUses } from "./note-uses.js";
 import {
   CITE_NEEDS_SESSION_MESSAGE,
   MEMORY_DISABLED_MESSAGE,
   RELAY_NOT_CONNECTED_MESSAGE,
   proposeOutcome,
-  splitCitedIds,
   type CiteResult,
+  type MemoryCaller,
+  type ProposeInput,
   type ProposeOutcome,
 } from "./team-memory-outcomes.js";
 
@@ -60,6 +56,8 @@ export {
   PROPOSE_UNKNOWN_MESSAGE,
   RELAY_NOT_CONNECTED_MESSAGE,
   type CiteResult,
+  type MemoryCaller,
+  type ProposeInput,
   type ProposeOutcome,
 } from "./team-memory-outcomes.js";
 
@@ -88,20 +86,6 @@ export interface TeamMemoryDeps {
   tracker?: ContextTrackerStore;
 }
 
-export interface ProposeInput {
-  title: string;
-  body: string;
-  scope: TeamMemoryScope;
-  kind?: KnowledgeKind;
-  visibility?: KnowledgeVisibility;
-}
-
-/** Who a tool call comes from. */
-export interface MemoryCaller {
-  /** Flaio session of the agent; null when the binding names none. */
-  sessionId: string | null;
-}
-
 export class TeamMemory {
   readonly store: TeamMemoryStore;
   private readonly deps: TeamMemoryDeps;
@@ -111,8 +95,7 @@ export class TeamMemory {
   private readonly proposals: PendingRequests<RelayMemoryProposeResultMsg>;
   private sender: MemorySender | null = null;
   private readonly usage: MemoryUsageReporter;
-  /** sessionId -> ids search_team_memory returned to it (citable besides the delivered set). Replaced, never changed in place. */
-  private found: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+  private readonly noteUses: SessionNoteUses;
 
   constructor(deps: TeamMemoryDeps) {
     this.deps = deps;
@@ -130,6 +113,7 @@ export class TeamMemory {
         return true;
       },
     });
+    this.noteUses = new SessionNoteUses(this.usage, deps.tracker);
   }
 
   /** The relay client hands over its send function. */
@@ -173,8 +157,7 @@ export class TeamMemory {
 
   /** The session closed: report what it used, then forget its delivered set. */
   sessionClosed(sessionId: string): void {
-    this.usage.sessionClosed(sessionId);
-    this.found = new Map([...this.found].filter(([id]) => id !== sessionId));
+    this.noteUses.sessionClosed(sessionId);
     this.store.clearSession(sessionId);
     this.deps.tracker?.getState().clearSession(sessionId);
   }
@@ -193,8 +176,7 @@ export class TeamMemory {
   /** Drop every delivered set and unsent usage (logout, memory switched off). */
   forgetAll(): void {
     this.store.clear();
-    this.usage.clear();
-    this.found = new Map();
+    this.noteUses.forgetAll();
     this.deps.tracker?.getState().clear();
   }
 
@@ -221,7 +203,7 @@ export class TeamMemory {
     const delivered = caller.sessionId ? this.store.getForSession(caller.sessionId) : undefined;
     if (delivered) {
       const local = searchEntries(delivered.entries, query, limit);
-      if (local.length > 0) return this.recordHits(caller, local);
+      if (local.length > 0) return this.noteUses.recordHits(caller.sessionId, local);
     }
     if (!this.canSend()) {
       if (delivered) return [];
@@ -242,7 +224,7 @@ export class TeamMemory {
     });
     const result = await promise;
     if (result.error !== null) throw new MemoryRequestError(`Team memory search failed: ${result.error}`);
-    return this.recordHits(caller, result.entries.slice(0, limit));
+    return this.noteUses.recordHits(caller.sessionId, result.entries.slice(0, limit));
   }
 
   /**
@@ -255,14 +237,7 @@ export class TeamMemory {
     if (!this.deps.isEnabled()) throw new MemoryRequestError(MEMORY_DISABLED_MESSAGE);
     if (!caller.sessionId) throw new MemoryRequestError(CITE_NEEDS_SESSION_MESSAGE);
     const delivered = this.store.getForSession(caller.sessionId)?.entries.map((e) => e.id) ?? [];
-    const known = new Set([...delivered, ...(this.found.get(caller.sessionId) ?? [])]);
-    const { recorded, unknown } = splitCitedIds(ids, known);
-    if (recorded.length > 0) {
-      this.usage.record(caller.sessionId, recorded, "cited", why);
-      this.deps.tracker?.getState().recordUse(caller.sessionId, recorded, "cited", { why });
-    }
-    debugLog(`cite_team_memory ${caller.sessionId}: ${recorded.length} recorded, ${unknown.length} unknown`);
-    return { recorded, unknown };
+    return this.noteUses.cite(caller.sessionId, delivered, ids, why);
   }
 
   /**
@@ -297,17 +272,6 @@ export class TeamMemory {
 
   private canSend(): boolean {
     return this.sender !== null && this.deps.isRelayConnected();
-  }
-
-  /** Search hits count as used by the calling session; returns `entries` unchanged. */
-  private recordHits(caller: MemoryCaller, entries: TeamMemoryItem[]): TeamMemoryItem[] {
-    if (!caller.sessionId || entries.length === 0) return entries;
-    const ids = entries.map((e) => e.id);
-    const found = new Set([...(this.found.get(caller.sessionId) ?? []), ...ids]);
-    this.found = new Map([...this.found, [caller.sessionId, found]]);
-    this.usage.record(caller.sessionId, ids, "search");
-    this.deps.tracker?.getState().recordUse(caller.sessionId, ids, "search", { items: entries });
-    return entries;
   }
 
   private send(msg: CliMemorySearchMsg | CliMemoryProposeMsg | CliMemoryUsageMsg): void {
