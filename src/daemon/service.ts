@@ -8,7 +8,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { FlaioCommand, RunCommand } from "./global-setup.js";
+import type { CommandResult, FlaioCommand, RunCommand } from "./global-setup.js";
 
 export const LAUNCHD_LABEL = "ai.flaio.daemon";
 export const SYSTEMD_UNIT = "flaio-daemon.service";
@@ -105,28 +105,36 @@ export interface ServiceResult {
   warnings: string[];
 }
 
+/** A warning for a failed service command; none when it succeeded. */
+export function commandFailure(label: string, result: CommandResult): string[] {
+  return result.code === 0 ? [] : [`${label} failed: ${(result.stderr || result.stdout).trim()}`];
+}
+
+async function startLaunchdService(ctx: ServiceContext, filePath: string): Promise<string[]> {
+  await fs.writeFile(filePath, launchdPlist(ctx), { mode: 0o644 });
+  const domain = `gui/${ctx.uid}`;
+  // Reload: bootout fails when it is not loaded yet, which is fine.
+  await ctx.run("launchctl", ["bootout", `${domain}/${LAUNCHD_LABEL}`]).catch(() => null);
+  const bootstrap = await ctx.run("launchctl", ["bootstrap", domain, filePath]);
+  return commandFailure("launchctl bootstrap", bootstrap);
+}
+
+async function startSystemdService(ctx: ServiceContext, filePath: string): Promise<string[]> {
+  await fs.writeFile(filePath, systemdUnit(ctx), { mode: 0o644 });
+  const reload = await ctx.run("systemctl", ["--user", "daemon-reload"]);
+  const enable = await ctx.run("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT]);
+  if (enable.code === 0) await ctx.run("systemctl", ["--user", "restart", SYSTEMD_UNIT]).catch(() => null);
+  return [...commandFailure("systemctl daemon-reload", reload), ...commandFailure("systemctl enable", enable)];
+}
+
 /** Write the service file and (re)start the service. */
 export async function installService(ctx: ServiceContext, platform = servicePlatform()): Promise<ServiceResult> {
   const filePath = serviceFilePath(platform, ctx.home);
-  const warnings: string[] = [];
   if (!filePath) return { platform, filePath, warnings: [`No user service manager supported on ${os.platform()}: run \`flaio daemon\` yourself.`] };
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.mkdir(path.dirname(daemonLogPath(ctx.home)), { recursive: true });
-  if (platform === "launchd") {
-    await fs.writeFile(filePath, launchdPlist(ctx), { mode: 0o644 });
-    const domain = `gui/${ctx.uid}`;
-    // Reload: bootout fails when it is not loaded yet, which is fine.
-    await ctx.run("launchctl", ["bootout", `${domain}/${LAUNCHD_LABEL}`]).catch(() => null);
-    const r = await ctx.run("launchctl", ["bootstrap", domain, filePath]);
-    if (r.code !== 0) warnings.push(`launchctl bootstrap failed: ${(r.stderr || r.stdout).trim()}`);
-  } else {
-    await fs.writeFile(filePath, systemdUnit(ctx), { mode: 0o644 });
-    const reload = await ctx.run("systemctl", ["--user", "daemon-reload"]);
-    if (reload.code !== 0) warnings.push(`systemctl daemon-reload failed: ${(reload.stderr || reload.stdout).trim()}`);
-    const enable = await ctx.run("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT]);
-    if (enable.code !== 0) warnings.push(`systemctl enable failed: ${(enable.stderr || enable.stdout).trim()}`);
-    else await ctx.run("systemctl", ["--user", "restart", SYSTEMD_UNIT]).catch(() => null);
-  }
+  const warnings =
+    platform === "launchd" ? await startLaunchdService(ctx, filePath) : await startSystemdService(ctx, filePath);
   return { platform, filePath, warnings };
 }
 
