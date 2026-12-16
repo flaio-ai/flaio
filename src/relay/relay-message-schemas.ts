@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { KNOWLEDGE_KINDS, KNOWLEDGE_VISIBILITIES, PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LAYERS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
-import { LIVE_SESSION_LIMITS } from "../contracts/live-sessions.js";
+import { RelayAnswerAttentionSchema, RelaySessionRegisterRefusedSchema } from "./relay-message-schemas-live.js";
+
+export { AttentionAnswerSchema } from "./relay-message-schemas-live.js";
 
 // ---------------------------------------------------------------------------
 // Zod schemas for runtime validation of Relay → CLI messages.
@@ -145,12 +147,6 @@ const RelayRequestGitInfoSchema = z.object({
 const RelayListDriversSchema = z.object({
   type: z.literal("relay_list_drivers"),
   viewerId: z.string(),
-});
-
-const RelaySessionRegisterRefusedSchema = z.object({
-  type: z.literal("relay_session_register_refused"),
-  sessionId: z.string(),
-  reason: z.literal("session_id_in_use"),
 });
 
 const RelayRepoDetectedSchema = z.object({
@@ -418,22 +414,6 @@ const RelayMemoryProposeResultSchema = z.object({
   proposalId: z.string().nullable(),
   error: z.string().nullable(),
   status: z.enum(["active", "pending"]).nullable().optional(),
-});
-
-/** An answer from the web. Option and text values are capped like the relay caps them. */
-export const AttentionAnswerSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("allow") }),
-  z.object({ type: z.literal("deny"), reason: z.string().max(LIVE_SESSION_LIMITS.text).optional() }),
-  z.object({ type: z.literal("option"), option: z.string().min(1).max(LIVE_SESSION_LIMITS.option) }),
-  z.object({ type: z.literal("text"), text: z.string().min(1).max(LIVE_SESSION_LIMITS.text) }),
-]);
-
-const RelayAnswerAttentionSchema = z.object({
-  type: z.literal("relay_answer_attention"),
-  sessionId: z.string().min(1).max(LIVE_SESSION_LIMITS.id),
-  requestId: z.string().min(1).max(LIVE_SESSION_LIMITS.id),
-  answer: AttentionAnswerSchema,
-  answeredBy: z.object({ uid: z.string(), name: z.string().nullable() }),
 });
 
 export const RelayToCliMsgSchema = z.discriminatedUnion("type", [
