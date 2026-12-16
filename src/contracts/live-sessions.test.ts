@@ -211,3 +211,29 @@ describe("sanitizeObservedSessionInfo", () => {
     expect(sanitizeObservedSessionInfo("abc")).toBeNull();
   });
 });
+
+describe("first-per-key de-duplication and caps", () => {
+  it("counts the attention cap over unique valid items, keeping the first of each requestId", () => {
+    const items = [
+      { kind: "bad" },
+      ...Array.from({ length: 12 }, (_, i) => ({ ...question, requestId: `r${i % 11}`, text: `t${i}` })),
+    ];
+    const list = sanitizeSessionAttentionList(items);
+    expect(list).toHaveLength(LIVE_SESSION_LIMITS.attentionPerSession);
+    expect(list[0]).toMatchObject({ requestId: "r0", text: "t0" });
+  });
+
+  it("keeps the first resolution per requestId and skips one with a bad reason without blocking a later good one", () => {
+    expect(
+      sanitizeAttentionResolutions([
+        { requestId: "r1", reason: "nope", at: 1 },
+        { requestId: "r1", reason: "superseded", at: 2 },
+        { requestId: "r1", reason: "session_ended", at: 3 },
+      ]),
+    ).toEqual([{ requestId: "r1", reason: "superseded", at: 2 }]);
+  });
+
+  it("returns empty progress for an empty plan", () => {
+    expect(planProgress({ steps: [], updatedAt: 1 })).toEqual({ pending: 0, running: 0, blocked: 0, done: 0, failed: 0, total: 0 });
+  });
+});

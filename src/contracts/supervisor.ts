@@ -390,34 +390,37 @@ export function mergeSessionContextUses(
   existing: readonly SessionContextUse[],
   incoming: readonly SessionContextUse[],
 ): SessionContextUse[] {
-  const out = [...existing];
-  const seen = new Set(existing.map((u) => `${u.how}\u0000${u.id}`));
-  for (const use of incoming) {
-    if (out.length >= SESSION_CONTEXT_LIMITS.used) break;
-    const key = `${use.how}\u0000${use.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(use);
-  }
-  return out;
+  const existingKeys = new Set(existing.map(sessionContextUseKey));
+  const unseen = incoming.filter((use) => !existingKeys.has(sessionContextUseKey(use)));
+  const room = Math.max(0, SESSION_CONTEXT_LIMITS.used - existing.length);
+  return [...existing, ...firstUsePerKey(unseen).slice(0, room)];
+}
+
+function sessionContextUseKey(use: SessionContextUse): string {
+  return `${use.how}\u0000${use.id}`;
+}
+
+/** The uses in order, keeping only the first one for each (id, how). */
+function firstUsePerKey(uses: readonly SessionContextUse[]): SessionContextUse[] {
+  const firstIndexByKey = new Map(uses.map((use, index) => [sessionContextUseKey(use), index] as const).reverse());
+  return uses.filter((use, index) => firstIndexByKey.get(sessionContextUseKey(use)) === index);
 }
 
 /** Keep only well-formed uses from an untrusted list (bad items dropped, `why` capped). */
 export function sanitizeSessionContextUses(input: unknown): SessionContextUse[] {
   if (!Array.isArray(input)) return [];
-  const out: SessionContextUse[] = [];
-  for (const raw of input.slice(0, SESSION_CONTEXT_LIMITS.idsPerMessage)) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const r = raw as Record<string, unknown>;
-    if (typeof r.id !== "string" || r.id.length === 0 || r.id.length > 128) continue;
-    if (r.how !== "cited" && r.how !== "search") continue;
-    if (typeof r.at !== "number" || !Number.isFinite(r.at) || r.at < 0) continue;
-    const use: SessionContextUse = { id: r.id, how: r.how, at: r.at };
-    if (typeof r.why === "string") {
-      const why = r.why.trim().slice(0, SESSION_CONTEXT_LIMITS.why);
-      if (why.length > 0) use.why = why;
-    }
-    out.push(use);
-  }
-  return out;
+  return input
+    .slice(0, SESSION_CONTEXT_LIMITS.idsPerMessage)
+    .map(sanitizeSessionContextUse)
+    .filter((use): use is SessionContextUse => use !== null);
+}
+
+function sanitizeSessionContextUse(raw: unknown): SessionContextUse | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || r.id.length === 0 || r.id.length > 128) return null;
+  if (r.how !== "cited" && r.how !== "search") return null;
+  if (typeof r.at !== "number" || !Number.isFinite(r.at) || r.at < 0) return null;
+  const why = typeof r.why === "string" ? r.why.trim().slice(0, SESSION_CONTEXT_LIMITS.why) : "";
+  return { id: r.id, how: r.how, at: r.at, ...(why.length > 0 ? { why } : {}) };
 }

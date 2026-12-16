@@ -99,18 +99,20 @@ export interface AttentionResolution {
 /** Resolutions from an untrusted message: valid items only, one per requestId, capped. */
 export function sanitizeAttentionResolutions(input: unknown): AttentionResolution[] {
   if (!Array.isArray(input)) return [];
-  const out: AttentionResolution[] = [];
-  const seen = new Set<string>();
-  for (const raw of input.slice(0, LIVE_SESSION_LIMITS.attentionPerSession * 2)) {
-    if (!isRecord(raw)) continue;
-    const requestId = boundedId(raw.requestId, LIVE_SESSION_LIMITS.id);
-    const at = epochMs(raw.at);
-    if (requestId === undefined || at === undefined || seen.has(requestId)) continue;
-    if (!oneOf(ATTENTION_RESOLUTION_REASONS, raw.reason)) continue;
-    seen.add(requestId);
-    out.push({ requestId, reason: raw.reason, at });
-  }
-  return out;
+  const valid = input
+    .slice(0, LIVE_SESSION_LIMITS.attentionPerSession * 2)
+    .map(sanitizeAttentionResolution)
+    .filter((item): item is AttentionResolution => item !== null);
+  return firstPerKey(valid, (item) => item.requestId);
+}
+
+function sanitizeAttentionResolution(raw: unknown): AttentionResolution | null {
+  if (!isRecord(raw)) return null;
+  const requestId = boundedId(raw.requestId, LIVE_SESSION_LIMITS.id);
+  const at = epochMs(raw.at);
+  if (requestId === undefined || at === undefined) return null;
+  if (!oneOf(ATTENTION_RESOLUTION_REASONS, raw.reason)) return null;
+  return { requestId, reason: raw.reason, at };
 }
 
 /**
@@ -145,13 +147,13 @@ export function sanitizeObservedSessionInfo(input: unknown): ObservedSessionInfo
   if (!isRecord(input)) return null;
   const claudeSessionId = boundedId(input.claudeSessionId, LIVE_SESSION_LIMITS.id);
   if (claudeSessionId === undefined) return null;
-  const out: ObservedSessionInfo = { claudeSessionId };
-  if (typeof input.claudePid === "number" && Number.isInteger(input.claudePid) && input.claudePid > 0) {
-    out.claudePid = input.claudePid;
-  }
+  const claudePid = positiveInteger(input.claudePid);
   const entrypoint = boundedId(input.entrypoint, OBSERVED_ENTRYPOINT_MAX);
-  if (entrypoint !== undefined) out.entrypoint = entrypoint;
-  return out;
+  return {
+    claudeSessionId,
+    ...(claudePid !== undefined ? { claudePid } : {}),
+    ...(entrypoint !== undefined ? { entrypoint } : {}),
+  };
 }
 
 // ---- Orchestrator plan -------------------------------------------------------
@@ -179,9 +181,8 @@ export interface OrchestratorPlan {
 
 /** Counts per status, for progress bars ("3/5 done"). */
 export function planProgress(plan: OrchestratorPlan): Record<OrchestratorPlanStepStatus, number> & { total: number } {
-  const counts = { pending: 0, running: 0, blocked: 0, done: 0, failed: 0, total: plan.steps.length };
-  for (const step of plan.steps) counts[step.status] += 1;
-  return counts;
+  const empty = { pending: 0, running: 0, blocked: 0, done: 0, failed: 0, total: plan.steps.length };
+  return plan.steps.reduce((counts, step) => ({ ...counts, [step.status]: counts[step.status] + 1 }), empty);
 }
 
 // ---- Observed sessions: read-only conversation view ----------------------------
@@ -233,6 +234,16 @@ function oneOf<T extends string>(list: readonly T[], value: unknown): value is T
   return typeof value === "string" && (list as readonly string[]).includes(value);
 }
 
+function positiveInteger(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+/** The items in order, keeping only the first item for each key. */
+function firstPerKey<T>(items: readonly T[], keyOf: (item: T) => string): T[] {
+  const firstIndexByKey = new Map(items.map((item, index) => [keyOf(item), index] as const).reverse());
+  return items.filter((item, index) => firstIndexByKey.get(keyOf(item)) === index);
+}
+
 /** One attention item from an untrusted message, or null. Long text is cut, never rejected. */
 export function sanitizeSessionAttention(input: unknown): SessionAttention | null {
   if (!isRecord(input)) return null;
@@ -241,32 +252,31 @@ export function sanitizeSessionAttention(input: unknown): SessionAttention | nul
   const createdAt = epochMs(input.createdAt);
   const text = cappedText(input.text, LIVE_SESSION_LIMITS.text);
   if (requestId === undefined || createdAt === undefined || text === undefined) return null;
-  const out: SessionAttention = { kind: input.kind, text, requestId, createdAt };
-  if (Array.isArray(input.options)) {
-    const options = input.options
-      .map((o) => cappedText(o, LIVE_SESSION_LIMITS.option))
-      .filter((o): o is string => o !== undefined)
-      .slice(0, LIVE_SESSION_LIMITS.options);
-    if (options.length > 0) out.options = options;
-  }
+  const options = attentionOptions(input.options);
   const toolName = boundedId(input.toolName, LIVE_SESSION_LIMITS.toolName);
-  if (toolName !== undefined) out.toolName = toolName;
-  return out;
+  return {
+    kind: input.kind,
+    text,
+    requestId,
+    createdAt,
+    ...(options.length > 0 ? { options } : {}),
+    ...(toolName !== undefined ? { toolName } : {}),
+  };
+}
+
+function attentionOptions(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((o) => cappedText(o, LIVE_SESSION_LIMITS.option))
+    .filter((o): o is string => o !== undefined)
+    .slice(0, LIVE_SESSION_LIMITS.options);
 }
 
 /** The open attention set of a session: valid items only, one per requestId, capped. */
 export function sanitizeSessionAttentionList(input: unknown): SessionAttention[] {
   if (!Array.isArray(input)) return [];
-  const out: SessionAttention[] = [];
-  const seen = new Set<string>();
-  for (const raw of input) {
-    if (out.length >= LIVE_SESSION_LIMITS.attentionPerSession) break;
-    const item = sanitizeSessionAttention(raw);
-    if (item === null || seen.has(item.requestId)) continue;
-    seen.add(item.requestId);
-    out.push(item);
-  }
-  return out;
+  const valid = input.map(sanitizeSessionAttention).filter((item): item is SessionAttention => item !== null);
+  return firstPerKey(valid, (item) => item.requestId).slice(0, LIVE_SESSION_LIMITS.attentionPerSession);
 }
 
 /**
@@ -307,43 +317,48 @@ export function sanitizeOrchestratorPlan(input: unknown, orchestratorSessionId?:
   if (!isRecord(input) || !Array.isArray(input.steps)) return null;
   const updatedAt = epochMs(input.updatedAt);
   if (updatedAt === undefined) return null;
-  const steps: OrchestratorPlanStep[] = [];
-  const seen = new Set<string>();
-  for (const raw of input.steps) {
-    if (steps.length >= LIVE_SESSION_LIMITS.planSteps) break;
-    if (!isRecord(raw)) continue;
-    const id = boundedId(raw.id, LIVE_SESSION_LIMITS.id);
-    const title = cappedText(raw.title, LIVE_SESSION_LIMITS.stepTitle);
-    if (id === undefined || title === undefined || seen.has(id)) continue;
-    if (!oneOf(ORCHESTRATOR_PLAN_STEP_STATUSES, raw.status)) continue;
-    const step: OrchestratorPlanStep = { id, title, status: raw.status };
-    const child = boundedId(raw.childSessionId, LIVE_SESSION_LIMITS.id);
-    if (child !== undefined && child !== orchestratorSessionId) step.childSessionId = child;
-    if (typeof raw.prNumber === "number" && Number.isInteger(raw.prNumber) && raw.prNumber > 0) {
-      step.prNumber = raw.prNumber;
-    }
-    seen.add(id);
-    steps.push(step);
-  }
+  const valid = input.steps
+    .map((raw) => sanitizePlanStep(raw, orchestratorSessionId))
+    .filter((step): step is OrchestratorPlanStep => step !== null);
+  const steps = firstPerKey(valid, (step) => step.id).slice(0, LIVE_SESSION_LIMITS.planSteps);
   return { steps, updatedAt };
+}
+
+function sanitizePlanStep(raw: unknown, orchestratorSessionId: string | undefined): OrchestratorPlanStep | null {
+  if (!isRecord(raw)) return null;
+  const id = boundedId(raw.id, LIVE_SESSION_LIMITS.id);
+  const title = cappedText(raw.title, LIVE_SESSION_LIMITS.stepTitle);
+  if (id === undefined || title === undefined) return null;
+  if (!oneOf(ORCHESTRATOR_PLAN_STEP_STATUSES, raw.status)) return null;
+  const child = boundedId(raw.childSessionId, LIVE_SESSION_LIMITS.id);
+  const childSessionId = child !== orchestratorSessionId ? child : undefined;
+  const prNumber = positiveInteger(raw.prNumber);
+  return {
+    id,
+    title,
+    status: raw.status,
+    ...(childSessionId !== undefined ? { childSessionId } : {}),
+    ...(prNumber !== undefined ? { prNumber } : {}),
+  };
 }
 
 /** Transcript events from an untrusted message: valid ones only, text capped, at most one batch. */
 export function sanitizeObservedTranscriptEvents(input: unknown): ObservedTranscriptEvent[] {
   if (!Array.isArray(input)) return [];
-  const out: ObservedTranscriptEvent[] = [];
-  for (const raw of input.slice(0, LIVE_SESSION_LIMITS.transcriptEventsPerMessage)) {
-    if (!isRecord(raw) || !oneOf(OBSERVED_TRANSCRIPT_ROLES, raw.role)) continue;
-    const id = boundedId(raw.id, LIVE_SESSION_LIMITS.id);
-    const at = epochMs(raw.at);
-    const text = cappedText(raw.text, LIVE_SESSION_LIMITS.transcriptText);
-    if (id === undefined || at === undefined || text === undefined) continue;
-    const event: ObservedTranscriptEvent = { id, role: raw.role, text, at };
-    const toolName = boundedId(raw.toolName, LIVE_SESSION_LIMITS.toolName);
-    if (toolName !== undefined) event.toolName = toolName;
-    out.push(event);
-  }
-  return out;
+  return input
+    .slice(0, LIVE_SESSION_LIMITS.transcriptEventsPerMessage)
+    .map(sanitizeObservedTranscriptEvent)
+    .filter((event): event is ObservedTranscriptEvent => event !== null);
+}
+
+function sanitizeObservedTranscriptEvent(raw: unknown): ObservedTranscriptEvent | null {
+  if (!isRecord(raw) || !oneOf(OBSERVED_TRANSCRIPT_ROLES, raw.role)) return null;
+  const id = boundedId(raw.id, LIVE_SESSION_LIMITS.id);
+  const at = epochMs(raw.at);
+  const text = cappedText(raw.text, LIVE_SESSION_LIMITS.transcriptText);
+  if (id === undefined || at === undefined || text === undefined) return null;
+  const toolName = boundedId(raw.toolName, LIVE_SESSION_LIMITS.toolName);
+  return { id, role: raw.role, text, at, ...(toolName !== undefined ? { toolName } : {}) };
 }
 
 /** Display name of a session owner, trimmed and capped; null when there is none. */

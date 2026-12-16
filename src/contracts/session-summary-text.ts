@@ -32,7 +32,6 @@ export function isSessionSummaryTextOrigin(value: unknown): value is SessionSumm
 }
 
 // Control characters except newline and tab; tabs become spaces below.
-// eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]/g;
 // Leading list markers the agent may add ("- ", "* ", "1. ").
 const LIST_MARKER = /^(?:[-*•–]|\d{1,2}[.)])(?:\s+|$)/;
