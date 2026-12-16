@@ -34,11 +34,13 @@ export function stepTitleFrom(text: string | undefined): string | null {
 /** Record the title of the step a session runs (start_session, from its prompt). */
 export function recordPlanStepTitle(sessionId: string, prompt: string | undefined): void {
   const title = stepTitleFrom(prompt);
+  // eslint-disable-next-line functional/immutable-data -- module registry of step titles: edge state, written only here
   if (title) stepTitles.set(sessionId, title);
 }
 
 /** Test helper. */
 export function _clearPlanStepTitles(): void {
+  // eslint-disable-next-line functional/immutable-data -- module registry of step titles: edge state, cleared only here
   stepTitles.clear();
 }
 
@@ -71,14 +73,44 @@ export interface PlanTrackerDeps {
   now?: () => number;
 }
 
-interface StepRecord {
-  step: OrchestratorPlanStep;
+const isFinished = (step: OrchestratorPlanStep): boolean => step.status === "done" || step.status === "failed";
+
+/** A step whose session was closed keeps its last outcome; one closed mid-run counts as done. It no longer names a session. */
+export function closedStep(step: OrchestratorPlanStep): OrchestratorPlanStep {
+  const { childSessionId: _closed, ...rest } = step;
+  return isFinished(step) ? rest : { ...rest, status: "done" };
+}
+
+/**
+ * The steps after a recompute: known steps keep their place (updated from
+ * their live session, or closed when it is gone), new live steps follow in
+ * the order given.
+ */
+export function mergePlanSteps(
+  previous: readonly OrchestratorPlanStep[],
+  live: readonly OrchestratorPlanStep[],
+): OrchestratorPlanStep[] {
+  const liveById = new Map(live.map((step) => [step.id, step] as const));
+  const previousIds = new Set(previous.map((step) => step.id));
+  const known = previous.map((step) => liveById.get(step.id) ?? closedStep(step));
+  const added = live.filter((step) => !previousIds.has(step.id));
+  // Through a Map: a repeated id keeps its first place and its last value.
+  return [...new Map([...known, ...added].map((step) => [step.id, step] as const)).values()];
+}
+
+/** At most `max` steps: the oldest finished steps go first, then the oldest of the rest. */
+export function trimPlanSteps(steps: readonly OrchestratorPlanStep[], max: number): OrchestratorPlanStep[] {
+  if (steps.length <= max) return [...steps];
+  const excess = steps.length - max;
+  const droppedFinished = new Set(steps.filter(isFinished).slice(0, excess));
+  const rest = steps.filter((step) => !droppedFinished.has(step));
+  return rest.slice(Math.max(0, rest.length - max));
 }
 
 export class PlanTracker {
   private orchestratorId: string | null = null;
-  /** Steps in the order the orchestrator started them (Map keeps insertion order). */
-  private steps = new Map<string, StepRecord>();
+  /** Steps in the order the orchestrator started them. */
+  private steps: readonly OrchestratorPlanStep[] = [];
   private lastKey = "";
   private lastPlan: OrchestratorPlan | null = null;
   private readonly now: () => number;
@@ -113,32 +145,20 @@ export class PlanTracker {
     if (orchestratorId !== this.orchestratorId) {
       // A new (or no) orchestrator session starts with an empty plan.
       this.orchestratorId = orchestratorId;
-      this.steps = new Map();
+      this.steps = [];
       this.lastKey = "";
       this.lastPlan = null;
     }
     if (!orchestratorId) return;
 
-    const live = new Set<string>();
-    for (const session of this.deps.listSessions()) {
-      if (session.parentSessionId !== orchestratorId || session.id === orchestratorId) continue;
-      live.add(session.id);
-      const status = stepStatusFor(session, this.deps.openAttention(session.id));
-      const title = stepTitles.get(session.id) ?? stepTitleFrom(session.displayName) ?? session.driverName;
-      this.steps.set(session.id, { step: { id: session.id, title, status, childSessionId: session.id } });
-    }
-    // A step whose session was closed keeps its last outcome; one closed mid-run counts as done.
-    for (const [id, record] of this.steps) {
-      if (live.has(id)) continue;
-      if (record.step.status !== "done" && record.step.status !== "failed") {
-        record.step = { ...record.step, status: "done" };
-      }
-      delete record.step.childSessionId;
-    }
-    this.trim();
-    if (this.steps.size === 0) return;
+    const live = this.deps
+      .listSessions()
+      .filter((session) => session.parentSessionId === orchestratorId && session.id !== orchestratorId)
+      .map((session) => this.liveStep(session));
+    this.steps = trimPlanSteps(mergePlanSteps(this.steps, live), LIVE_SESSION_LIMITS.planSteps);
+    if (this.steps.length === 0) return;
 
-    const steps = [...this.steps.values()].map((r) => ({ ...r.step }));
+    const steps = this.steps.map((step) => ({ ...step }));
     const key = JSON.stringify(steps);
     if (key === this.lastKey) return;
     this.lastKey = key;
@@ -146,17 +166,10 @@ export class PlanTracker {
     this.deps.emit(orchestratorId, this.lastPlan);
   }
 
-  /** Keep at most the step limit, dropping the oldest finished steps first. */
-  private trim(): void {
-    const max = LIVE_SESSION_LIMITS.planSteps;
-    if (this.steps.size <= max) return;
-    for (const [id, record] of this.steps) {
-      if (this.steps.size <= max) break;
-      if (record.step.status === "done" || record.step.status === "failed") this.steps.delete(id);
-    }
-    for (const id of this.steps.keys()) {
-      if (this.steps.size <= max) break;
-      this.steps.delete(id);
-    }
+  /** The step of a live session the orchestrator started. */
+  private liveStep(session: PlanSession): OrchestratorPlanStep {
+    const status = stepStatusFor(session, this.deps.openAttention(session.id));
+    const title = stepTitles.get(session.id) ?? stepTitleFrom(session.displayName) ?? session.driverName;
+    return { id: session.id, title, status, childSessionId: session.id };
   }
 }
