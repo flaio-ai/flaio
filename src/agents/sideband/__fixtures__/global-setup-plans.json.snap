@@ -1,0 +1,1454 @@
+{
+  "desired": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh UserPromptSubmit",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh PreToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh PostToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh PostToolUseFailure",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh Notification",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh SubagentStart",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh SubagentStop",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "TaskCompleted": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh TaskCompleted",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh PreCompact",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh SessionEnd",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh StopFailure",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh SessionStart",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs session-start",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/h/.config/flaio/hooks/relay-hook.sh Stop",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs await-reply",
+            "timeout": 3600,
+            "async": true,
+            "asyncRewake": true
+          }
+        ]
+      }
+    ]
+  },
+  "desiredSpaced": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" UserPromptSubmit",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" PreToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" PostToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" PostToolUseFailure",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" PermissionDenied",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" Notification",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" SubagentStart",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" SubagentStop",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "TaskCompleted": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" TaskCompleted",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" PreCompact",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" SessionEnd",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" StopFailure",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" SessionStart",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" session-start",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" PermissionRequest",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" permission",
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/a b/relay-hook.sh\" Stop",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" await-reply",
+            "timeout": 3600,
+            "async": true,
+            "asyncRewake": true
+          }
+        ]
+      }
+    ]
+  },
+  "setupEmpty": {
+    "next": {
+      "hooks": {
+        "UserPromptSubmit": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh UserPromptSubmit",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PreToolUse": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PreToolUse",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PostToolUse",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PostToolUseFailure": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PostToolUseFailure",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PermissionDenied": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "Notification": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh Notification",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SubagentStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SubagentStart",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SubagentStop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SubagentStop",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "TaskCompleted": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh TaskCompleted",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PreCompact": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PreCompact",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SessionEnd",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "StopFailure": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh StopFailure",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SessionStart",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs session-start",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PermissionRequest": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
+                "timeout": 600
+              }
+            ]
+          }
+        ],
+        "Stop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh Stop",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs await-reply",
+                "timeout": 3600,
+                "async": true,
+                "asyncRewake": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "changes": [
+      "Notification: add /h/.config/flaio/hooks/relay-hook.sh Notification",
+      "PermissionDenied: add /h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
+      "PermissionRequest: add /h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
+      "PermissionRequest: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
+      "PostToolUse: add /h/.config/flaio/hooks/relay-hook.sh PostToolUse",
+      "PostToolUseFailure: add /h/.config/flaio/hooks/relay-hook.sh PostToolUseFailure",
+      "PreCompact: add /h/.config/flaio/hooks/relay-hook.sh PreCompact",
+      "PreToolUse: add /h/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "SessionEnd: add /h/.config/flaio/hooks/relay-hook.sh SessionEnd",
+      "SessionStart: add /h/.config/flaio/hooks/relay-hook.sh SessionStart",
+      "SessionStart: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs session-start",
+      "Stop: add /h/.config/flaio/hooks/relay-hook.sh Stop",
+      "Stop: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs await-reply",
+      "StopFailure: add /h/.config/flaio/hooks/relay-hook.sh StopFailure",
+      "SubagentStart: add /h/.config/flaio/hooks/relay-hook.sh SubagentStart",
+      "SubagentStop: add /h/.config/flaio/hooks/relay-hook.sh SubagentStop",
+      "TaskCompleted: add /h/.config/flaio/hooks/relay-hook.sh TaskCompleted",
+      "UserPromptSubmit: add /h/.config/flaio/hooks/relay-hook.sh UserPromptSubmit"
+    ]
+  },
+  "setupMixed": {
+    "next": {
+      "model": "opus",
+      "hooks": {
+        "Notification": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "osascript -e 'display notification'"
+              }
+            ]
+          },
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh Notification",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PreToolUse": [
+          {
+            "type": "command",
+            "command": "/Users/u/bin/flat-user-hook.sh"
+          },
+          "not-an-entry",
+          {
+            "matcher": "Bash",
+            "note": "no hooks array"
+          },
+          {
+            "matcher": "Bash",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/Users/u/bin/my-guard.sh"
+              }
+            ]
+          },
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PreToolUse",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "CustomEvent": "not-an-array",
+        "UserPromptSubmit": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh UserPromptSubmit",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PostToolUse",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PostToolUseFailure": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PostToolUseFailure",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PermissionDenied": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SubagentStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SubagentStart",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SubagentStop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SubagentStop",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "TaskCompleted": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh TaskCompleted",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PreCompact": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PreCompact",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SessionEnd",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "StopFailure": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh StopFailure",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SessionStart",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs session-start",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PermissionRequest": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
+                "timeout": 600
+              }
+            ]
+          }
+        ],
+        "Stop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh Stop",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs await-reply",
+                "timeout": 3600,
+                "async": true,
+                "asyncRewake": true
+              }
+            ]
+          }
+        ]
+      },
+      "statusLine": {
+        "type": "command",
+        "command": "/x/relay-statusline.sh"
+      }
+    },
+    "changes": [
+      "Notification: remove npx tsx /Users/u/code-relay/src/hooks/notification-hook.ts",
+      "Notification: add /h/.config/flaio/hooks/relay-hook.sh Notification",
+      "PermissionDenied: add /h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
+      "PermissionRequest: add /h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
+      "PermissionRequest: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
+      "PostToolUse: add /h/.config/flaio/hooks/relay-hook.sh PostToolUse",
+      "PostToolUseFailure: add /h/.config/flaio/hooks/relay-hook.sh PostToolUseFailure",
+      "PreCompact: add /h/.config/flaio/hooks/relay-hook.sh PreCompact",
+      "PreToolUse: remove /Users/u/.config/flaio/hooks/relay-hook.sh",
+      "PreToolUse: remove /Users/u/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "PreToolUse: remove /Users/u/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "PreToolUse: remove /Users/u/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "PreToolUse: add /h/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "SessionEnd: add /h/.config/flaio/hooks/relay-hook.sh SessionEnd",
+      "SessionStart: add /h/.config/flaio/hooks/relay-hook.sh SessionStart",
+      "SessionStart: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs session-start",
+      "Stop: remove /Users/u/.config/code-relay/hooks/relay-hook.sh",
+      "Stop: add /h/.config/flaio/hooks/relay-hook.sh Stop",
+      "Stop: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs await-reply",
+      "StopFailure: add /h/.config/flaio/hooks/relay-hook.sh StopFailure",
+      "SubagentStart: add /h/.config/flaio/hooks/relay-hook.sh SubagentStart",
+      "SubagentStop: add /h/.config/flaio/hooks/relay-hook.sh SubagentStop",
+      "TaskCompleted: add /h/.config/flaio/hooks/relay-hook.sh TaskCompleted",
+      "UserPromptSubmit: add /h/.config/flaio/hooks/relay-hook.sh UserPromptSubmit"
+    ]
+  },
+  "setupTwice": {
+    "next": {
+      "model": "opus",
+      "hooks": {
+        "Notification": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "osascript -e 'display notification'"
+              }
+            ]
+          },
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh Notification",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PreToolUse": [
+          {
+            "type": "command",
+            "command": "/Users/u/bin/flat-user-hook.sh"
+          },
+          "not-an-entry",
+          {
+            "matcher": "Bash",
+            "note": "no hooks array"
+          },
+          {
+            "matcher": "Bash",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/Users/u/bin/my-guard.sh"
+              }
+            ]
+          },
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PreToolUse",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "CustomEvent": "not-an-array",
+        "UserPromptSubmit": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh UserPromptSubmit",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PostToolUse",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PostToolUseFailure": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PostToolUseFailure",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PermissionDenied": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SubagentStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SubagentStart",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SubagentStop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SubagentStop",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "TaskCompleted": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh TaskCompleted",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PreCompact": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PreCompact",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SessionEnd",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "StopFailure": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh StopFailure",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh SessionStart",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs session-start",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PermissionRequest": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
+                "timeout": 600
+              }
+            ]
+          }
+        ],
+        "Stop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/h/.config/flaio/hooks/relay-hook.sh Stop",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs await-reply",
+                "timeout": 3600,
+                "async": true,
+                "asyncRewake": true
+              }
+            ]
+          }
+        ]
+      },
+      "statusLine": {
+        "type": "command",
+        "command": "/x/relay-statusline.sh"
+      }
+    },
+    "changes": []
+  },
+  "setupSpaced": {
+    "next": {
+      "model": "opus",
+      "hooks": {
+        "Notification": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "osascript -e 'display notification'"
+              }
+            ]
+          },
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" Notification",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PreToolUse": [
+          {
+            "type": "command",
+            "command": "/Users/u/bin/flat-user-hook.sh"
+          },
+          "not-an-entry",
+          {
+            "matcher": "Bash",
+            "note": "no hooks array"
+          },
+          {
+            "matcher": "Bash",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/Users/u/bin/my-guard.sh"
+              }
+            ]
+          },
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" PreToolUse",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "CustomEvent": "not-an-array",
+        "UserPromptSubmit": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" UserPromptSubmit",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" PostToolUse",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PostToolUseFailure": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" PostToolUseFailure",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PermissionDenied": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" PermissionDenied",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SubagentStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" SubagentStart",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SubagentStop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" SubagentStop",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "TaskCompleted": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" TaskCompleted",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PreCompact": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" PreCompact",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" SessionEnd",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "StopFailure": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" StopFailure",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" SessionStart",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "\"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" session-start",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "PermissionRequest": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" PermissionRequest",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "\"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" permission",
+                "timeout": 600
+              }
+            ]
+          }
+        ],
+        "Stop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/Users/a b/relay-hook.sh\" Stop",
+                "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "\"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" await-reply",
+                "timeout": 3600,
+                "async": true,
+                "asyncRewake": true
+              }
+            ]
+          }
+        ]
+      },
+      "statusLine": {
+        "type": "command",
+        "command": "/x/relay-statusline.sh"
+      }
+    },
+    "changes": [
+      "Notification: remove /h/.config/flaio/hooks/relay-hook.sh Notification",
+      "Notification: add \"/Users/a b/relay-hook.sh\" Notification",
+      "PermissionDenied: remove /h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
+      "PermissionDenied: add \"/Users/a b/relay-hook.sh\" PermissionDenied",
+      "PermissionRequest: remove /h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
+      "PermissionRequest: remove /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
+      "PermissionRequest: add \"/Users/a b/relay-hook.sh\" PermissionRequest",
+      "PermissionRequest: add \"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" permission",
+      "PostToolUse: remove /h/.config/flaio/hooks/relay-hook.sh PostToolUse",
+      "PostToolUse: add \"/Users/a b/relay-hook.sh\" PostToolUse",
+      "PostToolUseFailure: remove /h/.config/flaio/hooks/relay-hook.sh PostToolUseFailure",
+      "PostToolUseFailure: add \"/Users/a b/relay-hook.sh\" PostToolUseFailure",
+      "PreCompact: remove /h/.config/flaio/hooks/relay-hook.sh PreCompact",
+      "PreCompact: add \"/Users/a b/relay-hook.sh\" PreCompact",
+      "PreToolUse: remove /h/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "PreToolUse: add \"/Users/a b/relay-hook.sh\" PreToolUse",
+      "SessionEnd: remove /h/.config/flaio/hooks/relay-hook.sh SessionEnd",
+      "SessionEnd: add \"/Users/a b/relay-hook.sh\" SessionEnd",
+      "SessionStart: remove /h/.config/flaio/hooks/relay-hook.sh SessionStart",
+      "SessionStart: remove /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs session-start",
+      "SessionStart: add \"/Users/a b/relay-hook.sh\" SessionStart",
+      "SessionStart: add \"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" session-start",
+      "Stop: remove /h/.config/flaio/hooks/relay-hook.sh Stop",
+      "Stop: remove /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs await-reply",
+      "Stop: add \"/Users/a b/relay-hook.sh\" Stop",
+      "Stop: add \"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" await-reply",
+      "StopFailure: remove /h/.config/flaio/hooks/relay-hook.sh StopFailure",
+      "StopFailure: add \"/Users/a b/relay-hook.sh\" StopFailure",
+      "SubagentStart: remove /h/.config/flaio/hooks/relay-hook.sh SubagentStart",
+      "SubagentStart: add \"/Users/a b/relay-hook.sh\" SubagentStart",
+      "SubagentStop: remove /h/.config/flaio/hooks/relay-hook.sh SubagentStop",
+      "SubagentStop: add \"/Users/a b/relay-hook.sh\" SubagentStop",
+      "TaskCompleted: remove /h/.config/flaio/hooks/relay-hook.sh TaskCompleted",
+      "TaskCompleted: add \"/Users/a b/relay-hook.sh\" TaskCompleted",
+      "UserPromptSubmit: remove /h/.config/flaio/hooks/relay-hook.sh UserPromptSubmit",
+      "UserPromptSubmit: add \"/Users/a b/relay-hook.sh\" UserPromptSubmit"
+    ]
+  },
+  "uninstallMixed": {
+    "next": {
+      "model": "opus",
+      "hooks": {
+        "Notification": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "osascript -e 'display notification'"
+              }
+            ]
+          }
+        ],
+        "PreToolUse": [
+          {
+            "type": "command",
+            "command": "/Users/u/bin/flat-user-hook.sh"
+          },
+          "not-an-entry",
+          {
+            "matcher": "Bash",
+            "note": "no hooks array"
+          },
+          {
+            "matcher": "Bash",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/Users/u/bin/my-guard.sh"
+              }
+            ]
+          }
+        ],
+        "CustomEvent": "not-an-array"
+      },
+      "statusLine": {
+        "type": "command",
+        "command": "/x/relay-statusline.sh"
+      }
+    },
+    "changes": [
+      "Notification: remove npx tsx /Users/u/code-relay/src/hooks/notification-hook.ts",
+      "PreToolUse: remove /Users/u/.config/flaio/hooks/relay-hook.sh",
+      "PreToolUse: remove /Users/u/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "PreToolUse: remove /Users/u/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "PreToolUse: remove /Users/u/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "Stop: remove /Users/u/.config/code-relay/hooks/relay-hook.sh"
+    ]
+  },
+  "uninstallInstalled": {
+    "next": {
+      "model": "opus",
+      "hooks": {
+        "Notification": [
+          {
+            "matcher": "",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "osascript -e 'display notification'"
+              }
+            ]
+          }
+        ],
+        "PreToolUse": [
+          {
+            "type": "command",
+            "command": "/Users/u/bin/flat-user-hook.sh"
+          },
+          "not-an-entry",
+          {
+            "matcher": "Bash",
+            "note": "no hooks array"
+          },
+          {
+            "matcher": "Bash",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/Users/u/bin/my-guard.sh"
+              }
+            ]
+          }
+        ],
+        "CustomEvent": "not-an-array"
+      },
+      "statusLine": {
+        "type": "command",
+        "command": "/x/relay-statusline.sh"
+      }
+    },
+    "changes": [
+      "Notification: remove /h/.config/flaio/hooks/relay-hook.sh Notification",
+      "PermissionDenied: remove /h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
+      "PermissionRequest: remove /h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
+      "PermissionRequest: remove /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
+      "PostToolUse: remove /h/.config/flaio/hooks/relay-hook.sh PostToolUse",
+      "PostToolUseFailure: remove /h/.config/flaio/hooks/relay-hook.sh PostToolUseFailure",
+      "PreCompact: remove /h/.config/flaio/hooks/relay-hook.sh PreCompact",
+      "PreToolUse: remove /h/.config/flaio/hooks/relay-hook.sh PreToolUse",
+      "SessionEnd: remove /h/.config/flaio/hooks/relay-hook.sh SessionEnd",
+      "SessionStart: remove /h/.config/flaio/hooks/relay-hook.sh SessionStart",
+      "SessionStart: remove /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs session-start",
+      "Stop: remove /h/.config/flaio/hooks/relay-hook.sh Stop",
+      "Stop: remove /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs await-reply",
+      "StopFailure: remove /h/.config/flaio/hooks/relay-hook.sh StopFailure",
+      "SubagentStart: remove /h/.config/flaio/hooks/relay-hook.sh SubagentStart",
+      "SubagentStop: remove /h/.config/flaio/hooks/relay-hook.sh SubagentStop",
+      "TaskCompleted: remove /h/.config/flaio/hooks/relay-hook.sh TaskCompleted",
+      "UserPromptSubmit: remove /h/.config/flaio/hooks/relay-hook.sh UserPromptSubmit"
+    ]
+  },
+  "uninstallEmpty": {
+    "next": {},
+    "changes": []
+  }
+}

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Support both new and legacy env var names
+dir="${FLAIO_SIDEBAND_DIR:-$CODE_RELAY_SIDEBAND_DIR}"
+[ -z "$dir" ] && exit 0
+input=$(cat)
+printf '%s' "$input" > "$dir/metadata.json"
