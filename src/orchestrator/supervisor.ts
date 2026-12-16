@@ -43,12 +43,12 @@ export function orchestratorWorkspaceDir(): string {
 
 /**
  * Tools the orchestrator may call without a permission prompt: the session
- * tools of this module and search_team_memory, which only reads approved
- * notes. Not pre-approved, so they ask the user like anything else the agent
+ * tools of this module, search_team_memory, which only reads approved
+ * notes, and cite_team_memory, which only records notes the session used. Not pre-approved, so they ask the user like anything else the agent
  * does: handoff_session (it ends one session and starts another) and
  * propose_memory (it sends agent-written text to the platform).
  */
-const PRE_APPROVED_TOOLS: readonly FlaioMcpToolName[] = [...ORCHESTRATOR_TOOLS_2A, "search_team_memory"];
+const PRE_APPROVED_TOOLS: readonly FlaioMcpToolName[] = [...ORCHESTRATOR_TOOLS_2A, "search_team_memory", "cite_team_memory"];
 
 export function isPreApprovedTool(tool: FlaioMcpToolName): boolean {
   return PRE_APPROVED_TOOLS.includes(tool);

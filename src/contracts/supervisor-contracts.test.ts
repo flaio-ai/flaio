@@ -56,7 +56,7 @@ describe("orchestrator, team memory and handoff tool contracts", () => {
       "start_session",
       "stop_session",
     ]);
-    expect(sorted(FLAIO_MCP_MEMORY_TOOLS)).toEqual(["propose_memory", "search_team_memory"]);
+    expect(sorted(FLAIO_MCP_MEMORY_TOOLS)).toEqual(["cite_team_memory", "propose_memory", "search_team_memory"]);
     expect(sorted(Object.keys(FLAIO_MCP_TOOLS))).toEqual(
       sorted([...FLAIO_MCP_CORE_TOOLS, ...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS]),
     );

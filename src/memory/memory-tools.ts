@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// Handlers of the team memory MCP tools (search_team_memory, propose_memory).
+// Handlers of the team memory MCP tools (search_team_memory, propose_memory,
+// cite_team_memory).
 // Registered through src/mcp/tool-registry.ts when the Flaio CLI starts; the
 // tools are part of the ticket, orchestrator and session toolsets.
 // ---------------------------------------------------------------------------
@@ -23,31 +24,42 @@ function callerOf(ctx: ToolContext, deps: MemoryToolDeps): MemoryCaller {
   return { sessionId };
 }
 
-/** Attach both handlers. Returns a function that detaches them. */
+/** Attach the handlers. Returns a function that detaches them. */
 export function registerMemoryToolHandlers(memory: TeamMemory, deps: MemoryToolDeps): () => void {
   const availability = deps.isEnabled ? { isAvailable: deps.isEnabled } : {};
-  const detachSearch = registerToolHandler(
-    "search_team_memory",
-    async (ctx, input) => ({
-      entries: await memory.search(callerOf(ctx, deps), input.query, input.limit),
-    }),
-    availability,
-  );
-  let detachPropose: () => void;
+  const detached: Array<() => void> = [];
+  const detachAll = () => {
+    for (const detach of detached.splice(0).reverse()) detach();
+  };
   try {
-    detachPropose = registerToolHandler(
-      "propose_memory",
-      async (ctx, input) => ({
-        proposalId: await memory.propose(callerOf(ctx, deps), { title: input.title, body: input.body, scope: input.scope }),
-      }),
-      availability,
+    detached.push(
+      registerToolHandler(
+        "search_team_memory",
+        async (ctx, input) => ({
+          entries: await memory.search(callerOf(ctx, deps), input.query, input.limit),
+        }),
+        availability,
+      ),
+    );
+    detached.push(
+      registerToolHandler(
+        "propose_memory",
+        async (ctx, input) => ({
+          proposalId: await memory.propose(callerOf(ctx, deps), { title: input.title, body: input.body, scope: input.scope }),
+        }),
+        availability,
+      ),
+    );
+    detached.push(
+      registerToolHandler(
+        "cite_team_memory",
+        async (ctx, input) => memory.cite(callerOf(ctx, deps), input.ids, input.why),
+        availability,
+      ),
     );
   } catch (err) {
-    detachSearch();
+    detachAll();
     throw err;
   }
-  return () => {
-    detachSearch();
-    detachPropose();
-  };
+  return detachAll;
 }

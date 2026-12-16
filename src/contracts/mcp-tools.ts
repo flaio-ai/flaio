@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { z } from "zod";
-import { TEAM_MEMORY_LIMITS } from "./supervisor.js";
+import { SESSION_CONTEXT_LIMITS, TEAM_MEMORY_LIMITS } from "./supervisor.js";
 
 export const FLAIO_MCP_SERVER_NAME = "flaio";
 
@@ -239,6 +239,24 @@ export const ProposeMemoryInput = z.object({
 /** Id of the pending proposal (a TeamMemoryEntry with status "pending"). */
 export const ProposeMemoryOutput = z.object({ proposalId: z.string() });
 
+/**
+ * cite_team_memory: the agent says which notes changed what it did, and why.
+ * Recorded on the session's context (SessionContextRecord.used, how "cited")
+ * through cli_memory_usage; teammates see it next to the session.
+ */
+export const CiteTeamMemoryInput = z.object({
+  /** Ids of notes this session was given or found with search_team_memory. */
+  ids: z.array(z.string().min(1).max(128)).min(1).max(SESSION_CONTEXT_LIMITS.idsPerMessage),
+  /** One sentence: what the notes changed in your work. */
+  why: z.string().trim().min(1).max(SESSION_CONTEXT_LIMITS.why),
+});
+export const CiteTeamMemoryOutput = z.object({
+  /** Ids recorded as cited by this session. */
+  recorded: z.array(z.string()),
+  /** Ids this session was never given and never found: not recorded. */
+  unknown: z.array(z.string()),
+});
+
 /** Tool name -> input/output schema. The MCP server registers these (filtered by toolset). */
 export const FLAIO_MCP_TOOLS = {
   get_ticket_context: { input: GetTicketContextInput, output: GetTicketContextOutput },
@@ -262,6 +280,7 @@ export const FLAIO_MCP_TOOLS = {
   // Team memory
   search_team_memory: { input: SearchTeamMemoryInput, output: SearchTeamMemoryOutput },
   propose_memory: { input: ProposeMemoryInput, output: ProposeMemoryOutput },
+  cite_team_memory: { input: CiteTeamMemoryInput, output: CiteTeamMemoryOutput },
 } as const;
 
 export type FlaioMcpToolName = keyof typeof FLAIO_MCP_TOOLS;
@@ -303,6 +322,7 @@ export const FLAIO_MCP_ORCHESTRATOR_TOOLS = [
 export const FLAIO_MCP_MEMORY_TOOLS = [
   "search_team_memory",
   "propose_memory",
+  "cite_team_memory",
 ] as const satisfies readonly FlaioMcpExtensionToolName[];
 
 /** @deprecated submit_review is registered in FLAIO_MCP_TOOLS; kept for imports of the Wave 0 name. */

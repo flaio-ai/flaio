@@ -10,9 +10,12 @@
 //   - the Flaio MCP tools of the ticket loop (get_ticket_context …
 //     complete_phase). Other tools of the ticket toolset are not pre-allowed
 //     here: they keep the agent's normal permission prompt, with one
-//     exception: search_team_memory, when this Flaio offers it to the agent.
-//     It only reads notes a human approved. propose_memory sends agent-written
-//     text to the platform and stays on the normal prompt;
+//     exceptions: search_team_memory and cite_team_memory, when this Flaio
+//     offers them to the agent. Search only reads notes a human approved; a
+//     citation records ids of notes the session already has plus one capped
+//     sentence, visible to the same workspace members who can watch the
+//     session. propose_memory sends agent-written text that other agents
+//     will read and stays on the normal prompt;
 //   - read / search tools (Flaio's own state and credential stores stay denied);
 //   - git commands that only read, and for code-changing jobs `git add` /
 //     `git commit`.
@@ -49,10 +52,12 @@ const GIT_COMMIT_COMMANDS = ["add", "commit"];
 const GIT_PUSH_DENY = ["Bash(git push:*)"];
 
 /**
- * Tools of the ticket toolset from outside the ticket loop that only read, so
- * a ticket agent may call them without a prompt, when it is offered them.
+ * Tools of the ticket toolset from outside the ticket loop that a ticket
+ * agent may call without a prompt, when it is offered them: they only read
+ * (search_team_memory) or only record what the session used
+ * (cite_team_memory; a prompt per citation would mean no citations).
  */
-export const TICKET_READ_ONLY_EXTENSION_TOOLS: readonly FlaioMcpToolName[] = ["search_team_memory"];
+export const TICKET_READ_ONLY_EXTENSION_TOOLS: readonly FlaioMcpToolName[] = ["search_team_memory", "cite_team_memory"];
 
 function bashRule(command: string): string {
   return `Bash(git ${command}:*)`;

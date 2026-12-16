@@ -205,6 +205,7 @@ describe("orchestrator tools over the MCP bridge with a session-bound token", ()
     // This build: the session tools, handoff (src/handoff) and team memory (src/memory).
     expect(offeredTools("orchestrator").sort()).toEqual(
       [
+        "cite_team_memory",
         "handoff_session",
         "list_sessions",
         "notify_user",

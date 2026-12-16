@@ -131,7 +131,8 @@ export async function handleToolCall<N extends FlaioMcpToolName>(
     case "notify_user":
     case "handoff_session":
     case "search_team_memory":
-    case "propose_memory": {
+    case "propose_memory":
+    case "cite_team_memory": {
       const input = parseInput(name, rawInput);
       const handler = getToolHandler(name);
       if (!handler) throw new ToolNotImplementedError(name);

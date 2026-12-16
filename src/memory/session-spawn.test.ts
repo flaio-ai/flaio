@@ -131,7 +131,7 @@ describe("team memory at session spawn", () => {
     expect(resolveMcpSession(env.FLAIO_MCP_TOKEN)).toMatchObject({ ticketId: null, sessionId: "s1", toolset: "session", worktreePath: CWD });
 
     const settings = JSON.parse(fs.readFileSync(extras.settingsPath, "utf-8"));
-    expect(settings).toEqual({ permissions: { allow: ["mcp__flaio__search_team_memory"], deny: [] } });
+    expect(settings).toEqual({ permissions: { allow: ["mcp__flaio__search_team_memory", "mcp__flaio__cite_team_memory"], deny: [] } });
     expect(MEMORY_AUTO_ALLOWED_TOOLS).not.toContain("mcp__flaio__propose_memory");
 
     // No entries are known for a first session: the prompt only points at the tools.

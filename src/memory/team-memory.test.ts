@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TEAM_MEMORY_LIMITS, type TeamMemoryItem } from "../contracts/supervisor.js";
-import type { CliMemoryProposeMsg, CliMemorySearchMsg, RelayTeamMemoryMsg } from "../relay/relay-protocol.js";
+import type { CliMemoryProposeMsg, CliMemorySearchMsg, CliMemoryUsageMsg, RelayTeamMemoryMsg } from "../relay/relay-protocol.js";
 import { MemoryRequestError } from "./pending-requests.js";
-import { MEMORY_DISABLED_MESSAGE, MEMORY_REQUEST_TIMEOUT_MS, RELAY_NOT_CONNECTED_MESSAGE, TeamMemory } from "./team-memory.js";
+import {
+  CITE_NEEDS_SESSION_MESSAGE,
+  MEMORY_DISABLED_MESSAGE,
+  MEMORY_REQUEST_TIMEOUT_MS,
+  RELAY_NOT_CONNECTED_MESSAGE,
+  TeamMemory,
+} from "./team-memory.js";
+import { USAGE_FLUSH_DELAY_MS } from "./usage-reporter.js";
 
 function item(id: string, title: string, body = ""): TeamMemoryItem {
   return { id, title, body, scope: "repo", updatedAt: 1 };
@@ -19,7 +26,7 @@ function setup(opts: { enabled?: boolean; connected?: boolean; sender?: boolean 
     ["s2", "/work/web"],
   ]);
   const detected = new Map<string, string>();
-  const sent: Array<CliMemorySearchMsg | CliMemoryProposeMsg> = [];
+  const sent: Array<CliMemorySearchMsg | CliMemoryProposeMsg | CliMemoryUsageMsg> = [];
   let n = 0;
   const memory = new TeamMemory({
     isEnabled: () => state.enabled,
@@ -260,5 +267,92 @@ describe("propose", () => {
     const outcome = expect(pending).rejects.toThrow(/did not confirm the memory proposal within 15 s; it may or may not have been recorded/);
     await vi.advanceTimersByTimeAsync(MEMORY_REQUEST_TIMEOUT_MS);
     await outcome;
+  });
+});
+
+describe("usage tracking", () => {
+  const usageMsgs = (sent: Array<{ type: string }>) => sent.filter((m): m is CliMemoryUsageMsg => m.type === "cli_memory_usage");
+
+  it("reports hits answered from the delivered set, batched after the delay", async () => {
+    const { memory, sent } = setup();
+    memory.handleTeamMemory(memoryMsg("s1", [item("a", "Deploy steps"), item("b", "Deploy rollback")]));
+    await memory.search({ sessionId: "s1" }, "deploy", 5);
+    await memory.search({ sessionId: "s1" }, "deploy", 5);
+    expect(usageMsgs(sent)).toEqual([]);
+    vi.advanceTimersByTime(USAGE_FLUSH_DELAY_MS);
+    expect(usageMsgs(sent)).toEqual([
+      { type: "cli_memory_usage", sessionId: "s1", uses: [{ id: "a", how: "search", at: 42 }, { id: "b", how: "search", at: 42 }] },
+    ]);
+  });
+
+  it("reports hits the relay answered", async () => {
+    const { memory, sent } = setup();
+    const pending = memory.search({ sessionId: "s1" }, "billing", 5);
+    memory.handleSearchResult({ type: "relay_memory_search_result", requestId: "req1", entries: [item("r", "Billing")], error: null });
+    await pending;
+    vi.advanceTimersByTime(USAGE_FLUSH_DELAY_MS);
+    expect(usageMsgs(sent)[0]?.uses).toEqual([{ id: "r", how: "search", at: 42 }]);
+  });
+
+  it("does not report searches without a session, or with no hits", async () => {
+    const { memory, sent } = setup();
+    memory.handleTeamMemory(memoryMsg("s1", [item("a", "Deploy")]));
+    const pending = memory.search({ sessionId: null }, "deploy", 5);
+    memory.handleSearchResult({ type: "relay_memory_search_result", requestId: "req1", entries: [item("a", "Deploy")], error: null });
+    await pending;
+    const empty = memory.search({ sessionId: "s1" }, "nothing", 5);
+    memory.handleSearchResult({ type: "relay_memory_search_result", requestId: "req2", entries: [], error: null });
+    await empty;
+    vi.advanceTimersByTime(USAGE_FLUSH_DELAY_MS);
+    expect(usageMsgs(sent)).toEqual([]);
+  });
+
+  it("cites delivered notes and notes found by search, never unknown ids", async () => {
+    const { memory, sent } = setup();
+    memory.handleTeamMemory(memoryMsg("s1", [item("a", "A")]));
+    const pending = memory.search({ sessionId: "s1" }, "billing", 5);
+    memory.handleSearchResult({ type: "relay_memory_search_result", requestId: "req1", entries: [item("f", "Billing")], error: null });
+    await pending;
+    expect(memory.cite({ sessionId: "s1" }, ["a", "f", "x", "a"], "Followed both notes")).toEqual({ recorded: ["a", "f"], unknown: ["x"] });
+    // Another session never got "a".
+    expect(memory.cite({ sessionId: "s2" }, ["a"], "why")).toEqual({ recorded: [], unknown: ["a"] });
+    vi.advanceTimersByTime(USAGE_FLUSH_DELAY_MS);
+    const cited = usageMsgs(sent).flatMap((m) => m.uses).filter((u) => u.how === "cited");
+    expect(cited).toEqual([
+      { id: "a", how: "cited", at: 42, why: "Followed both notes" },
+      { id: "f", how: "cited", at: 42, why: "Followed both notes" },
+    ]);
+    expect(usageMsgs(sent).every((m) => m.sessionId === "s1")).toBe(true);
+  });
+
+  it("refuses to cite without a session or while memory is off", () => {
+    expect(() => setup().memory.cite({ sessionId: null }, ["a"], "why")).toThrow(CITE_NEEDS_SESSION_MESSAGE);
+    expect(() => setup({ enabled: false }).memory.cite({ sessionId: "s1" }, ["a"], "why")).toThrow(MEMORY_DISABLED_MESSAGE);
+  });
+
+  it("keeps uses while the relay is away and sends them when it reconnects", () => {
+    const { memory, sent, state } = setup({ connected: false });
+    memory.handleTeamMemory(memoryMsg("s1", [item("a", "A")]));
+    memory.cite({ sessionId: "s1" }, ["a"], "why");
+    vi.advanceTimersByTime(USAGE_FLUSH_DELAY_MS);
+    expect(usageMsgs(sent)).toEqual([]);
+    expect(memory.pendingUsage("s1")).toBe(1);
+    state.connected = true;
+    memory.relayConnected();
+    expect(usageMsgs(sent)).toHaveLength(1);
+  });
+
+  it("sends a closing session's uses at once, and logout drops unsent ones", () => {
+    const { memory, sent, state } = setup();
+    memory.handleTeamMemory(memoryMsg("s1", [item("a", "A")]));
+    memory.cite({ sessionId: "s1" }, ["a"], "why");
+    memory.sessionClosed("s1");
+    expect(usageMsgs(sent)).toHaveLength(1);
+
+    state.connected = false;
+    memory.handleTeamMemory(memoryMsg("s2", [item("b", "B")]));
+    memory.cite({ sessionId: "s2" }, ["b"], "why");
+    memory.forgetAll();
+    expect(memory.pendingUsage()).toBe(0);
   });
 });

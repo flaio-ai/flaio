@@ -42,11 +42,16 @@ import type { TeamMemoryStore } from "./memory-store.js";
 const debugLog = makeDebugLog("memory");
 
 /**
- * Search only reads approved notes, so the agent may call it without a
- * permission prompt. propose_memory sends agent-written text to the platform
- * and keeps the agent's normal permission flow.
+ * Search only reads approved notes and a citation only records which notes
+ * the session acted on (ids it already has, one capped sentence), so the
+ * agent may call them without a permission prompt. propose_memory sends
+ * agent-written text that other agents will read and keeps the agent's
+ * normal permission flow.
  */
-export const MEMORY_AUTO_ALLOWED_TOOLS = [`mcp__${FLAIO_MCP_SERVER_NAME}__search_team_memory`];
+export const MEMORY_AUTO_ALLOWED_TOOLS = [
+  `mcp__${FLAIO_MCP_SERVER_NAME}__search_team_memory`,
+  `mcp__${FLAIO_MCP_SERVER_NAME}__cite_team_memory`,
+];
 
 export type MemorySkipReason =
   /** config memory.enabled is false */
