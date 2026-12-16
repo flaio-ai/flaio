@@ -23,9 +23,21 @@
 // through the `claude mcp` CLI (that file also holds Claude's account state).
 // ---------------------------------------------------------------------------
 
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
+import type { ClaudeSettings } from "./global-setup-io.js";
+
+export {
+  backupFile,
+  backupPath,
+  claudePaths,
+  currentFlaioCommand,
+  isUserMcpRegistered,
+  MCP_SERVER_NAME,
+  readSettingsFile,
+  registerUserMcp,
+  unregisterUserMcp,
+  writeSettingsFile,
+} from "./global-setup-io.js";
+export type { ClaudePaths, ClaudeSettings, CommandResult, FlaioCommand, RunCommand } from "./global-setup-io.js";
 
 /** Hook events handled by relay-hook.sh alone (observational, sync, short timeout). */
 export const OBSERVED_HOOK_EVENTS = [
@@ -54,7 +66,6 @@ export const HOOK_TIMEOUTS = {
   awaitReply: 3600,
 } as const;
 
-export const MCP_SERVER_NAME = "flaio";
 
 export interface HookCommand {
   type: "command";
@@ -69,30 +80,12 @@ export interface HookEntry {
   hooks: HookCommand[];
 }
 
-export type ClaudeSettings = Record<string, unknown>;
 
 export interface SetupScripts {
   hookPath: string;
   rpcPath: string;
   /** Node binary that runs relay-hook-rpc.mjs. */
   nodePath: string;
-}
-
-// ---- Paths ---------------------------------------------------------------------------
-
-export interface ClaudePaths {
-  settingsPath: string;
-  /** The user-scope MCP config (read only here; changed through `claude mcp`). */
-  userConfigPath: string;
-}
-
-export function claudePaths(env: NodeJS.ProcessEnv = process.env): ClaudePaths {
-  const home = env.HOME || os.homedir();
-  const configDir = env.CLAUDE_CONFIG_DIR?.trim();
-  if (configDir) {
-    return { settingsPath: path.join(configDir, "settings.json"), userConfigPath: path.join(configDir, ".claude.json") };
-  }
-  return { settingsPath: path.join(home, ".claude", "settings.json"), userConfigPath: path.join(home, ".claude.json") };
 }
 
 // ---- Recognising Flaio's hooks ---------------------------------------------------------
@@ -299,96 +292,4 @@ export function planGlobalUninstall(settings: ClaudeSettings): SettingsPlan {
   const { next, removed } = withoutFlaioHooks(settings);
   if (sameJson(settings, next)) return { next: settings, changes: [] };
   return { next, changes: summarize(removed, {}) };
-}
-
-// ---- Files ---------------------------------------------------------------------------------------
-
-/** Read settings. Missing file: {}. Unparseable: throws (never overwrite a file we cannot read). */
-/** File text; null when the file does not exist. Other read errors are thrown. */
-function readTextIfExists(filePath: string): Promise<string | null> {
-  return fs.readFile(filePath, "utf-8").catch((err: unknown) => {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw err;
-  });
-}
-
-export async function readSettingsFile(filePath: string): Promise<ClaudeSettings> {
-  const text = await readTextIfExists(filePath);
-  if (text === null || !text.trim()) return {};
-  const parsed: unknown = JSON.parse(text);
-  if (!isRecord(parsed)) throw new Error(`${filePath} is not a JSON object`);
-  return parsed;
-}
-
-export function backupPath(filePath: string, now: Date): string {
-  const stamp = now.toISOString().replace(/[:.]/g, "-");
-  return `${filePath}.flaio-backup-${stamp}`;
-}
-
-/** Copy the file to a timestamped backup (when it exists). Returns the backup path or null. */
-export async function backupFile(filePath: string, now: Date): Promise<string | null> {
-  const target = backupPath(filePath, now);
-  try {
-    await fs.copyFile(filePath, target, fs.constants.COPYFILE_EXCL);
-    return target;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw err;
-  }
-}
-
-/** Write JSON atomically (temp file + rename), keeping the file's mode. */
-export async function writeSettingsFile(filePath: string, settings: ClaudeSettings): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  // A new file gets 0600.
-  const mode = await fs
-    .stat(filePath)
-    .then((stat) => stat.mode & 0o777)
-    .catch(() => 0o600);
-  const tmp = `${filePath}.flaio-tmp-${process.pid}`;
-  await fs.writeFile(tmp, JSON.stringify(settings, null, 2) + "\n", { mode });
-  await fs.rename(tmp, filePath);
-}
-
-// ---- MCP -------------------------------------------------------------------------------------------
-
-export interface CommandResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
-export type RunCommand = (cmd: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<CommandResult>;
-
-export interface FlaioCommand {
-  command: string;
-  args: string[];
-}
-
-/** How to start this flaio again from a hook, MCP config or service (absolute paths when built). */
-export function currentFlaioCommand(argv: readonly string[] = process.argv, execPath = process.execPath): FlaioCommand {
-  const entry = argv[1];
-  if (entry && /\.(c|m)?js$/.test(entry)) return { command: execPath, args: [path.resolve(entry)] };
-  return { command: "flaio", args: [] };
-}
-
-/** Register the user-scope flaio MCP server: remove (ignoring "not found"), then add the exact entry. */
-export async function registerUserMcp(run: RunCommand, flaio: FlaioCommand): Promise<CommandResult> {
-  await run("claude", ["mcp", "remove", "--scope", "user", MCP_SERVER_NAME]).catch(() => null);
-  const json = JSON.stringify({ type: "stdio", command: flaio.command, args: [...flaio.args, "mcp"] });
-  return run("claude", ["mcp", "add-json", "--scope", "user", MCP_SERVER_NAME, json]);
-}
-
-export async function unregisterUserMcp(run: RunCommand): Promise<CommandResult> {
-  return run("claude", ["mcp", "remove", "--scope", "user", MCP_SERVER_NAME]);
-}
-
-/** The user-scope flaio MCP server exists (read only). */
-export async function isUserMcpRegistered(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
-  try {
-    const parsed: unknown = JSON.parse(await fs.readFile(claudePaths(env).userConfigPath, "utf-8"));
-    return isRecord(parsed) && isRecord(parsed.mcpServers) && MCP_SERVER_NAME in parsed.mcpServers;
-  } catch {
-    return false;
-  }
 }
