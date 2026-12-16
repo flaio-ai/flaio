@@ -14,7 +14,7 @@ import { settingsStore } from "../store/settings-store.js";
 import { ObservedSessions, type GitRemoteInfo } from "./observed-sessions.js";
 import { DaemonRelayConnection } from "./relay-connection.js";
 import { DaemonSocketServer } from "./socket-server.js";
-import { buildObservedSummary, loadSummarizer } from "./summary.js";
+import { buildObservedSummary, defaultSummarizer } from "./summary.js";
 import { readTranscriptFrom } from "./transcript.js";
 import { isUserMcpRegistered } from "./global-setup.js";
 
@@ -61,7 +61,6 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
   if (!settingsStore.getState().loaded) settingsStore.getState().load();
   const socketPath = opts.socketPath ?? process.env.FLAIO_DAEMON_SOCKET ?? defaultDaemonSocketPath();
   const toolsAvailable = await isUserMcpRegistered().catch(() => false);
-  const summarizerPromise = loadSummarizer();
 
   // eslint-disable-next-line prefer-const -- assigned after `sessions`, which needs it
   let relay: DaemonRelayConnection;
@@ -76,7 +75,7 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
     log,
     onSessionEnded: (ended) => {
       void (async () => {
-        const msg = await buildObservedSummary(ended, await summarizerPromise);
+        const msg = await buildObservedSummary(ended, defaultSummarizer);
         if (msg && !relay.send(msg)) log(`summary for ${ended.sessionId} dropped: relay not connected`);
       })().catch((err: unknown) => log(`summary failed: ${err instanceof Error ? err.message : String(err)}`));
     },

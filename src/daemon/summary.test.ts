@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { EndedObservedSession } from "./observed-sessions.js";
-import { buildObservedSummary, loadSummarizer, type Summarizer } from "./summary.js";
+import { buildObservedSummary, defaultSummarizer, type Summarizer } from "./summary.js";
 
 const ended = (over: Partial<EndedObservedSession> = {}): EndedObservedSession => ({
   sessionId: "obs-1",
@@ -21,7 +21,7 @@ function summarizer(worthy = true): Summarizer & { calls: unknown[] } {
     calls,
     summarizeFromTranscript: vi.fn(async (input) => {
       calls.push(input);
-      return { text: "Fixed the login bug.", origin: "agent" as const, prUrl: "https://github.com/acme/app/pull/3" };
+      return { text: "Fixed the login bug.", origin: "agent" as const, fallbackReason: null, prUrl: "https://github.com/acme/app/pull/3" };
     }),
     isSummaryWorthy: () => worthy,
     countCommitsSince: async () => 1,
@@ -56,8 +56,8 @@ describe("buildObservedSummary", () => {
     expect(await buildObservedSummary(ended(), s)).toBeNull();
   });
 
-  it("loads K3's module only when this build has a compatible one", async () => {
-    const loaded = await loadSummarizer();
-    expect(loaded === null || typeof loaded.summarizeFromTranscript === "function").toBe(true);
+  it("uses K3's summariser by default", () => {
+    expect(defaultSummarizer.isSummaryWorthy({ startedAt: 0, endedAt: 60_000, commitCount: 0 })).toBe(false);
+    expect(defaultSummarizer.isSummaryWorthy({ startedAt: 0, endedAt: 60_000, commitCount: 1 })).toBe(true);
   });
 });

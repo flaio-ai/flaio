@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DaemonToHookMsg, HookToDaemonMsg } from "./protocol.js";
 import type { HookConnection } from "./socket-server.js";
-import { ObservedSessions, SESSION_START_NOTES_WAIT_MS, readSummariesEnabled, type EndedObservedSession } from "./observed-sessions.js";
+import { MAX_OBSERVED_SESSIONS, ObservedSessions, PIDLESS_IDLE_MS, SESSION_START_NOTES_WAIT_MS, readSummariesEnabled, type EndedObservedSession } from "./observed-sessions.js";
 import { FLAIO_FRAMING } from "./session-context.js";
 import type { CliToRelayMsg, RelayToCliMsg } from "../relay/relay-protocol.js";
 import type { TranscriptChunk } from "./transcript.js";
@@ -35,7 +35,7 @@ interface Timer {
   cancelled: boolean;
 }
 
-function setup(opts: { ready?: boolean; alive?: boolean; chunk?: TranscriptChunk } = {}) {
+function setup(opts: { ready?: boolean; alive?: boolean; chunk?: TranscriptChunk; clock?: { t: number } } = {}) {
   const sent: CliToRelayMsg[] = [];
   const timers: Timer[] = [];
   const ended: EndedObservedSession[] = [];
@@ -48,7 +48,7 @@ function setup(opts: { ready?: boolean; alive?: boolean; chunk?: TranscriptChunk
       return true;
     },
     relayReady: () => opts.ready ?? true,
-    now: () => 1_000,
+    now: () => opts.clock?.t ?? 1_000,
     isAlive: () => alive,
     readTranscript,
     gitInfo: async () => ({ branch: "main", remoteUrl: "git@github.com:acme/app.git" }),
@@ -380,5 +380,32 @@ describe("ObservedSessions: transcript, liveness and end", () => {
     sent.length = 0;
     sessions.onRelayReady();
     expect(sent.map((m) => m.type)).toEqual(["cli_register_session", "cli_session_status", "cli_session_attention"]);
+  });
+});
+
+describe("bounded state", () => {
+  it("drops the least recently active session beyond MAX_OBSERVED_SESSIONS, without a summary", async () => {
+    const clock = { t: 0 };
+    const { sessions, ended } = setup({ clock });
+    for (let i = 0; i <= MAX_OBSERVED_SESSIONS; i++) {
+      clock.t = i;
+      sessions.handleHook({ ...ev("SessionStart", { session_id: `c-${i}`, cwd: `/w/${i}` }), claudePid: 10_000 + i }, new FakeConn());
+    }
+    expect(sessions.sessionIds()).toHaveLength(MAX_OBSERVED_SESSIONS);
+    await vi.waitFor(() => expect(ended).toHaveLength(1));
+    expect(ended[0]).toMatchObject({ claudeSessionId: "c-0", reason: "evicted" });
+  });
+
+  it("ends a session without a pid after a long silence (no liveness check possible)", async () => {
+    const clock = { t: 0 };
+    const { sessions, ended } = setup({ clock });
+    sessions.handleHook({ ...ev("SessionStart"), claudePid: 0 }, new FakeConn());
+    clock.t = PIDLESS_IDLE_MS - 1;
+    sessions.sweep();
+    expect(ended).toHaveLength(0);
+    clock.t = PIDLESS_IDLE_MS + 1;
+    sessions.sweep();
+    await vi.waitFor(() => expect(ended).toHaveLength(1));
+    expect(ended[0]).toMatchObject({ reason: "idle" });
   });
 });

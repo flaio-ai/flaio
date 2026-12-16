@@ -46,6 +46,12 @@ export const SESSION_START_NOTES_WAIT_MS = 2_000;
 export const TRANSCRIPT_DEBOUNCE_MS = 300;
 /** Ended session ids remembered so late events do not bring a session back. */
 const ENDED_MEMORY = 500;
+/** Most sessions observed at once; the least recently active one is dropped beyond it. */
+export const MAX_OBSERVED_SESSIONS = 200;
+/** Directories whose team notes are cached for the next SessionStart. */
+export const MAX_CACHED_NOTE_DIRS = 100;
+/** A session without a pid (no liveness check possible) ends after this long without events. */
+export const PIDLESS_IDLE_MS = 6 * 60 * 60_000;
 
 const CLAUDE_HOOKS = new Set([
   "SessionStart",
@@ -75,7 +81,8 @@ const TRANSCRIPT_EVENTS = new Set([
   "PreCompact",
 ]);
 
-export type SessionEndReason = "session_end" | "process_gone" | "shutdown";
+/** evicted: over MAX_OBSERVED_SESSIONS; idle: no pid and no events for PIDLESS_IDLE_MS. */
+export type SessionEndReason = "session_end" | "process_gone" | "shutdown" | "evicted" | "idle";
 
 export interface RepoInfo {
   orgId: string;
@@ -144,6 +151,7 @@ interface ObservedSession {
   entrypoint: string;
   parentSessionId: string | null;
   startedAt: number;
+  lastEventAt: number;
   status: ResolvedStatus | null;
   items: Map<string, OpenItem>;
   waiter: HookConnection | null;
@@ -192,6 +200,16 @@ export class ObservedSessions {
 
   constructor(private readonly deps: ObservedSessionsDeps) {
     this.timer = deps.setTimer ?? defaultTimer;
+  }
+
+  private cacheNotes(cwd: string, notes: TeamMemoryItem[], repoFullName: string | null): void {
+    this.notesByCwd.delete(cwd);
+    this.notesByCwd.set(cwd, { notes, repoFullName });
+    while (this.notesByCwd.size > MAX_CACHED_NOTE_DIRS) {
+      const oldest = this.notesByCwd.keys().next().value;
+      if (oldest === undefined) break;
+      this.notesByCwd.delete(oldest);
+    }
   }
 
   /** Flaio session ids currently observed (tests, diagnostics). */
@@ -261,7 +279,14 @@ export class ObservedSessions {
       const tp = payloadString(payload, "transcript_path");
       if (tp && !session.transcriptPath) session.transcriptPath = tp;
       if (msg.claudePid > 0 && session.claudePid === 0) session.claudePid = msg.claudePid;
+      session.lastEventAt = this.deps.now();
       return session;
+    }
+
+    if (this.sessions.size >= MAX_OBSERVED_SESSIONS) {
+      let oldest: ObservedSession | null = null;
+      for (const s of this.sessions.values()) if (!oldest || s.lastEventAt < oldest.lastEventAt) oldest = s;
+      if (oldest) this.endSession(oldest, "evicted");
     }
 
     const created: ObservedSession = {
@@ -274,6 +299,7 @@ export class ObservedSessions {
       entrypoint: msg.entrypoint,
       parentSessionId: msg.flaioParentSessionId || null,
       startedAt: this.deps.now(),
+      lastEventAt: this.deps.now(),
       status: null,
       items: new Map(),
       waiter: null,
@@ -407,7 +433,7 @@ export class ObservedSessions {
     // First session in this directory: give the relay a moment to deliver the team notes.
     const timer = this.timer(() => {
       // Remember that nothing came, so the next session here does not wait again.
-      if (!this.notesByCwd.has(session.cwd)) this.notesByCwd.set(session.cwd, { notes: [], repoFullName: null });
+      if (!this.notesByCwd.has(session.cwd)) this.cacheNotes(session.cwd, [], null);
       reply();
     }, SESSION_START_NOTES_WAIT_MS);
     session.contextWaiters.push(() => {
@@ -587,7 +613,7 @@ export class ObservedSessions {
         const session = this.sessions.get(msg.sessionId);
         if (!session) return false;
         session.notes = [...msg.entries];
-        this.notesByCwd.set(session.cwd, { notes: session.notes, repoFullName: msg.repoFullName || null });
+        this.cacheNotes(session.cwd, session.notes, msg.repoFullName || null);
         for (const w of session.contextWaiters.splice(0)) w();
         return true;
       }
@@ -772,7 +798,11 @@ export class ObservedSessions {
   /** End sessions whose claude process is gone (SessionEnd does not fire on kill). */
   sweep(): void {
     for (const session of [...this.sessions.values()]) {
-      if (session.claudePid > 0 && !this.deps.isAlive(session.claudePid)) this.endSession(session, "process_gone");
+      if (session.claudePid > 0) {
+        if (!this.deps.isAlive(session.claudePid)) this.endSession(session, "process_gone");
+      } else if (this.deps.now() - session.lastEventAt > PIDLESS_IDLE_MS && !session.waiter) {
+        this.endSession(session, "idle");
+      }
     }
   }
 
