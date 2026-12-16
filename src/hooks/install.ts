@@ -16,21 +16,23 @@ const HOOKS = [
     event: "PermissionRequest",
     script: resolve(__dirname, "hook.ts"),
     marker: "hooks/hook.ts",
-    timeout: 310000,
+    // Claude Code hook timeouts are in SECONDS. 600 is its own default for
+    // command hooks; hook.ts gives up after 300 s and falls back to the dialog.
+    timeout: 600,
     matcher: "",
   },
   {
     event: "PostToolUse",
     script: resolve(__dirname, "post-tool-hook.ts"),
     marker: "hooks/post-tool-hook.ts",
-    timeout: 15000,
+    timeout: 10,
     matcher: "",
   },
   {
     event: "Notification",
     script: resolve(__dirname, "notification-hook.ts"),
     marker: "hooks/notification-hook.ts",
-    timeout: 15000,
+    timeout: 10,
     matcher: "",
   },
 ];
@@ -94,12 +96,12 @@ export function installHooks(opts?: InstallOptions): void {
 
   // Remove legacy hooks that bypass IPC
   const legacyRemoved = removeLegacyHooks(settings);
-  if (legacyRemoved > 0) {
-    log(`  Removed ${legacyRemoved} legacy hook(s).`);
-    if (!settings.hooks) settings.hooks = {};
-  }
+  if (legacyRemoved > 0) log(`  Removed ${legacyRemoved} legacy hook(s).`);
+  // removeLegacyHooks drops an empty hooks object (always the case on a fresh install).
+  if (!settings.hooks) settings.hooks = {};
 
   let installed = 0;
+  let repaired = 0;
   for (const hook of HOOKS) {
     if (!settings.hooks[hook.event]) settings.hooks[hook.event] = [];
 
@@ -112,6 +114,16 @@ export function installHooks(opts?: InstallOptions): void {
     );
 
     if (exists) {
+      // Older releases wrote these timeouts in milliseconds (310000 s is
+      // about 86 hours): repair them in place.
+      for (const entry of settings.hooks[hook.event]) {
+        for (const h of entry.hooks ?? []) {
+          if (h.command && h.command.includes(hook.marker) && h.timeout !== hook.timeout) {
+            h.timeout = hook.timeout;
+            repaired++;
+          }
+        }
+      }
       log(`  ${hook.event} hook already installed, skipping.`);
       continue;
     }
@@ -133,6 +145,7 @@ export function installHooks(opts?: InstallOptions): void {
 
   writeSettings(settings);
 
+  if (repaired > 0) log(`  Repaired ${repaired} hook timeout(s) (seconds, not milliseconds).`);
   if (installed > 0 || legacyRemoved > 0) {
     log(`\nDone! ${installed} hook(s) installed, ${legacyRemoved} legacy hook(s) removed.`);
   } else {
