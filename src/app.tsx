@@ -7,7 +7,8 @@ import { HelpModal } from "./ui/components/help-modal.js";
 import { ActiveContextPanel } from "./ui/components/active-context-panel.js";
 import { useContextDetailOpen } from "./ui/hooks/use-session-context.js";
 import { useAppStore } from "./ui/hooks/use-app-store.js";
-import { useLiveWork } from "./ui/hooks/use-live-work.js";
+import { useAppServices } from "./ui/hooks/use-app-services.js";
+import { paneLayout } from "./ui/pane-layout.js";
 import { AdoptAgentDialog } from "./ui/components/adopt-agent-dialog.js";
 import { TeamView } from "./ui/components/team-view.js";
 import { HandoffDialog } from "./handoff/handoff-dialog.js";
@@ -16,9 +17,7 @@ import { useTerminalSize } from "./ui/hooks/use-terminal-size.js";
 import { useKeybindings } from "./ui/hooks/use-keybindings.js";
 import { useRawInput } from "./ui/hooks/use-raw-input.js";
 import { usePortalConnected } from "./ui/hooks/use-portal-connected.js";
-import { appStore, getSessionInstance, startAgentDetector, stopAgentDetector } from "./store/app-store.js";
-import { settingsStore } from "./store/settings-store.js";
-import { startConnectors, stopConnectors } from "./store/connector-store.js";
+import { appStore, getSessionInstance } from "./store/app-store.js";
 
 export function App(): React.ReactElement {
   const [showNewSession, setShowNewSession] = useState(false);
@@ -27,30 +26,13 @@ export function App(): React.ReactElement {
   const [showAdoptDialog, setShowAdoptDialog] = useState(false);
   const [showTeam, setShowTeam] = useState(false);
   const [handoffSourceId, setHandoffSourceId] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sessionStartError, setSessionStartError] = useState<string | null>(null);
   const { columns, rows: rawRows } = useTerminalSize();
   // Reserve 1 row: Ink appends a trailing newline after the last line,
   // which scrolls the alt-screen buffer and pushes the first row off-screen.
   const rows = rawRows - 1;
 
-  useEffect(() => {
-    settingsStore.getState().load();
-  }, []);
-
-  useLiveWork();
-
-  useEffect(() => {
-    startAgentDetector();
-    return () => stopAgentDetector();
-  }, []);
-
-  useEffect(() => {
-    startConnectors().catch((err) => {
-      setErrorMessage(`Connector initialization failed: ${err instanceof Error ? err.message : String(err)}`);
-    });
-    return () => { stopConnectors().catch(() => {}); };
-  }, []);
+  const errorMessage = useAppServices();
 
   const sessions = useAppStore((s) => s.sessions);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
@@ -68,13 +50,6 @@ export function App(): React.ReactElement {
   const toggleHelp = useCallback(() => setShowHelp((v) => !v), []);
   const closeHandoff = useCallback(() => setHandoffSourceId(null), []);
 
-  // Auto-dismiss the connector error banner after 5 seconds
-  useEffect(() => {
-    if (!errorMessage) return;
-    const timer = setTimeout(() => setErrorMessage(null), 5000);
-    return () => clearTimeout(timer);
-  }, [errorMessage]);
-
   useKeybindings({
     onNewSession: useCallback(() => setShowNewSession(true), []),
     onCloseSession: useCallback(() => {
@@ -89,18 +64,8 @@ export function App(): React.ReactElement {
     plainKeysTaken: showTeam,
   });
 
-  // Compute actual pane dimensions for the PTY/xterm
-  const SIDEBAR_WIDTH = 24;
-  const useTopTabs = columns < 100;
-  const showSidebar = sidebarVisible && !useTopTabs;
-  const paneWidth = (showSidebar ? columns - SIDEBAR_WIDTH : columns) - 2;
-  // statusBar(1) + mainPaneHeader(3, bordered) + topTabs(conditional 3 for bordered tabs)
-  const chromeRows = 1 + 3 + (sidebarVisible && useTopTabs ? 3 : 0);
-  const paneRows = rows - chromeRows;
-
-  // Chrome before the pane: sidebar on the left; top tabs + pane header above
-  const paneLeft = showSidebar ? SIDEBAR_WIDTH : 0;
-  const paneTop = chromeRows - 1;
+  // Actual pane dimensions for the PTY/xterm, and the chrome before it
+  const { width: paneWidth, rows: paneRows, left: paneLeft, top: paneTop } = paneLayout(columns, rows, sidebarVisible);
 
   useRawInput(
     activeInstance,
