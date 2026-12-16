@@ -325,6 +325,45 @@ program
     process.exit(code);
   });
 
+program
+  .command("setup")
+  .description("Make every Claude Code session on this machine visible in Flaio (--global), or undo it (--uninstall)")
+  .option("--global", "Install Flaio's hooks in your Claude Code user settings, the flaio MCP server and the background daemon")
+  .option("--uninstall", "Remove what --global installed (your other hooks stay)")
+  .option("-y, --yes", "Apply without asking")
+  .option("--dry-run", "Show what would change and stop")
+  .option("--no-service", "Do not install the launchd / systemd user service")
+  .option("--no-mcp", "Do not register the user-scope flaio MCP server")
+  .action(
+    async (opts: { global?: boolean; uninstall?: boolean; yes?: boolean; dryRun?: boolean; service: boolean; mcp: boolean }) => {
+      trackCliEvent("cli_command_executed", { command: opts.uninstall ? "setup --uninstall" : "setup --global" });
+      if (opts.global === opts.uninstall) {
+        process.stderr.write("Use exactly one of --global or --uninstall.\n");
+        process.exit(2);
+      }
+      const { runGlobalSetup, runGlobalUninstall, defaultSetupDeps } = await import("./daemon/setup-command.js");
+      try {
+        const setupOpts = { yes: opts.yes, dryRun: opts.dryRun, service: opts.service, mcp: opts.mcp };
+        if (opts.uninstall) await runGlobalUninstall(setupOpts, defaultSetupDeps());
+        else await runGlobalSetup(setupOpts, defaultSetupDeps());
+        process.exit(0);
+      } catch (err) {
+        process.stderr.write(`flaio setup failed: ${err instanceof Error ? err.message : String(err)}\n`);
+        process.exit(1);
+      }
+    },
+  );
+
+program
+  .command("daemon")
+  .description("Run the observed-sessions daemon (Claude Code sessions Flaio did not start); normally started by `flaio setup --global`")
+  .action(async () => {
+    const { runDaemon } = await import("./daemon/daemon.js");
+    const code = await runDaemon();
+    await shutdownAnalytics().catch(() => {});
+    process.exit(code);
+  });
+
 // ── helpers ──────────────────────────────────────────────────────────
 function ensureLoaded() {
   if (!settingsStore.getState().loaded) {

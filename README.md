@@ -43,6 +43,12 @@ All five agents run as interactive tabs. Automation support differs, and the tab
 
 Flaio scans for supported agent processes that it did not start. `Alt+A` lists them. Adopting one stops the external process and continues its most recent session in a managed tab.
 
+### Claude Code sessions Flaio did not start
+
+`flaio setup --global` makes every Claude Code session on the machine visible in Flaio, wherever it runs (a plain terminal, an IDE extension, the desktop app). It installs one Flaio hook per Claude Code event in your user settings, registers the `flaio` MCP server for your user, and starts `flaio daemon` as a launchd (macOS) or systemd (Linux) user service. It shows what it will change and asks first, writes a timestamped backup of your settings, and replaces older Flaio hooks; your own hooks stay as they are. `flaio setup --uninstall` removes it all again.
+
+These sessions appear in Flaio as "observed": status, model, cost and a read-only view of the conversation. From the web you can answer their permission prompts and questions, and a reply to a question at the end of a turn wakes the idle session. When the daemon is not running, the hooks return at once and do nothing.
+
 ### Handing a task to another agent
 
 `Alt+H` opens "Hand off to…" for the active session: pick an installed agent, a model, and whether the current session stops. Flaio asks the current agent for a handoff note (summary, done, remaining, files touched, decisions, open questions), or assembles one from the terminal, git and the ticket workspace when the agent is busy or does not answer. The new agent starts in the same directory with that note as its brief. A session that is waiting for a permission cannot be handed off.
@@ -170,6 +176,8 @@ npm start        # or: npm run dev
 | `flaio tickets get <id>`           | Show one ticket; `--json`                                                   |
 | `flaio tickets update <id>`        | Update title, description, column, plan, working directory, agent, model    |
 | `flaio setup-hooks`                | Install status hooks for Claude Code and Gemini CLI; `--check` reports only |
+| `flaio setup --global`             | Show Claude Code sessions Flaio did not start (hooks, MCP, daemon service); `--uninstall` undoes it, `--dry-run` only shows the plan, `--yes` skips the question |
+| `flaio daemon`                     | Run the observed-sessions daemon in the foreground (the service runs this)  |
 | `flaio mcp`                        | Run the Flaio MCP server over stdio (started by agent CLIs)                 |
 | `flaio runner --once`              | Run one job headless and exit                                               |
 
