@@ -42,19 +42,31 @@ import { searchEntries } from "./memory-store.js";
 import { MemoryRequestError, PendingRequests } from "./pending-requests.js";
 import { MemoryUsageReporter, type UsageReporterDeps } from "./usage-reporter.js";
 import type { ContextTrackerStore } from "./context-tracker.js";
+import {
+  CITE_NEEDS_SESSION_MESSAGE,
+  MEMORY_DISABLED_MESSAGE,
+  RELAY_NOT_CONNECTED_MESSAGE,
+  proposeOutcome,
+  splitCitedIds,
+  type CiteResult,
+  type ProposeOutcome,
+} from "./team-memory-outcomes.js";
+
+export {
+  CITE_NEEDS_SESSION_MESSAGE,
+  MEMORY_DISABLED_MESSAGE,
+  PROPOSE_ACTIVE_MESSAGE,
+  PROPOSE_PENDING_MESSAGE,
+  PROPOSE_UNKNOWN_MESSAGE,
+  RELAY_NOT_CONNECTED_MESSAGE,
+  type CiteResult,
+  type ProposeOutcome,
+} from "./team-memory-outcomes.js";
 
 const debugLog = makeDebugLog("memory");
 
 /** How long a memory request waits for the relay. Shorter than the MCP bridge's own 30 s. */
 export const MEMORY_REQUEST_TIMEOUT_MS = 15_000;
-
-export const MEMORY_DISABLED_MESSAGE =
-  "Team memory is switched off in this Flaio CLI (memory.enabled is false in the settings)";
-export const RELAY_NOT_CONNECTED_MESSAGE =
-  "Team memory is not reachable: the Flaio CLI is not connected to the Flaio platform (log in and enable the relay)";
-
-export const CITE_NEEDS_SESSION_MESSAGE =
-  "cite_team_memory needs a Flaio session: this agent is not running in one, so there is nothing to record the citation on";
 
 export type MemorySender = (msg: CliMemorySearchMsg | CliMemoryProposeMsg | CliMemoryUsageMsg) => void;
 
@@ -76,34 +88,12 @@ export interface TeamMemoryDeps {
   tracker?: ContextTrackerStore;
 }
 
-/** What propose_memory added. */
-export interface ProposeOutcome {
-  proposalId: string;
-  /** `unknown`: the platform predates the status field. */
-  status: "active" | "pending" | "unknown";
-  /** One sentence for the agent. */
-  message: string;
-}
-
-export const PROPOSE_ACTIVE_MESSAGE =
-  "Added: the note is live, and the team's agents get it from now on (running sessions within seconds).";
-export const PROPOSE_PENDING_MESSAGE =
-  "Added as pending: this organisation requires approval, so agents get the note once a teammate approves it on the Flaio platform.";
-export const PROPOSE_UNKNOWN_MESSAGE =
-  "Added. The note is live at once, unless this organisation requires approval: then a teammate approves it first.";
-
 export interface ProposeInput {
   title: string;
   body: string;
   scope: TeamMemoryScope;
   kind?: KnowledgeKind;
   visibility?: KnowledgeVisibility;
-}
-
-/** What cite_team_memory recorded. */
-export interface CiteResult {
-  recorded: string[];
-  unknown: string[];
 }
 
 /** Who a tool call comes from. */
@@ -121,8 +111,8 @@ export class TeamMemory {
   private readonly proposals: PendingRequests<RelayMemoryProposeResultMsg>;
   private sender: MemorySender | null = null;
   private readonly usage: MemoryUsageReporter;
-  /** sessionId -> ids search_team_memory returned to it (citable besides the delivered set). */
-  private readonly found = new Map<string, Set<string>>();
+  /** sessionId -> ids search_team_memory returned to it (citable besides the delivered set). Replaced, never changed in place. */
+  private found: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 
   constructor(deps: TeamMemoryDeps) {
     this.deps = deps;
@@ -184,7 +174,7 @@ export class TeamMemory {
   /** The session closed: report what it used, then forget its delivered set. */
   sessionClosed(sessionId: string): void {
     this.usage.sessionClosed(sessionId);
-    this.found.delete(sessionId);
+    this.found = new Map([...this.found].filter(([id]) => id !== sessionId));
     this.store.clearSession(sessionId);
     this.deps.tracker?.getState().clearSession(sessionId);
   }
@@ -204,7 +194,7 @@ export class TeamMemory {
   forgetAll(): void {
     this.store.clear();
     this.usage.clear();
-    this.found.clear();
+    this.found = new Map();
     this.deps.tracker?.getState().clear();
   }
 
@@ -264,11 +254,9 @@ export class TeamMemory {
   cite(caller: MemoryCaller, ids: readonly string[], why: string): CiteResult {
     if (!this.deps.isEnabled()) throw new MemoryRequestError(MEMORY_DISABLED_MESSAGE);
     if (!caller.sessionId) throw new MemoryRequestError(CITE_NEEDS_SESSION_MESSAGE);
-    const known = new Set(this.store.getForSession(caller.sessionId)?.entries.map((e) => e.id) ?? []);
-    for (const id of this.found.get(caller.sessionId) ?? []) known.add(id);
-    const recorded: string[] = [];
-    const unknown: string[] = [];
-    for (const id of new Set(ids)) (known.has(id) ? recorded : unknown).push(id);
+    const delivered = this.store.getForSession(caller.sessionId)?.entries.map((e) => e.id) ?? [];
+    const known = new Set([...delivered, ...(this.found.get(caller.sessionId) ?? [])]);
+    const { recorded, unknown } = splitCitedIds(ids, known);
     if (recorded.length > 0) {
       this.usage.record(caller.sessionId, recorded, "cited", why);
       this.deps.tracker?.getState().recordUse(caller.sessionId, recorded, "cited", { why });
@@ -304,9 +292,7 @@ export class TeamMemory {
     if (result.error !== null || result.proposalId === null) {
       throw new MemoryRequestError(`The note was not added: ${result.error ?? "no id returned"}`);
     }
-    if (result.status === "active") return { proposalId: result.proposalId, status: "active", message: PROPOSE_ACTIVE_MESSAGE };
-    if (result.status === "pending") return { proposalId: result.proposalId, status: "pending", message: PROPOSE_PENDING_MESSAGE };
-    return { proposalId: result.proposalId, status: "unknown", message: PROPOSE_UNKNOWN_MESSAGE };
+    return proposeOutcome(result.proposalId, result.status);
   }
 
   private canSend(): boolean {
@@ -317,12 +303,8 @@ export class TeamMemory {
   private recordHits(caller: MemoryCaller, entries: TeamMemoryItem[]): TeamMemoryItem[] {
     if (!caller.sessionId || entries.length === 0) return entries;
     const ids = entries.map((e) => e.id);
-    let found = this.found.get(caller.sessionId);
-    if (!found) {
-      found = new Set();
-      this.found.set(caller.sessionId, found);
-    }
-    for (const id of ids) found.add(id);
+    const found = new Set([...(this.found.get(caller.sessionId) ?? []), ...ids]);
+    this.found = new Map([...this.found, [caller.sessionId, found]]);
     this.usage.record(caller.sessionId, ids, "search");
     this.deps.tracker?.getState().recordUse(caller.sessionId, ids, "search", { items: entries });
     return entries;
