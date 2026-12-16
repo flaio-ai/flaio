@@ -164,7 +164,7 @@ function installHook(progress: InstallProgress, hook: HookSpec): InstallProgress
 }
 
 /** A falsy `hooks` value counts as none: it is dropped (and added back last, like a fresh one). */
-function withoutEmptyHooksKey(settings: Record<string, any>): Record<string, any> {
+function withoutEmptyHooksKey<T extends { hooks?: unknown }>(settings: T): T | Omit<T, "hooks"> {
   if (settings.hooks) return settings;
   const { hooks: _hooks, ...rest } = settings;
   return rest;
