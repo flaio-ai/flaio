@@ -1,117 +1,33 @@
 import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { EventEmitter } from "node:events";
 import { makeDebugLog } from "../connectors/debug.js";
+import {
+  HOOK_SOCKET_NAME,
+  defaultHookSocketPath,
+  ensurePrivateSocketDir,
+  exportHookSocketEnv,
+  fallbackHookSocketDir,
+  getHookSocketPath,
+  inodeOf,
+  isSocketLive,
+  linkSocketAside,
+  perProcessSocketPath,
+} from "./hook-socket.js";
+
+export {
+  HOOK_SOCKET_PATH,
+  defaultHookSocketDir,
+  defaultHookSocketPath,
+  ensurePrivateSocketDir,
+  fallbackHookSocketDir,
+  getHookSocketPath,
+  isSocketLive,
+  perProcessSocketPath,
+} from "./hook-socket.js";
 
 const debugLog = makeDebugLog("hooks");
-
-const SOCKET_NAME = "hooks.sock";
-
-/** Stable per-user id for the socket dir name (uid on POSIX, else the user name). */
-function userTag(): string {
-  if (typeof process.getuid === "function") return String(process.getuid());
-  try {
-    return os.userInfo().username.replace(/[^A-Za-z0-9_.-]/g, "_") || "user";
-  } catch {
-    return "user";
-  }
-}
-
-/**
- * Default socket directory: per user, so two users on one machine never share
- * (or fight over) it. `<tmpdir>/flaio-<uid>` — on macOS tmpdir is already
- * per-user; on Linux it is /tmp, hence the uid suffix.
- */
-export function defaultHookSocketDir(): string {
-  return path.join(os.tmpdir(), `flaio-${userTag()}`);
-}
-
-/**
- * Fallback directory when the default one is unusable (e.g. another user
- * pre-created /tmp/flaio-<uid>): under the user's own config dir. Kept short —
- * unix socket paths are limited to ~104 bytes.
- */
-export function fallbackHookSocketDir(): string {
-  return path.join(os.homedir(), ".config", "flaio", "run");
-}
-
-/** Default socket path of the in-process hook server (without env override). */
-export function defaultHookSocketPath(): string {
-  return path.join(defaultHookSocketDir(), SOCKET_NAME);
-}
-
-/** @deprecated Use getHookSocketPath() — it honours FLAIO_HOOK_SOCKET. */
-export const HOOK_SOCKET_PATH = defaultHookSocketPath();
-
-/**
- * Socket path every client (hook scripts, the Stop hook, `flaio mcp`, spawn
- * config) connects to. `FLAIO_HOOK_SOCKET` overrides the default; the running
- * HookServer exports it into the Flaio process env on start, so every child
- * (agents and their hooks) resolves the very path the server listens on.
- */
-export function getHookSocketPath(): string {
-  return process.env.FLAIO_HOOK_SOCKET || defaultHookSocketPath();
-}
-
-/**
- * Create (or validate) the default socket directory. It may live in the shared
- * system temp dir (Linux), so another local user could pre-create it (or a
- * symlink to their own dir); mkdir's `mode` only applies on creation. If they
- * own it they can unlink our socket and bind their own, receiving
- * FLAIO_MCP_TOKEN and tool payloads and forging permission replies. Refuse to
- * use a directory we don't own; tighten permissions on one we do.
- */
-export function ensurePrivateSocketDir(dir: string): void {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform === "win32" || typeof process.getuid !== "function") return;
-  const st = fs.lstatSync(dir);
-  if (!st.isDirectory() || st.uid !== process.getuid()) {
-    throw new Error(
-      `Refusing to use hook socket directory ${dir}: it is not a directory owned by the current user. Remove it and restart Flaio.`,
-    );
-  }
-  if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
-}
-
-/**
- * Whether a server is accepting connections on `socketPath` right now. A
- * missing file, a stale socket (ECONNREFUSED) or no answer within `timeoutMs`
- * all count as "not live".
- */
-export function isSocketLive(socketPath: string, timeoutMs = 500): Promise<boolean> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (live: boolean) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      conn.destroy();
-      resolve(live);
-    };
-    const conn = net.createConnection(socketPath);
-    const timer = setTimeout(() => done(false), timeoutMs);
-    conn.once("connect", () => done(true));
-    conn.once("error", () => done(false));
-  });
-}
-
-/** The socket path a second Flaio process uses next to a live one: never the shared name. */
-export function perProcessSocketPath(sharedPath: string, pid: number = process.pid): string {
-  const ext = path.extname(sharedPath) || ".sock";
-  const base = path.basename(sharedPath, path.extname(sharedPath));
-  return path.join(path.dirname(sharedPath), `${base}-${pid}${ext}`);
-}
-
-/** Inode of the file at `p`, or null when it does not exist. */
-function inodeOf(p: string): number | null {
-  try {
-    return fs.statSync(p).ino;
-  } catch {
-    return null;
-  }
-}
 
 export interface HookMessage {
   /**
@@ -192,7 +108,7 @@ export class HookServer extends EventEmitter {
         // FLAIO_HOOK_SOCKET, exported below.
         const fallback = fallbackHookSocketDir();
         ensurePrivateSocketDir(fallback);
-        this.path = path.join(fallback, SOCKET_NAME);
+        this.path = path.join(fallback, HOOK_SOCKET_NAME);
         debugLog(`hooks: ${err instanceof Error ? err.message : String(err)} Using ${this.path} instead.`);
       }
     } else {
@@ -207,7 +123,7 @@ export class HookServer extends EventEmitter {
       this.path = perProcessSocketPath(shared);
       debugLog(`hooks: ${shared} is served by another Flaio process; using ${this.path}`);
     }
-    if (this.exportEnv) process.env.FLAIO_HOOK_SOCKET = this.path;
+    if (this.exportEnv) exportHookSocketEnv(this.path);
     await this.bind(this.path);
 
     if (this.healIntervalMs > 0) {
@@ -245,12 +161,9 @@ export class HookServer extends EventEmitter {
     if (this.boundInode !== null && inodeOf(this.path) === this.boundInode) return "ok";
 
     const lost = this.path;
-    let target = lost;
-    let result: HookSocketCheck = "rebound";
-    if (await isSocketLive(lost)) {
-      target = perProcessSocketPath(lost);
-      result = "moved";
-    }
+    const taken = await isSocketLive(lost);
+    const target = taken ? perProcessSocketPath(lost) : lost;
+    const result: HookSocketCheck = taken ? "moved" : "rebound";
     if (this.server !== server) return "ok"; // stopped or rebound meanwhile
 
     // Stop listening on the orphaned handle (connections in flight, such as a
@@ -260,7 +173,7 @@ export class HookServer extends EventEmitter {
     this.server = null;
     this.boundInode = null;
     this.path = target;
-    if (this.exportEnv) process.env.FLAIO_HOOK_SOCKET = target;
+    if (this.exportEnv) exportHookSocketEnv(target);
     await this.bind(target);
     debugLog(`hooks: socket ${lost} was removed or replaced; ${result === "moved" ? `moved to ${target}` : "rebound it"}`);
     return result;
@@ -304,15 +217,7 @@ export class HookServer extends EventEmitter {
    * Returns a promise that settles when every connection has ended.
    */
   private releaseServer(server: net.Server, socketPath: string, ours: boolean): Promise<void> {
-    let kept: string | null = null;
-    if (!ours && inodeOf(socketPath) !== null) {
-      kept = `${socketPath}.keep-${process.pid}`;
-      try {
-        fs.linkSync(socketPath, kept);
-      } catch {
-        kept = null;
-      }
-    }
+    const kept = ours ? null : linkSocketAside(socketPath);
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
     if (kept) {
       try {
