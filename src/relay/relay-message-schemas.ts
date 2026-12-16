@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { KNOWLEDGE_KINDS, PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
+import { KNOWLEDGE_KINDS, KNOWLEDGE_VISIBILITIES, PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LAYERS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
 import { LIVE_SESSION_LIMITS } from "../contracts/live-sessions.js";
 
 // ---------------------------------------------------------------------------
@@ -387,6 +387,8 @@ export const TeamMemoryItemSchema = z.object({
   scope: z.enum(["repo", "team", "org"]),
   updatedAt: z.number(),
   kind: z.enum(KNOWLEDGE_KINDS).optional(),
+  layer: z.enum(TEAM_MEMORY_LAYERS).optional(),
+  visibility: z.enum(KNOWLEDGE_VISIBILITIES).optional(),
 });
 
 const RelayTeamMemorySchema = z.object({
@@ -409,6 +411,7 @@ const RelayMemoryProposeResultSchema = z.object({
   requestId: z.string(),
   proposalId: z.string().nullable(),
   error: z.string().nullable(),
+  status: z.enum(["active", "pending"]).nullable().optional(),
 });
 
 /** An answer from the web. Option and text values are capped like the relay caps them. */

@@ -37,6 +37,15 @@ describe("TeamMemoryStore", () => {
     expect(store.getForCwd("/elsewhere")).toBeUndefined();
   });
 
+  it("never hands a private team note to another session through the directory cache", () => {
+    const store = new TeamMemoryStore();
+    const priv: TeamMemoryItem = { ...item("p", "Private"), scope: "team", layer: "team", visibility: "team" };
+    store.setForSession("s1", delivered([item("a", "A"), priv]), "/repo");
+    // The session it was delivered to keeps it.
+    expect(store.getForSession("s1")?.entries.map((e) => e.id)).toEqual(["a", "p"]);
+    expect(store.getForCwd("/repo")?.entries.map((e) => e.id)).toEqual(["a"]);
+  });
+
   it("does not remember a set whose working directory is unknown", () => {
     const store = new TeamMemoryStore();
     store.setForSession("s1", delivered([item("a", "A")]));

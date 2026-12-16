@@ -182,6 +182,60 @@ describe("ObservedSessions: SessionStart context", () => {
   });
 });
 
+describe("ObservedSessions: team notes stay in their context (K5)", () => {
+  const notes = [
+    { id: "pub", title: "Use pnpm", body: "Always pnpm.", scope: "repo" as const, layer: "repo" as const, updatedAt: 2, visibility: "workspace" as const },
+    { id: "priv", title: "Team secret plan", body: "Team only.", scope: "team" as const, layer: "team" as const, updatedAt: 1, visibility: "team" as const, kind: "decision" as const },
+  ];
+  const contextOf = (conn: FakeConn) => {
+    const reply = conn.replies[0];
+    return reply && reply.type === "context" ? reply.additionalContext : "";
+  };
+
+  it("gives a session its own private team notes, labelled, but never reuses them for the next session in the directory", () => {
+    const { sessions } = setup();
+    const first = new FakeConn();
+    sessions.handleHook({ ...env, type: "session_start", payload: base }, first);
+    sessions.handleRelayMessage({ type: "relay_team_memory", sessionId: "obs-1", orgId: "o", repoFullName: "acme/app", entries: notes });
+    expect(contextOf(first)).toContain("Team secret plan");
+    expect(contextOf(first)).toContain('visibility="private to your team"');
+
+    // Another claude in the same directory starts before its own delivery: only the shareable note.
+    const second = new FakeConn();
+    sessions.handleHook({ ...env, claudePid: 99, type: "session_start", payload: { ...base, session_id: "c-9" } }, second);
+    expect(contextOf(second)).toContain("Use pnpm");
+    expect(contextOf(second)).not.toContain("Team secret plan");
+  });
+
+  it("forgets the directory cache when the relay connection is (re)established", () => {
+    const { sessions, timers } = setup();
+    const first = new FakeConn();
+    sessions.handleHook({ ...env, type: "session_start", payload: base }, first);
+    sessions.handleRelayMessage({ type: "relay_team_memory", sessionId: "obs-1", orgId: "o", repoFullName: "acme/app", entries: notes });
+    sessions.onRelayReady();
+    const second = new FakeConn();
+    sessions.handleHook({ ...env, claudePid: 99, type: "session_start", payload: { ...base, session_id: "c-9" } }, second);
+    // Nothing cached: it waits for its own delivery instead of reusing the old login's notes.
+    expect(second.replies).toEqual([]);
+    expect(timers.at(-1)?.ms).toBe(SESSION_START_NOTES_WAIT_MS);
+  });
+});
+
+describe("ObservedSessions: findSession (user-scope MCP server)", () => {
+  it("finds the session of a claude process, preferring its directory", () => {
+    const { sessions } = setup();
+    sessions.handleHook(ev("UserPromptSubmit"), null);
+    sessions.handleHook({ ...env, type: "event", hook: "UserPromptSubmit", payload: { ...base, session_id: "c-2", cwd: "/work/other" } }, null);
+    expect(sessions.findSession(4242, "/work/app")).toBe("obs-1");
+    expect(sessions.findSession(4242, "/work/other")).toBe("obs-2");
+    expect(sessions.findSession(4242, "/elsewhere")).not.toBeNull();
+    expect(sessions.findSession(7, "/work/app")).toBeNull();
+    expect(sessions.findSession(0, "/work/app")).toBeNull();
+    expect(sessions.sessionCwd("obs-1")).toBe("/work/app");
+    expect(sessions.sessionCwd("nope")).toBeUndefined();
+  });
+});
+
 describe("ObservedSessions: permission round trip", () => {
   it("opens an approval with Flaio's request id and answers the waiting hook with allow", () => {
     const { sessions, sent } = setup();
