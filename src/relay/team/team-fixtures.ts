@@ -28,3 +28,8 @@ export function teamSession(sessionId: string, patch: Partial<TeamSession> = {})
 export function attention(requestId: string, patch: Partial<SessionAttention> = {}): SessionAttention {
   return { kind: "question", text: "Which database?", requestId, createdAt: 1_000, ...patch };
 }
+/** Test helper: the value, or a failed test when it is missing (instead of a non-null assertion). */
+export function must<T>(value: T | null | undefined, what = "value"): T {
+  if (value === null || value === undefined) throw new Error(`expected a ${what}`);
+  return value;
+}

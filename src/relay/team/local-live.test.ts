@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { must } from "./team-fixtures.js";
 import type { SessionAttention } from "../../contracts/live-sessions.js";
 import type { AnswerResult } from "../../agents/attention/tracker.js";
 import { _clearPlanStepTitles, recordPlanStepTitle, type PlanSession } from "../../orchestrator/plan.js";
@@ -57,13 +58,13 @@ describe("local live tracking", () => {
     sessions = [ps("s1")];
     instances.set("s1", new FakeSession());
     start();
-    instances.get("s1")!.set([q("r1")]);
+    must(instances.get("s1")).set([q("r1")]);
     expect(localLiveStore.getState().attention.s1).toHaveLength(1);
     sessions = [];
     changed();
     expect(localLiveStore.getState().attention).toEqual({});
     // the listener is gone with the session
-    expect(instances.get("s1")!.listenerCount("attention")).toBe(0);
+    expect(must(instances.get("s1")).listenerCount("attention")).toBe(0);
   });
 
   it("builds the orchestrator's plan from the sessions it started; a child waiting on you is blocked", () => {
@@ -73,7 +74,7 @@ describe("local live tracking", () => {
     recordPlanStepTitle("c1", "Add login form");
     start("o");
     expect(localLiveStore.getState().plan?.plan.steps).toEqual([{ id: "c1", title: "Add login form", status: "running", childSessionId: "c1" }]);
-    instances.get("c1")!.set([q("r1")]);
+    must(instances.get("c1")).set([q("r1")]);
     expect(localLiveStore.getState().plan?.plan.steps[0]?.status).toBe("blocked");
   });
 });
@@ -82,7 +83,7 @@ describe("answerLocally", () => {
   it("types the answer into your session and records that you answered", async () => {
     const session = new FakeSession();
     const [item] = buildNeedsYou({ local: [{ sessionId: "s1", label: "flaio", attention: [q("r1")] }], team: [], myUid: null });
-    const result = await answerLocally(item!, { type: "option", option: "SQLite" }, session, () => 7);
+    const result = await answerLocally(must(item), { type: "option", option: "SQLite" }, session, () => 7);
     expect(result).toEqual({ ok: true });
     expect(session.answers).toEqual([{ type: "option", option: "SQLite" }]);
     expect(teamStore.getState().answered[0]).toMatchObject({ by: "you", answer: "SQLite", at: 7 });
@@ -92,8 +93,8 @@ describe("answerLocally", () => {
     const session = new FakeSession();
     session.result = { ok: false, error: "stale" };
     const [item] = buildNeedsYou({ local: [{ sessionId: "s1", label: "flaio", attention: [q("r1")] }], team: [], myUid: null });
-    await answerLocally(item!, { type: "text", text: "x" }, session);
+    await answerLocally(must(item), { type: "text", text: "x" }, session);
     expect(Object.values(teamStore.getState().pending)[0]).toEqual({ state: "failed", error: "the prompt is no longer on screen" });
-    expect(await answerLocally(item!, { type: "text", text: "x" }, null)).toEqual({ ok: false, error: "session_gone" });
+    expect(await answerLocally(must(item), { type: "text", text: "x" }, null)).toEqual({ ok: false, error: "session_gone" });
   });
 });

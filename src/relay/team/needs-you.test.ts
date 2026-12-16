@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { must } from "./team-fixtures.js";
 import { answerForKey, buildNeedsYou, canReplyWithText, describeAnswer, sessionLabelFor } from "./needs-you.js";
 import { attention, teamSession } from "./team-fixtures.js";
 
@@ -60,18 +61,18 @@ describe("answer keys", () => {
   });
 
   it("y/n allow or deny an approval; digits pick an option", () => {
-    expect(answerForKey(approval!, "y")).toEqual({ type: "allow" });
-    expect(answerForKey(approval!, "n")).toEqual({ type: "deny" });
-    expect(answerForKey(approval!, "1")).toBeNull();
-    expect(answerForKey(options!, "2")).toEqual({ type: "option", option: "SQLite" });
-    expect(answerForKey(options!, "3")).toBeNull();
-    expect(answerForKey(text!, "y")).toBeNull();
+    expect(answerForKey(must(approval), "y")).toEqual({ type: "allow" });
+    expect(answerForKey(must(approval), "n")).toEqual({ type: "deny" });
+    expect(answerForKey(must(approval), "1")).toBeNull();
+    expect(answerForKey(must(options), "2")).toEqual({ type: "option", option: "SQLite" });
+    expect(answerForKey(must(options), "3")).toBeNull();
+    expect(answerForKey(must(text), "y")).toBeNull();
   });
 
   it("text replies only where a question allows them", () => {
-    expect(canReplyWithText(approval!)).toBe(false);
-    expect(canReplyWithText(options!)).toBe(true);
-    expect(canReplyWithText(text!)).toBe(true);
+    expect(canReplyWithText(must(approval))).toBe(false);
+    expect(canReplyWithText(must(options))).toBe(true);
+    expect(canReplyWithText(must(text))).toBe(true);
   });
 
   it("describes answers for the answered list", () => {

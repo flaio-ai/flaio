@@ -35,6 +35,8 @@ export interface TeamViewInput {
   now: number;
   /** Show at most this many answered entries. */
   answeredLimit?: number;
+  /** Replaces the "no live sessions" line (e.g. when the stream was refused). */
+  emptyNote?: string;
 }
 
 const KIND_GLYPHS: Record<SessionAttentionKind, { glyph: string; color: string }> = {
@@ -134,7 +136,7 @@ function sessionLine(row: LiveRow, selected: boolean): { left: Segment[]; right:
   return { left, right };
 }
 
-export function buildTeamView({ needs, answered, pending, groups, selected, width, now, answeredLimit = 3 }: TeamViewInput): TeamViewModel {
+export function buildTeamView({ needs, answered, pending, groups, selected, width, now, answeredLimit = 3, emptyNote }: TeamViewInput): TeamViewModel {
   const lines: TeamLine[] = [];
   const selectables: Selectable[] = [];
   let selectedLine = 0;
@@ -163,8 +165,9 @@ export function buildTeamView({ needs, answered, pending, groups, selected, widt
   push([]);
   push([seg(" LIVE NOW", sectionStyle)]);
   const total = groups.reduce((n, g) => n + g.rows.length, 0);
-  if (total === 0) push([seg("   No live sessions in this workspace.", dim)]);
-  for (const group of groups) {
+  // One empty state: no per-person headers when nobody has a session.
+  if (total === 0) push([seg(emptyNote ?? "   No live sessions in this workspace. Ctrl+T starts one.", dim)]);
+  for (const group of total === 0 ? [] : groups) {
     if (group.rows.length === 0 && !group.you) continue;
     const count = group.rows.length;
     push([seg("  "), seg(group.name, group.you ? chalk.white.bold : chalk.cyan.bold), seg(` · ${count} session${count === 1 ? "" : "s"}`, dim)]);

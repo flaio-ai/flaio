@@ -4,6 +4,7 @@
 
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { must } from "./team-fixtures.js";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   deriveKeyEncryptionKey,
@@ -124,9 +125,9 @@ describe("TeamClient", () => {
     standardRelay();
     const c = makeClient();
     await until(() => teamStore.getState().sessions.length === 1);
-    const s = teamStore.getState().sessions[0]!;
+    const s = must(teamStore.getState().sessions[0]);
     c.startWatch(s);
-    c.answer(buildNeedsYou({ local: [], team: [s], myUid: "u-me" })[0]!, { type: "option", option: "Yes" });
+    c.answer(must(buildNeedsYou({ local: [], team: [s], myUid: "u-me" })[0]), { type: "option", option: "Yes" });
     c.endWatch();
     await until(() => received.some((m) => m.type === "web_unsubscribe"));
     const forbidden = ["web_input", "web_encrypted_input", "web_resize", "web_close_session", "web_create_session"];
@@ -152,10 +153,10 @@ describe("TeamClient", () => {
     standardRelay();
     makeClient();
     await until(() => teamStore.getState().sessions.length === 1);
-    send(socket!, { type: "relay_workspace_session_update", workspaceId: "org_other", update: { op: "upsert", session: session("x") } });
-    send(socket!, { type: "relay_workspace_session_update", workspaceId: "org_acme", update: { op: "upsert", session: session("t2", { ownerUid: "u-ben", ownerName: "Ben" }) } });
+    send(must(socket), { type: "relay_workspace_session_update", workspaceId: "org_other", update: { op: "upsert", session: session("x") } });
+    send(must(socket), { type: "relay_workspace_session_update", workspaceId: "org_acme", update: { op: "upsert", session: session("t2", { ownerUid: "u-ben", ownerName: "Ben" }) } });
     await until(() => teamStore.getState().sessions.length === 2);
-    send(socket!, { type: "relay_workspace_session_update", workspaceId: "org_acme", update: { op: "remove", sessionId: "t1" } });
+    send(must(socket), { type: "relay_workspace_session_update", workspaceId: "org_acme", update: { op: "remove", sessionId: "t1" } });
     await until(() => teamStore.getState().sessions.length === 1);
     expect(teamStore.getState().sessions.map((s) => s.sessionId)).toEqual(["t2"]);
   });
@@ -169,7 +170,7 @@ describe("TeamClient", () => {
     const c = makeClient();
     await until(() => teamStore.getState().sessions.length === 1);
     const [item] = buildNeedsYou({ local: [], team: teamStore.getState().sessions, myUid: "u-me" });
-    c.answer(item!, { type: "option", option: "Yes" });
+    c.answer(must(item), { type: "option", option: "Yes" });
     await until(() => teamStore.getState().answered.length === 1);
     expect(received.find((m) => m.type === "web_answer_attention")).toMatchObject({ sessionId: "t1", requestId: "r1", answer: { type: "option", option: "Yes" } });
     expect(teamStore.getState().answered[0]).toMatchObject({ by: "you", answer: "Yes", owner: "Ana Ruiz", question: "Ship now?" });
@@ -185,7 +186,7 @@ describe("TeamClient", () => {
     const c = makeClient();
     await until(() => teamStore.getState().sessions.length === 1);
     const [item] = buildNeedsYou({ local: [], team: teamStore.getState().sessions, myUid: "u-me" });
-    c.answer(item!, { type: "text", text: "go" });
+    c.answer(must(item), { type: "text", text: "go" });
     await until(() => Object.values(teamStore.getState().pending).some((p) => p.state === "failed"));
     expect(Object.values(teamStore.getState().pending)[0]).toEqual({ state: "failed", error: "already answered in the terminal" });
   });
@@ -193,7 +194,7 @@ describe("TeamClient", () => {
   it("fails an answer at once when offline", () => {
     const c = new TeamClient({ relayUrl: () => url, getToken: async () => null, refreshToken: async () => null, workspace: () => null });
     const [item] = buildNeedsYou({ local: [], team: [{ ...session("t1"), ownerUid: "u-ana", ownerName: "Ana", agentLabel: null, repoFullName: null, detailedState: null, currentTool: null, kind: null, parentSessionId: null, attention: [{ kind: "question", text: "q", requestId: "r", createdAt: 1 }], plan: null }], myUid: null });
-    c.answer(item!, { type: "text", text: "x" });
+    c.answer(must(item), { type: "text", text: "x" });
     expect(Object.values(teamStore.getState().pending)[0]).toMatchObject({ state: "failed" });
   });
 
@@ -216,7 +217,7 @@ describe("TeamClient", () => {
     });
     const c = makeClient();
     await until(() => teamStore.getState().sessions.length === 1);
-    const { screen } = c.startWatch(teamStore.getState().sessions[0]!);
+    const { screen } = c.startWatch(must(teamStore.getState().sessions[0]));
     const text = () => (screen?.getContent() ?? []).map((l) => l.map((s) => s.text).join("")).join("\n");
     await until(() => text().includes("early secret output"));
     expect(teamStore.getState().watch).toMatchObject({ phase: "live", encrypted: true, owner: "Ana Ruiz", label: "web-app" });
@@ -230,7 +231,7 @@ describe("TeamClient", () => {
     });
     const c = makeClient();
     await until(() => teamStore.getState().sessions.length === 1);
-    c.startWatch(teamStore.getState().sessions[0]!);
+    c.startWatch(must(teamStore.getState().sessions[0]));
     await until(() => teamStore.getState().watch?.dropped === 6);
     expect(teamStore.getState().watch).toMatchObject({ phase: "waiting_key", encrypted: true });
   });
@@ -244,7 +245,7 @@ describe("TeamClient", () => {
     });
     const c = makeClient();
     await until(() => teamStore.getState().sessions.length === 1);
-    c.startWatch(teamStore.getState().sessions[0]!);
+    c.startWatch(must(teamStore.getState().sessions[0]));
     await until(() => teamStore.getState().watch?.phase === "ended");
   });
 
@@ -256,7 +257,7 @@ describe("TeamClient", () => {
     });
     const c = makeClient();
     await until(() => teamStore.getState().sessions.length === 1);
-    const { transcript } = c.startWatch({ ...teamStore.getState().sessions[0]!, sessionId: "obs", kind: "observed" });
+    const { transcript } = c.startWatch({ ...must(teamStore.getState().sessions[0]), sessionId: "obs", kind: "observed" });
     await until(() => (transcript?.size ?? 0) === 1);
     expect(teamStore.getState().watch).toMatchObject({ observed: true, phase: "live" });
   });

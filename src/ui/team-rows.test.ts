@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { must } from "../relay/team/team-fixtures.js";
 import type { SessionState } from "../store/app-store.js";
 import { attention, teamSession } from "../relay/team/team-fixtures.js";
 import { buildLiveGroups } from "./team-rows.js";
@@ -39,11 +40,11 @@ describe("buildLiveGroups", () => {
       myUid: "u-me",
     });
     expect(groups.map((g) => g.name)).toEqual(["You", "Ana Ruiz", "Zed"]);
-    const you = groups[0]!.rows;
+    const you = must(groups[0]).rows;
     expect(you.map((r) => `${r.role}:${r.label}`)).toEqual(["orchestrator:Orchestrator", "child:flaio", "plain:site", "plain:blog"]);
     expect(you[1]).toMatchObject({ stepTitle: "Add login form", needs: 1, local: true });
     expect(you[3]).toMatchObject({ local: false });
-    const ana = groups[1]!.rows;
+    const ana = must(groups[1]).rows;
     expect(ana.map((r) => `${r.role}:${r.label}`)).toEqual(["orchestrator:Orchestrator", "child:api"]);
     expect(ana[1]).toMatchObject({ stepTitle: "Fix CI" });
   });
@@ -80,12 +81,14 @@ describe("buildTeamView", () => {
     const text = model.lines.map((l) => stripAnsi(l.text)).join("\n");
     expect(text).toContain("Nothing needs you right now.");
     expect(text).toContain("No live sessions in this workspace.");
+    // one empty state, not also an empty "You" group
+    expect(text).not.toContain("You · 0 sessions");
   });
 
   it("shows an answer in flight and a refused one", () => {
     const team = [teamSession("t1", { attention: [attention("q")] })];
     const needs = buildNeedsYou({ local: [], team, myUid: null });
-    const failed = buildTeamView({ needs, answered: [], pending: { [needs[0]!.key]: { state: "failed", error: "the owner's CLI is offline" } }, groups: [], selected: 5, width: 80, now: 0 });
+    const failed = buildTeamView({ needs, answered: [], pending: { [must(needs[0]).key]: { state: "failed", error: "the owner's CLI is offline" } }, groups: [], selected: 5, width: 80, now: 0 });
     expect(failed.lines.map((l) => stripAnsi(l.text)).join("\n")).toContain("the owner's CLI is offline");
   });
 
