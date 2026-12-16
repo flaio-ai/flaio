@@ -24,15 +24,32 @@ function callerOf(ctx: ToolContext, deps: MemoryToolDeps): MemoryCaller {
   return { sessionId };
 }
 
+/** Detach in the reverse order of attaching. Each detach is a no-op once its handler is gone. */
+function detachAll(detachers: ReadonlyArray<() => void>): void {
+  [...detachers].reverse().forEach((detach) => detach());
+}
+
+/**
+ * Run the registrations in order. When one throws, the ones already attached
+ * are detached before the error is rethrown, so a failed start leaves nothing behind.
+ */
+export function attachAll(registrations: ReadonlyArray<() => () => void>): () => void {
+  const detachers = registrations.reduce<Array<() => void>>((attached, register) => {
+    try {
+      return [...attached, register()];
+    } catch (err) {
+      detachAll(attached);
+      throw err;
+    }
+  }, []);
+  return () => detachAll(detachers);
+}
+
 /** Attach the handlers. Returns a function that detaches them. */
 export function registerMemoryToolHandlers(memory: TeamMemory, deps: MemoryToolDeps): () => void {
   const availability = deps.isEnabled ? { isAvailable: deps.isEnabled } : {};
-  const detached: Array<() => void> = [];
-  const detachAll = () => {
-    for (const detach of detached.splice(0).reverse()) detach();
-  };
-  try {
-    detached.push(
+  return attachAll([
+    () =>
       registerToolHandler(
         "search_team_memory",
         async (ctx, input) => ({
@@ -40,8 +57,7 @@ export function registerMemoryToolHandlers(memory: TeamMemory, deps: MemoryToolD
         }),
         availability,
       ),
-    );
-    detached.push(
+    () =>
       registerToolHandler(
         "propose_memory",
         async (ctx, input) =>
@@ -54,17 +70,11 @@ export function registerMemoryToolHandlers(memory: TeamMemory, deps: MemoryToolD
           }),
         availability,
       ),
-    );
-    detached.push(
+    () =>
       registerToolHandler(
         "cite_team_memory",
         async (ctx, input) => memory.cite(callerOf(ctx, deps), input.ids, input.why),
         availability,
       ),
-    );
-  } catch (err) {
-    detachAll();
-    throw err;
-  }
-  return detachAll;
+  ]);
 }

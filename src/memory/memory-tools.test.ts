@@ -6,7 +6,7 @@ import { _clearMcpSessions, registerMcpSession } from "../mcp/session-registry.j
 import { handleToolCall, ToolInputError, ToolNotAllowedError, type ToolContext } from "../mcp/tool-handlers.js";
 import { _clearToolHandlers, servableTools } from "../mcp/tool-registry.js";
 import type { CliMemoryProposeMsg, CliMemorySearchMsg, CliMemoryUsageMsg } from "../relay/relay-protocol.js";
-import { registerMemoryToolHandlers } from "./memory-tools.js";
+import { attachAll, registerMemoryToolHandlers } from "./memory-tools.js";
 import { RELAY_NOT_CONNECTED_MESSAGE, TeamMemory } from "./team-memory.js";
 
 function item(id: string, title: string): TeamMemoryItem {
@@ -191,5 +191,32 @@ describe("team memory tools", () => {
   it("cite_team_memory is not offered to pull request agents", async () => {
     const prCtx: ToolContext = { ticketId: "t1", jobId: "j1", sessionId: null, worktreePath: "/w", toolset: "pr_review" };
     await expect(handleToolCall(prCtx, "cite_team_memory", { ids: ["a"], why: "x" })).rejects.toBeInstanceOf(ToolNotAllowedError);
+  });
+});
+
+describe("attachAll", () => {
+  it("attaches in order and detaches in reverse order", () => {
+    const log: string[] = [];
+    const reg = (name: string) => () => {
+      log.push(`+${name}`);
+      return () => log.push(`-${name}`);
+    };
+    const detach = attachAll([reg("a"), reg("b"), reg("c")]);
+    detach();
+    expect(log).toEqual(["+a", "+b", "+c", "-c", "-b", "-a"]);
+  });
+
+  it("detaches what was attached and rethrows when a registration fails; an empty list is a no-op", () => {
+    const log: string[] = [];
+    const ok = (name: string) => () => {
+      log.push(`+${name}`);
+      return () => log.push(`-${name}`);
+    };
+    const failing = () => {
+      throw new Error("taken");
+    };
+    expect(() => attachAll([ok("a"), ok("b"), failing, ok("c")])).toThrow("taken");
+    expect(log).toEqual(["+a", "+b", "-b", "-a"]);
+    expect(() => attachAll([])()).not.toThrow();
   });
 });
