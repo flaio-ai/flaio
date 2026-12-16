@@ -1,45 +1,7 @@
 import React from "react";
 import { Box, Text, useInput } from "ink";
 import type { ContextNote, ContextUse, SessionContextView } from "../../memory/context-tracker.js";
-import { contextCounts } from "../../memory/context-tracker.js";
-import { LAYER_ORDER } from "../../memory/memory-prompt.js";
-import { truncateToWidth } from "../../terminal/span-ansi.js";
-
-const LAYER_LABELS: Record<ContextNote["layer"], string> = {
-  repo: "repo",
-  product: "product",
-  team: "team",
-  org: "org",
-};
-
-/** Rows of one list, used notes marked; layered narrowest first, stable within a layer. */
-function sortLayered(notes: readonly ContextNote[]): ContextNote[] {
-  return [...notes].sort((a, b) => LAYER_ORDER.indexOf(a.layer) - LAYER_ORDER.indexOf(b.layer));
-}
-
-function usageLabel(use: ContextUse | undefined): string {
-  if (!use) return "";
-  return use.how === "cited" ? "cited" : "found by search";
-}
-
-/** Indent of the second line of a row (under the title). */
-const REASON_INDENT = 2 + 8 + 11;
-
-/** One note row as plain text, at most `width` columns (exported for tests). */
-export function contextRowText(note: ContextNote, use: ContextUse | undefined, width: number): string {
-  const mark = use ? "●" : "○";
-  const layer = LAYER_LABELS[note.layer].padEnd(8);
-  const kind = (note.kind ?? "").padEnd(11);
-  const priv = note.private ? "private · " : "";
-  const tail = use ? `  (${usageLabel(use)})` : "";
-  return truncateToWidth(`${mark} ${layer}${kind}${priv}${note.title}${tail}`, width);
-}
-
-/** The agent's reason for a citation, on the line under the note (exported for tests). */
-export function contextReasonText(use: ContextUse | undefined, width: number): string | null {
-  if (use?.how !== "cited" || !use.why) return null;
-  return truncateToWidth(`${" ".repeat(REASON_INDENT)}“${use.why}”`, width);
-}
+import { contextPanelLayout, contextReasonText, contextRowText } from "../context-panel-model.js";
 
 function NoteRow({ note, use, width }: { note: ContextNote; use: ContextUse | undefined; width: number }): React.ReactElement {
   const reason = contextReasonText(use, width);
@@ -57,19 +19,6 @@ function NoteRow({ note, use, width }: { note: ContextNote; use: ContextUse | un
   );
 }
 
-/** The leading notes that fit in `rows` rows (a cited note with a reason takes two). */
-function fitRows(notes: readonly ContextNote[], rows: number, reasonOf: (note: ContextNote) => string | null): ContextNote[] {
-  const shown: ContextNote[] = [];
-  let left = rows;
-  for (const note of notes) {
-    const need = reasonOf(note) ? 2 : 1;
-    if (need > left) break;
-    left -= need;
-    shown.push(note);
-  }
-  return shown;
-}
-
 interface ContextPanelProps {
   view: SessionContextView | undefined;
   sessionName: string;
@@ -85,16 +34,8 @@ export function ContextPanel({ view, sessionName, width, maxRows, onClose }: Con
     if (key.escape) onClose();
   });
   const inner = Math.max(20, width - 6);
-  const loaded = sortLayered(view?.loaded ?? []);
-  const found = sortLayered(view?.found ?? []);
-  const { loaded: nLoaded, used: nUsed } = contextCounts(view);
-  // Header, blank, two section titles, blank, footer: what is left is for notes.
-  const room = Math.max(1, maxRows - 10);
-  const reasonOf = (note: ContextNote) => contextReasonText(view?.used[note.id], inner);
-  const shownLoaded = fitRows(loaded, room, reasonOf);
-  const usedRows = shownLoaded.reduce((n, note) => n + (reasonOf(note) ? 2 : 1), 0);
-  const shownFound = fitRows(found, room - usedRows, reasonOf);
-  const hidden = loaded.length + found.length - shownLoaded.length - shownFound.length;
+  const { loaded: shownLoaded, found: shownFound, hidden, counts } = contextPanelLayout(view, inner, maxRows);
+  const { loaded: nLoaded, used: nUsed } = counts;
 
   return (
     <Box flexDirection="column" alignItems="center" justifyContent="center" width="100%" height="100%">

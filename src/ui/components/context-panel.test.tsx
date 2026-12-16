@@ -8,7 +8,8 @@ import type { SessionState } from "../../store/app-store.js";
 import { stripAnsi } from "../../strip-ansi.js";
 import { MainPane } from "../layout/main-pane.js";
 import { contextIndicatorText } from "./context-indicator.js";
-import { ContextPanel, contextRowText } from "./context-panel.js";
+import { ContextPanel } from "./context-panel.js";
+import { contextRowText } from "../context-panel-model.js";
 
 class FakeStdout extends EventEmitter {
   columns = 110;
