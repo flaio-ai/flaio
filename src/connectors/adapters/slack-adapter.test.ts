@@ -23,6 +23,8 @@ const slack = vi.hoisted(() => {
     posted: [] as Array<Record<string, unknown>>,
     ephemeral: [] as Array<Record<string, unknown>>,
     replies: [] as SlackMessage[],
+    /** Thread replies that appear the moment the permission request is posted. */
+    repliesOnPermissionPost: [] as Array<Omit<SlackMessage, "ts">>,
     socketHandler: null as ((event: unknown) => void) | null,
   };
   return state;
@@ -35,7 +37,16 @@ vi.mock("@slack/web-api", () => ({
       postMessage: async (args: Record<string, unknown>) => {
         slack.posted.push(args);
         slack.nextTs += 1;
-        return { ts: `${slack.nextTs}.000` };
+        const ts = `${slack.nextTs}.000`;
+        if (String(args.text).includes("Agent needs permission")) {
+          // Answer in the same tick the request is posted, so the replies are
+          // already there on the adapter's first poll however slow the machine is.
+          for (const r of slack.repliesOnPermissionPost.splice(0)) {
+            slack.nextTs += 1;
+            slack.replies.push({ ts: `${slack.nextTs}.000`, ...r });
+          }
+        }
+        return { ts };
       },
       update: async () => ({ ok: true }),
       delete: async () => ({ ok: true }),
@@ -74,29 +85,25 @@ function makeAdapter(allowedUserIds: readonly string[], extra: { appToken?: stri
     botToken: "xoxb-test",
     channelId: CHANNEL,
     pollInterval: 5,
-    timeout: 80,
+    // Long enough that the first reply poll always runs before the deadline,
+    // even on a loaded machine; the "Timed out" cases pay this once each.
+    timeout: 400,
     allowedUserIds,
     ...extra,
   });
 }
 
-/** Post a permission request, then simulate thread replies once it is posted. */
+/** Post a permission request; the given thread replies appear as soon as it is posted. */
 async function requestWithReplies(adapter: Adapter, replies: Array<Omit<SlackMessage, "ts">>) {
-  const pending = adapter.requestPermission({
+  slack.repliesOnPermissionPost = [...replies];
+  const reply = await adapter.requestPermission({
     sessionId: "s1",
     toolName: "Bash",
     toolInput: { command: "rm -rf /tmp/x" },
     cwd: "/work/proj",
   });
-  // Wait until the permission message itself has been posted.
-  await vi.waitFor(() => {
-    expect(slack.posted.some((p) => String(p.text).includes("Agent needs permission"))).toBe(true);
-  });
-  for (const r of replies) {
-    slack.nextTs += 1;
-    slack.replies.push({ ts: `${slack.nextTs}.000`, ...r });
-  }
-  return pending;
+  expect(slack.posted.some((p) => String(p.text).includes("Agent needs permission"))).toBe(true);
+  return reply;
 }
 
 let adapter: Adapter | null = null;
@@ -106,6 +113,7 @@ beforeEach(() => {
   slack.posted = [];
   slack.ephemeral = [];
   slack.replies = [];
+  slack.repliesOnPermissionPost = [];
   slack.socketHandler = null;
 });
 

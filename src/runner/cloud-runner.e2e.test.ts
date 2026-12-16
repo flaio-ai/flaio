@@ -120,27 +120,17 @@ let tmp: string;
 let bare: string;
 let headSha: string;
 let hookServer: HookServer;
+/** The "GitHub" bare repo, built once: ~200 git processes are too slow to repeat per test on a busy machine. */
+let fixtureDir: string;
 const saved = { ...process.env };
 
-beforeAll(() => {
-  process.env.GIT_CONFIG_GLOBAL = "/dev/null";
-  process.env.GIT_CONFIG_NOSYSTEM = "1";
-  process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = "Test";
-  process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = "test@example.com";
-  resetTrustedGitConfigForTests(EMPTY_TRUSTED_CONFIG);
-});
-afterAll(() => {
-  process.env = saved;
-});
-
-beforeEach(async () => {
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "flaio-cloud-e2e-")));
-  // "GitHub": acme/web with main (moving on after the PR branched) and PR #3.
-  bare = path.join(tmp, "remotes", "acme", "web.git");
-  fs.mkdirSync(bare, { recursive: true });
-  g(bare, "init", "-q", "--bare", "-b", "main");
-  const seed = path.join(tmp, "seed");
-  g(tmp, "clone", "-q", bare, seed);
+/** "GitHub": acme/web with main (moving on after the PR branched) and PR #3. */
+function buildRemote(root: string): string {
+  const remote = path.join(root, "remotes", "acme", "web.git");
+  fs.mkdirSync(remote, { recursive: true });
+  g(remote, "init", "-q", "--bare", "-b", "main");
+  const seed = path.join(root, "seed");
+  g(root, "clone", "-q", remote, seed);
   fs.writeFileSync(path.join(seed, "app.ts"), "export const a = 1;\n");
   g(seed, "add", "-A");
   g(seed, "commit", "-q", "-m", "init");
@@ -150,9 +140,9 @@ beforeEach(async () => {
   fs.symlinkSync("/etc/hosts", path.join(seed, "secret-link"));
   g(seed, "add", "-A");
   g(seed, "commit", "-q", "-m", "change a");
-  headSha = g(seed, "rev-parse", "HEAD");
+  const sha = g(seed, "rev-parse", "HEAD");
   g(seed, "push", "-q", "origin", "feature");
-  g(bare, "update-ref", "refs/pull/3/head", headSha);
+  g(remote, "update-ref", "refs/pull/3/head", sha);
   g(seed, "checkout", "-q", "main");
   for (let i = 0; i < 60; i++) {
     fs.writeFileSync(path.join(seed, "log.txt"), `${i}\n`);
@@ -160,6 +150,28 @@ beforeEach(async () => {
     g(seed, "commit", "-q", "-m", `main ${i}`);
   }
   g(seed, "push", "-q", "origin", "main");
+  return sha;
+}
+
+beforeAll(() => {
+  process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+  process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = "Test";
+  process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = "test@example.com";
+  resetTrustedGitConfigForTests(EMPTY_TRUSTED_CONFIG);
+  fixtureDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "flaio-cloud-e2e-fixture-")));
+  headSha = buildRemote(fixtureDir);
+}, 120_000);
+afterAll(() => {
+  process.env = saved;
+  fs.rmSync(fixtureDir, { recursive: true, force: true });
+});
+
+beforeEach(async () => {
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "flaio-cloud-e2e-")));
+  // A fresh copy of the remote per test, so no test sees another's pushes or refs.
+  fs.cpSync(path.join(fixtureDir, "remotes"), path.join(tmp, "remotes"), { recursive: true });
+  bare = path.join(tmp, "remotes", "acme", "web.git");
 
   // The fake OpenCode on PATH.
   const bin = path.join(tmp, "bin");
