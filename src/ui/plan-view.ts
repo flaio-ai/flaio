@@ -36,10 +36,11 @@ export function planBar(plan: OrchestratorPlan, cells = 8): string {
 /** "2/4 done · 1 blocked" (failed and blocked counts only when non-zero). */
 export function planSummary(plan: OrchestratorPlan): string {
   const p = planProgress(plan);
-  const parts = [`${p.done}/${p.total} done`];
-  if (p.blocked > 0) parts.push(`${p.blocked} blocked`);
-  if (p.failed > 0) parts.push(`${p.failed} failed`);
-  return parts.join(" · ");
+  return [
+    `${p.done}/${p.total} done`,
+    ...(p.blocked > 0 ? [`${p.blocked} blocked`] : []),
+    ...(p.failed > 0 ? [`${p.failed} failed`] : []),
+  ].join(" · ");
 }
 
 /** Short form for the 20-column sidebar row: "▰▱▱▱ 1/3 · 1 blocked", "▰▰▱▱ 2/4 done". */

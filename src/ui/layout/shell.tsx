@@ -10,7 +10,7 @@ import type { AgentSession } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
 import type { DetectedAgent } from "../../agents/agent-detector.js";
 import { useLocalLive } from "../hooks/use-team.js";
-import { planSummary } from "../plan-view.js";
+import { activePlanLabel } from "../session-plan.js";
 
 interface ShellProps {
   sessions: SessionState[];
@@ -62,10 +62,7 @@ export function Shell({
   const statusBarHeight = 1;
   const activeSessionState = sessions.find((s) => s.id === activeSessionId);
   const { plan } = useLocalLive();
-  const planLabel =
-    activeSessionState?.isOrchestrator && plan?.sessionId === activeSessionState.id && plan.plan.steps.length > 0
-      ? `plan ${planSummary(plan.plan)}`
-      : null;
+  const planLabel = activePlanLabel(activeSessionState, plan);
 
   // Responsive: if terminal is narrow, use top tabs instead of sidebar
   const useTopTabs = columns < 100;

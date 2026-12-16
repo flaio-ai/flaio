@@ -78,24 +78,91 @@ function remoteActivity(session: TeamSession): string {
   return session.kind === "observed" ? `observed · ${base}` : base;
 }
 
+type ParentOf = (row: LiveRow) => string | null;
+
 /** Orchestrators first, each followed by the sessions it started; then the rest, in list order. */
-function treeOrder(rows: LiveRow[], parentOf: (row: LiveRow) => string | null): LiveRow[] {
-  const ids = new Set(rows.filter((r) => r.role === "orchestrator").map((r) => r.sessionId));
-  const out: LiveRow[] = [];
-  for (const row of rows) {
-    if (row.role !== "orchestrator") continue;
-    out.push(row);
-    for (const child of rows) {
-      const parent = parentOf(child);
-      if (child.role !== "orchestrator" && parent !== null && parent === row.sessionId) out.push({ ...child, role: "child" });
-    }
-  }
-  for (const row of rows) {
+function treeOrder(rows: readonly LiveRow[], parentOf: ParentOf): LiveRow[] {
+  const orchestrators = rows.filter((r) => r.role === "orchestrator");
+  const orchestratorIds = new Set(orchestrators.map((r) => r.sessionId));
+  const childrenOf = (orchestrator: LiveRow): LiveRow[] =>
+    rows
+      .filter((child) => child.role !== "orchestrator" && parentOf(child) === orchestrator.sessionId)
+      .map((child) => ({ ...child, role: "child" }));
+  const trees = orchestrators.flatMap((orchestrator) => [orchestrator, ...childrenOf(orchestrator)]);
+  const rest = rows.filter((row) => {
     const parent = parentOf(row);
-    if (row.role === "orchestrator" || (parent !== null && ids.has(parent))) continue;
-    out.push(row);
-  }
-  return out;
+    return row.role !== "orchestrator" && !(parent !== null && orchestratorIds.has(parent));
+  });
+  return [...trees, ...rest];
+}
+
+/** Fills in the plan step title of each ↳ row from its orchestrator's plan. */
+function withStepTitles(rows: readonly LiveRow[], parentOf: ParentOf): LiveRow[] {
+  return rows.map((row) => {
+    if (row.role !== "child" || row.stepTitle) return row;
+    const parent = rows.find((r) => r.role === "orchestrator" && r.sessionId === parentOf(row));
+    const step = stepForSession(parent?.plan, row.sessionId);
+    return step ? { ...row, stepTitle: step.title } : row;
+  });
+}
+
+const orderedRows = (rows: readonly LiveRow[], parentOf: ParentOf): LiveRow[] => withStepTitles(treeOrder(rows, parentOf), parentOf);
+
+function localRow(
+  session: SessionState,
+  localAttention: BuildLiveGroupsInput["localAttention"],
+  localPlan: BuildLiveGroupsInput["localPlan"],
+): LiveRow {
+  const plan = session.isOrchestrator && localPlan?.sessionId === session.id ? localPlan.plan : null;
+  const step =
+    session.parentSessionId && localPlan?.sessionId === session.parentSessionId ? stepForSession(localPlan.plan, session.id) : null;
+  return {
+    sessionId: session.id,
+    label: localSessionLabel(session),
+    activity: describeSessionActivity(session),
+    tone: toneFor(session.status),
+    role: session.isOrchestrator ? "orchestrator" : "plain",
+    needs: localAttention[session.id]?.length ?? 0,
+    local: true,
+    plan,
+    stepTitle: step?.title ?? null,
+    observed: false,
+    remote: null,
+  };
+}
+
+function remoteRow(session: TeamSession): LiveRow {
+  return {
+    sessionId: session.sessionId,
+    label: sessionLabelFor(session),
+    activity: remoteActivity(session),
+    tone: toneFor(session.status),
+    role: session.kind === "orchestrator" ? "orchestrator" : "plain",
+    needs: session.attention.length,
+    local: false,
+    plan: session.plan,
+    stepTitle: null,
+    observed: session.kind === "observed",
+    remote: session,
+  };
+}
+
+interface OwnerSessions {
+  key: string;
+  name: string;
+  sessions: TeamSession[];
+}
+
+const ownerKey = (session: TeamSession): string => session.ownerUid ?? `unknown:${session.ownerName ?? ""}`;
+
+/** Teammates' sessions grouped by owner (named after the owner's first session), sorted by name. */
+function groupByOwner(sessions: readonly TeamSession[]): OwnerSessions[] {
+  const keys = [...new Set(sessions.map(ownerKey))];
+  const owners = keys.map((key) => {
+    const owned = sessions.filter((s) => ownerKey(s) === key);
+    return { key, name: ownerLabel(owned[0]), sessions: owned };
+  });
+  return [...owners].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export interface BuildLiveGroupsInput {
@@ -108,72 +175,17 @@ export interface BuildLiveGroupsInput {
 
 export function buildLiveGroups({ local, localAttention, localPlan, team, myUid }: BuildLiveGroupsInput): PersonGroup[] {
   const localIds = new Set(local.map((s) => s.id));
-  const parents = new Map<string, string | null>();
+  const localParents = new Map(local.map((s) => [s.id, s.parentSessionId ?? null]));
+  const parentOf: ParentOf = (row) => (row.local ? (localParents.get(row.sessionId) ?? null) : (row.remote?.parentSessionId ?? null));
+  const isMine = (s: TeamSession) => myUid !== null && s.ownerUid === myUid;
 
-  const myRows: LiveRow[] = local.map((s) => {
-    parents.set(`l:${s.id}`, s.parentSessionId ?? null);
-    const plan = s.isOrchestrator && localPlan?.sessionId === s.id ? localPlan.plan : null;
-    const step = s.parentSessionId && localPlan?.sessionId === s.parentSessionId ? stepForSession(localPlan.plan, s.id) : null;
-    return {
-      sessionId: s.id,
-      label: localSessionLabel(s),
-      activity: describeSessionActivity(s),
-      tone: toneFor(s.status),
-      role: s.isOrchestrator ? "orchestrator" : "plain",
-      needs: localAttention[s.id]?.length ?? 0,
-      local: true,
-      plan,
-      stepTitle: step?.title ?? null,
-      observed: false,
-      remote: null,
-    };
-  });
+  // This process's own sessions echoed back are already listed from the local copy.
+  const myRemoteRows = team.filter((s) => isMine(s) && !localIds.has(s.sessionId)).map(remoteRow);
+  const myRows = [...local.map((s) => localRow(s, localAttention, localPlan)), ...myRemoteRows];
+  const others = groupByOwner(team.filter((s) => !isMine(s)));
 
-  const remoteRow = (s: TeamSession): LiveRow => {
-    parents.set(`r:${s.sessionId}`, s.parentSessionId);
-    return {
-      sessionId: s.sessionId,
-      label: sessionLabelFor(s),
-      activity: remoteActivity(s),
-      tone: toneFor(s.status),
-      role: s.kind === "orchestrator" ? "orchestrator" : "plain",
-      needs: s.attention.length,
-      local: false,
-      plan: s.plan,
-      stepTitle: null,
-      observed: s.kind === "observed",
-      remote: s,
-    };
-  };
-
-  const others = new Map<string, { name: string; sessions: TeamSession[] }>();
-  for (const s of team) {
-    const isMine = myUid !== null && s.ownerUid === myUid;
-    if (isMine) {
-      // This process's own sessions echoed back are already listed from the local copy.
-      if (!localIds.has(s.sessionId)) myRows.push(remoteRow(s));
-      continue;
-    }
-    const key = s.ownerUid ?? `unknown:${s.ownerName ?? ""}`;
-    const group = others.get(key) ?? { name: ownerLabel(s), sessions: [] };
-    group.sessions.push(s);
-    others.set(key, group);
-  }
-
-  const parentOf = (prefix: "l" | "r") => (row: LiveRow) => parents.get(`${row.local ? "l" : prefix}:${row.sessionId}`) ?? null;
-  const withSteps = (rows: LiveRow[]) =>
-    rows.map((row) => {
-      if (row.role !== "child" || row.stepTitle) return row;
-      const parent = rows.find((r) => r.role === "orchestrator" && r.sessionId === parentOf("r")(row));
-      const step = stepForSession(parent?.plan, row.sessionId);
-      return step ? { ...row, stepTitle: step.title } : row;
-    });
-
-  const groups: PersonGroup[] = [];
-  groups.push({ key: "you", name: "You", you: true, rows: withSteps(treeOrder(myRows, parentOf("r"))) });
-  const sorted = [...others.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
-  for (const [key, group] of sorted) {
-    groups.push({ key, name: group.name, you: false, rows: withSteps(treeOrder(group.sessions.map(remoteRow), parentOf("r"))) });
-  }
-  return groups;
+  return [
+    { key: "you", name: "You", you: true, rows: orderedRows(myRows, parentOf) },
+    ...others.map((owner) => ({ key: owner.key, name: owner.name, you: false, rows: orderedRows(owner.sessions.map(remoteRow), parentOf) })),
+  ];
 }

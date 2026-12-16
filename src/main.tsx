@@ -43,6 +43,8 @@ import {
 import { currentWorkspace } from "./account/workspace-selection.js";
 import { appStore } from "./store/app-store.js";
 import { getAllDrivers } from "./agents/agent-registry.js";
+import { registerDaemonCommand, registerSetupCommand } from "./commands/observed-sessions-commands.js";
+import { registerRunnerCommand } from "./commands/runner-command.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf-8"));
@@ -310,59 +312,9 @@ program
     process.exit(0);
   });
 
-program
-  .command("runner")
-  .description("Headless cloud runner: run the one job named by FLAIO_JOB_ID, then exit (no TUI)")
-  .option("--once", "Run exactly one job and exit (required)")
-  .action(async (opts: { once?: boolean }) => {
-    if (!opts.once) {
-      process.stderr.write("flaio runner: only --once is supported\n");
-      process.exit(2);
-    }
-    const { runCloudRunnerOnce } = await import("./runner/command.js");
-    const code = await runCloudRunnerOnce();
-    await shutdownAnalytics().catch(() => {});
-    process.exit(code);
-  });
-
-program
-  .command("setup")
-  .description("Make every Claude Code session on this machine visible in Flaio (--global), or undo it (--uninstall)")
-  .option("--global", "Install Flaio's hooks in your Claude Code user settings, the flaio MCP server and the background daemon")
-  .option("--uninstall", "Remove what --global installed (your other hooks stay)")
-  .option("-y, --yes", "Apply without asking")
-  .option("--dry-run", "Show what would change and stop")
-  .option("--no-service", "Do not install the launchd / systemd user service")
-  .option("--no-mcp", "Do not register the user-scope flaio MCP server")
-  .action(
-    async (opts: { global?: boolean; uninstall?: boolean; yes?: boolean; dryRun?: boolean; service: boolean; mcp: boolean }) => {
-      trackCliEvent("cli_command_executed", { command: opts.uninstall ? "setup --uninstall" : "setup --global" });
-      if (opts.global === opts.uninstall) {
-        process.stderr.write("Use exactly one of --global or --uninstall.\n");
-        process.exit(2);
-      }
-      const { runGlobalSetup, runGlobalUninstall, defaultSetupDeps } = await import("./daemon/setup-command.js");
-      try {
-        const setupOpts = { yes: opts.yes, dryRun: opts.dryRun, service: opts.service, mcp: opts.mcp };
-        if (opts.uninstall) await runGlobalUninstall(setupOpts, defaultSetupDeps());
-        else await runGlobalSetup(setupOpts, defaultSetupDeps());
-        process.exit(0);
-      } catch (err) {
-        process.stderr.write(`flaio setup failed: ${err instanceof Error ? err.message : String(err)}\n`);
-        process.exit(1);
-      }
-    },
-  );
-
-program
-  .command("daemon")
-  .description("Run the observed-sessions daemon (Claude Code sessions Flaio did not start); normally started by `flaio setup --global`")
-  .action(async () => {
-    const { runDaemon } = await import("./daemon/daemon.js");
-    const code = await runDaemon();
-    await shutdownAnalytics().catch(() => {});
-    process.exit(code);
-  });
+registerRunnerCommand(program);
+registerSetupCommand(program);
+registerDaemonCommand(program);
 
 // ── helpers ──────────────────────────────────────────────────────────
 function ensureLoaded() {

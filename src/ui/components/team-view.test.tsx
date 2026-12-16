@@ -146,7 +146,7 @@ describe("TeamView", () => {
 
 describe("observed conversation", () => {
   it("wraps by word and keeps the last lines that fit", async () => {
-    const { transcriptLines, wrapWords } = await import("./watch-view.js");
+    const { transcriptLines, wrapWords } = await import("../watch-view-model.js");
     expect(wrapWords("the quick brown fox jumps", 10)).toEqual(["the quick", "brown fox", "jumps"]);
     expect(wrapWords("averyveryverylongword", 5)).toEqual(["avery"]);
     const lines = transcriptLines(

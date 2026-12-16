@@ -167,14 +167,8 @@
     }
   },
   "src/app.tsx": {
-    "max-lines": {
-      "count": 1
-    },
-    "no-restricted-imports": {
-      "count": 1
-    },
     "no-restricted-syntax": {
-      "count": 9
+      "count": 6
     }
   },
   "src/cli-utils.ts": {
@@ -445,7 +439,7 @@
       "count": 1
     },
     "no-restricted-syntax": {
-      "count": 49
+      "count": 40
     }
   },
   "src/mcp/server.ts": {
@@ -1018,17 +1012,6 @@
       "count": 5
     }
   },
-  "src/ui/components/context-panel.tsx": {
-    "functional/immutable-data": {
-      "count": 1
-    },
-    "functional/no-let": {
-      "count": 1
-    },
-    "functional/no-loop-statements": {
-      "count": 1
-    }
-  },
   "src/ui/components/new-session-dialog.tsx": {
     "functional/no-let": {
       "count": 1
@@ -1076,17 +1059,6 @@
       "count": 6
     }
   },
-  "src/ui/components/team-view.tsx": {
-    "functional/immutable-data": {
-      "count": 1
-    },
-    "max-lines": {
-      "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "src/ui/components/terminal-view.tsx": {
     "functional/immutable-data": {
       "count": 1
@@ -1096,17 +1068,6 @@
     },
     "functional/no-loop-statements": {
       "count": 2
-    }
-  },
-  "src/ui/components/watch-view.tsx": {
-    "functional/immutable-data": {
-      "count": 6
-    },
-    "functional/no-let": {
-      "count": 2
-    },
-    "functional/no-loop-statements": {
-      "count": 4
     }
   },
   "src/ui/hooks/use-git-info.ts": {
@@ -1138,25 +1099,6 @@
   "src/ui/layout/status-bar.tsx": {
     "max-lines": {
       "count": 1
-    },
-    "no-restricted-imports": {
-      "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 5
-    }
-  },
-  "src/ui/line.ts": {
-    "functional/no-let": {
-      "count": 5
-    },
-    "functional/no-loop-statements": {
-      "count": 2
-    }
-  },
-  "src/ui/plan-view.ts": {
-    "functional/immutable-data": {
-      "count": 2
     }
   },
   "src/ui/session-rows.ts": {
@@ -1165,25 +1107,6 @@
     },
     "functional/no-loop-statements": {
       "count": 3
-    }
-  },
-  "src/ui/team-rows.ts": {
-    "functional/immutable-data": {
-      "count": 10
-    },
-    "functional/no-loop-statements": {
-      "count": 5
-    }
-  },
-  "src/ui/team-view-model.ts": {
-    "functional/immutable-data": {
-      "count": 14
-    },
-    "functional/no-let": {
-      "count": 1
-    },
-    "functional/no-loop-statements": {
-      "count": 5
     }
   },
   "src/workspace/ticket-workspace.ts": {

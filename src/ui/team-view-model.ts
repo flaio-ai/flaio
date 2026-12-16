@@ -68,14 +68,12 @@ export function actionHints(item: NeedsYouItem): Segment[] {
   switch (item.mode) {
     case "approval":
       return [seg("y", key), seg(" allow   "), seg("n", key), seg(" deny"), ...(item.attention.toolName ? [seg(`   ${item.attention.toolName}`, dim)] : [])];
-    case "options": {
-      const out: Segment[] = [];
-      (item.attention.options ?? []).slice(0, 9).forEach((option, i) => {
-        out.push(seg(`${i + 1}`, key), seg(` ${option}   `));
-      });
-      out.push(seg("r", key), seg(" reply"));
-      return out;
-    }
+    case "options":
+      return [
+        ...(item.attention.options ?? []).slice(0, 9).flatMap((option, i) => [seg(`${i + 1}`, key), seg(` ${option}   `)]),
+        seg("r", key),
+        seg(" reply"),
+      ];
     case "text":
       return [seg("r", key), seg(" reply"), seg(" (or enter)", dim)];
     case "none":
@@ -92,16 +90,22 @@ function needLines(item: NeedsYouItem, selected: boolean, now: number, pending: 
     seg(`${item.owner} · ${item.sessionLabel}`, item.mine ? chalk.white : chalk.cyan),
     seg(`  ${ago(item.attention.createdAt, now).padStart(3)}`, dim),
   ];
-  const extra: Segment[][] = [];
+  return { left, right, extra: needExtraLines(item, selected, pending) };
+}
+
+/** Under a need: the action hints with the answer's progress when selected, else only a failed answer's error. */
+function needExtraLines(item: NeedsYouItem, selected: boolean, pending: PendingAnswer | undefined): Segment[][] {
   if (selected) {
-    const hint: Segment[] = [seg("     "), ...actionHints(item)];
-    if (pending?.state === "sending") hint.push(seg("   sending…", chalk.yellow));
-    if (pending?.state === "failed") hint.push(seg(`   ${pending.error}`, chalk.red));
-    extra.push(hint);
-  } else if (pending?.state === "failed") {
-    extra.push([seg("     "), seg(pending.error, chalk.red)]);
+    return [
+      [
+        seg("     "),
+        ...actionHints(item),
+        ...(pending?.state === "sending" ? [seg("   sending…", chalk.yellow)] : []),
+        ...(pending?.state === "failed" ? [seg(`   ${pending.error}`, chalk.red)] : []),
+      ],
+    ];
   }
-  return { left, right, extra };
+  return pending?.state === "failed" ? [[seg("     "), seg(pending.error, chalk.red)]] : [];
 }
 
 function answeredLine(record: AnsweredRecord, now: number): { left: Segment[]; right: Segment[] } {
@@ -123,74 +127,105 @@ function sessionLine(row: LiveRow, selected: boolean): { left: Segment[]; right:
   const indent = row.role === "child" ? "    " : "  ";
   const markerColor = row.role === "plain" ? undefined : chalk.magenta;
   const nameStyle = row.role === "orchestrator" ? chalk.magenta.bold : selected ? chalk.bold : (t: string) => t;
-  const left: Segment[] = [cursor, seg(indent), seg(ROW_MARKERS[row.role], markerColor), seg(row.label.padEnd(row.role === "child" ? 16 : 18), nameStyle)];
-  if (row.role === "orchestrator" && row.plan && row.plan.steps.length > 0) {
-    left.push(seg(" "), seg(planBar(row.plan, 8), chalk.magenta), seg(` ${planSummary(row.plan)}`, dim));
-  } else if (row.stepTitle) {
-    left.push(seg(" "), seg(oneLine(row.stepTitle), dim));
-  }
-  const right: Segment[] = [];
-  if (row.needs > 0) right.push(seg(`! ${row.needs}  `, chalk.hex("#FFA500").bold));
-  right.push(seg(row.activity, dim), seg(` ${dot.glyph}`, hex(dot.color)));
-  if (!row.local) right.push(seg(row.observed ? "  view" : "  watch", dim));
+  const left: Segment[] = [
+    cursor,
+    seg(indent),
+    seg(ROW_MARKERS[row.role], markerColor),
+    seg(row.label.padEnd(row.role === "child" ? 16 : 18), nameStyle),
+    ...sessionDetail(row),
+  ];
+  const right: Segment[] = [
+    ...(row.needs > 0 ? [seg(`! ${row.needs}  `, chalk.hex("#FFA500").bold)] : []),
+    seg(row.activity, dim),
+    seg(` ${dot.glyph}`, hex(dot.color)),
+    ...(row.local ? [] : [seg(row.observed ? "  view" : "  watch", dim)]),
+  ];
   return { left, right };
 }
 
-export function buildTeamView({ needs, answered, pending, groups, selected, width, now, answeredLimit = 3, emptyNote }: TeamViewInput): TeamViewModel {
-  const lines: TeamLine[] = [];
-  const selectables: Selectable[] = [];
-  let selectedLine = 0;
-  const push = (left: Segment[], right: Segment[] = [], select?: number) => {
-    lines.push({ text: composeLine(left, width, right), ...(select !== undefined ? { select } : {}) });
-  };
-
-  // ---- Needs you
-  push([seg(" NEEDS YOU", sectionStyle), seg(needs.length > 0 ? ` ${needs.length}` : "", chalk.hex("#FFA500").bold)]);
-  if (needs.length === 0) push([seg("   Nothing needs you right now.", dim)]);
-  for (const item of needs) {
-    const index = selectables.length;
-    selectables.push({ kind: "need", item });
-    const isSelected = index === selected;
-    if (isSelected) selectedLine = lines.length;
-    const { left, right, extra } = needLines(item, isSelected, now, pending[item.key]);
-    push(left, right, index);
-    for (const line of extra) push(line);
+/** After the name: an orchestrator's plan progress, or the step a ↳ row runs. */
+function sessionDetail(row: LiveRow): Segment[] {
+  if (row.role === "orchestrator" && row.plan && row.plan.steps.length > 0) {
+    return [seg(" "), seg(planBar(row.plan, 8), chalk.magenta), seg(` ${planSummary(row.plan)}`, dim)];
   }
-  for (const record of answered.slice(0, answeredLimit)) {
-    const { left, right } = answeredLine(record, now);
-    push(left, right);
-  }
+  return row.stepTitle ? [seg(" "), seg(oneLine(row.stepTitle), dim)] : [];
+}
 
-  // ---- Live now
-  push([]);
-  push([seg(" LIVE NOW", sectionStyle)]);
+interface LineDraft {
+  left: Segment[];
+  right?: Segment[];
+  /** Index into `selectables` when the line can be selected. */
+  select?: number;
+}
+
+const plainLine = (left: Segment[]): LineDraft => ({ left });
+
+function needsSection(
+  { needs, answered, pending, selected, now }: Pick<TeamViewInput, "needs" | "answered" | "pending" | "selected" | "now">,
+  answeredLimit: number,
+): LineDraft[] {
+  const header = plainLine([seg(" NEEDS YOU", sectionStyle), seg(needs.length > 0 ? ` ${needs.length}` : "", chalk.hex("#FFA500").bold)]);
+  const empty = needs.length === 0 ? [plainLine([seg("   Nothing needs you right now.", dim)])] : [];
+  const items = needs.flatMap((item, index) => {
+    const { left, right, extra } = needLines(item, index === selected, now, pending[item.key]);
+    return [{ left, right, select: index }, ...extra.map(plainLine)];
+  });
+  const answers = answered.slice(0, answeredLimit).map((record) => answeredLine(record, now));
+  return [header, ...empty, ...items, ...answers];
+}
+
+/** An orchestrator's steps whose session has closed, shown after the last row of its tree. */
+function closedStepLines(rows: readonly LiveRow[], index: number): LineDraft[] {
+  const row = rows[index];
+  const next = rows[index + 1];
+  const lastOfTree = row.role !== "plain" && (!next || next.role !== "child");
+  if (!lastOfTree) return [];
+  const orchestrator = [...rows.slice(0, index + 1)].reverse().find((r) => r.role === "orchestrator");
+  return closedSteps(orchestrator?.plan).map((step) =>
+    plainLine([
+      seg("         "),
+      seg(`${STEP_GLYPHS[step.status]} `, hex(STEP_COLORS[step.status])),
+      seg(oneLine(step.title), dim),
+      seg(step.status === "done" || step.status === "failed" ? "  closed" : "  not started", dim),
+    ]),
+  );
+}
+
+function personLines(group: PersonGroup, firstIndex: number, selected: number): LineDraft[] {
+  const count = group.rows.length;
+  const header = plainLine([seg("  "), seg(group.name, group.you ? chalk.white.bold : chalk.cyan.bold), seg(` · ${count} session${count === 1 ? "" : "s"}`, dim)]);
+  const empty = group.you && count === 0 ? [plainLine([seg("      No sessions. Ctrl+T starts one.", dim)])] : [];
+  const rows = group.rows.flatMap((row, i) => {
+    const index = firstIndex + i;
+    const { left, right } = sessionLine(row, index === selected);
+    return [{ left, right, select: index }, ...closedStepLines(group.rows, i)];
+  });
+  return [header, ...empty, ...rows];
+}
+
+function liveSection(groups: readonly PersonGroup[], firstIndex: number, selected: number, emptyNote: string | undefined): LineDraft[] {
+  const heading = [plainLine([]), plainLine([seg(" LIVE NOW", sectionStyle)])];
   const total = groups.reduce((n, g) => n + g.rows.length, 0);
   // One empty state: no per-person headers when nobody has a session.
-  if (total === 0) push([seg(emptyNote ?? "   No live sessions in this workspace. Ctrl+T starts one.", dim)]);
-  for (const group of total === 0 ? [] : groups) {
-    if (group.rows.length === 0 && !group.you) continue;
-    const count = group.rows.length;
-    push([seg("  "), seg(group.name, group.you ? chalk.white.bold : chalk.cyan.bold), seg(` · ${count} session${count === 1 ? "" : "s"}`, dim)]);
-    if (group.you && count === 0) push([seg("      No sessions. Ctrl+T starts one.", dim)]);
-    group.rows.forEach((row, i) => {
-      const index = selectables.length;
-      selectables.push({ kind: "session", row });
-      if (index === selected) selectedLine = lines.length;
-      const { left, right } = sessionLine(row, index === selected);
-      push(left, right, index);
-      // After an orchestrator's last child: the steps whose session has closed.
-      const next = group.rows[i + 1];
-      const lastOfTree = row.role !== "plain" && (!next || next.role !== "child");
-      if (lastOfTree) {
-        const orchestrator = [...group.rows.slice(0, i + 1)].reverse().find((r) => r.role === "orchestrator");
-        for (const step of closedSteps(orchestrator?.plan)) {
-          push([seg("         "), seg(`${STEP_GLYPHS[step.status]} `, hex(STEP_COLORS[step.status])), seg(oneLine(step.title), dim), seg(step.status === "done" || step.status === "failed" ? "  closed" : "  not started", dim)]);
-        }
-      }
-    });
-  }
+  if (total === 0) return [...heading, plainLine([seg(emptyNote ?? "   No live sessions in this workspace. Ctrl+T starts one.", dim)])];
+  const firstIndexes = groups.map((_, i) => firstIndex + groups.slice(0, i).reduce((n, g) => n + g.rows.length, 0));
+  const people = groups.flatMap((group, i) => (group.rows.length === 0 && !group.you ? [] : personLines(group, firstIndexes[i], selected)));
+  return [...heading, ...people];
+}
 
-  return { lines, selectables, selectedLine };
+const renderLine =
+  (width: number) =>
+  ({ left, right = [], select }: LineDraft): TeamLine => ({ text: composeLine(left, width, right), ...(select !== undefined ? { select } : {}) });
+
+export function buildTeamView({ needs, answered, pending, groups, selected, width, now, answeredLimit = 3, emptyNote }: TeamViewInput): TeamViewModel {
+  const selectables: Selectable[] = [
+    ...needs.map((item): Selectable => ({ kind: "need", item })),
+    ...groups.flatMap((group) => group.rows.map((row): Selectable => ({ kind: "session", row }))),
+  ];
+  const drafts = [...needsSection({ needs, answered, pending, selected, now }, answeredLimit), ...liveSection(groups, needs.length, selected, emptyNote)];
+  const lines = drafts.map(renderLine(width));
+  const selectedIndex = lines.findIndex((line) => line.select === selected);
+  return { lines, selectables, selectedLine: Math.max(0, selectedIndex) };
 }
 
 /** Lines `[start, end)` to show so the selected line stays visible. */

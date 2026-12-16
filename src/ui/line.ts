@@ -20,6 +20,36 @@ export function segmentsWidth(segments: readonly Segment[]): number {
   return segments.reduce((w, s) => w + stringWidth(s.text), 0);
 }
 
+interface LeftFill {
+  text: string;
+  used: number;
+  /** A segment was cut (or there is no room left): nothing more fits. */
+  full: boolean;
+}
+
+const paint = (segment: Segment, text: string): string => (segment.style ? segment.style(text) : text);
+
+/** The segment's text, cut with "…" to `room` columns when it is wider. */
+function fitToRoom(text: string, room: number): string {
+  if (stringWidth(text) <= room) return text;
+  return room > 1 ? `${truncateToWidth(text, room - 1)}…` : truncateToWidth(text, room);
+}
+
+/** Left segments drawn into at most `maxWidth` columns, stopping at the first one that had to be cut. */
+function fillLeft(left: readonly Segment[], maxWidth: number): LeftFill {
+  return left.reduce<LeftFill>(
+    (fill, segment) => {
+      if (fill.full) return fill;
+      const room = maxWidth - fill.used;
+      if (room <= 0) return { ...fill, full: true };
+      const text = fitToRoom(segment.text, room);
+      const textWidth = stringWidth(text);
+      return { text: fill.text + paint(segment, text), used: fill.used + textWidth, full: textWidth < stringWidth(segment.text) };
+    },
+    { text: "", used: 0, full: false },
+  );
+}
+
 /**
  * Left segments then right segments, right-aligned, exactly `width` columns.
  * The left part is cut first (with "…") when both do not fit; the right part
@@ -27,30 +57,15 @@ export function segmentsWidth(segments: readonly Segment[]): number {
  */
 export function composeLine(left: readonly Segment[], width: number, right: readonly Segment[] = []): string {
   if (width <= 0) return "";
-  let rightWidth = segmentsWidth(right);
-  let rightParts = right;
-  if (rightWidth > 0 && rightWidth + 2 > width) {
-    rightParts = [];
-    rightWidth = 0;
-  }
+  const fullRightWidth = segmentsWidth(right);
+  const rightFits = fullRightWidth === 0 || fullRightWidth + 2 <= width;
+  const rightParts = rightFits ? right : [];
+  const rightWidth = rightFits ? fullRightWidth : 0;
   const leftMax = width - (rightWidth > 0 ? rightWidth + 1 : 0);
-  let out = "";
-  let used = 0;
-  for (const segment of left) {
-    const room = leftMax - used;
-    if (room <= 0) break;
-    const w = stringWidth(segment.text);
-    let text = segment.text;
-    if (w > room) text = room > 1 ? `${truncateToWidth(text, room - 1)}…` : truncateToWidth(text, room);
-    const tw = stringWidth(text);
-    out += segment.style ? segment.style(text) : text;
-    used += tw;
-    if (tw < w) break;
-  }
-  const gap = width - used - rightWidth;
-  out += " ".repeat(Math.max(0, gap));
-  for (const segment of rightParts) out += segment.style ? segment.style(segment.text) : segment.text;
-  return out;
+  const filled = fillLeft(left, leftMax);
+  const gap = width - filled.used - rightWidth;
+  const rightText = rightParts.map((segment) => paint(segment, segment.text)).join("");
+  return filled.text + " ".repeat(Math.max(0, gap)) + rightText;
 }
 
 /** "now", "3m", "2h", "4d": how long ago `at` was. */

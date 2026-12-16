@@ -1,5 +1,3 @@
-import path from "node:path";
-import os from "node:os";
 import { createStore } from "zustand/vanilla";
 import { ConnectorManager } from "../connectors/connector-manager.js";
 import { SlackAdapter, type SlackConfig } from "../connectors/adapters/slack-adapter.js";
@@ -13,14 +11,7 @@ import { initTeamMemory } from "../memory/index.js";
 import { wireSessionOutcomes } from "../relay/session-outcomes.js";
 import { startOrchestrator, stopOrchestrator } from "../orchestrator/index.js";
 import { setRelayLoggedIn, clearSessionState } from "../relay/relay-store.js";
-import { installHooks } from "../hooks/install.js";
-import { claudePaths, hasGlobalSetup, readSettingsFile } from "../daemon/global-setup.js";
-import {
-  installHookScripts,
-  getClaudeHooksConfig,
-  getClaudeStatusLineConfig,
-  mergeSettingsFile,
-} from "../agents/sideband/hook-scripts.js";
+import { installClaudeHooks } from "./claude-hook-setup.js";
 import { appStore, getSessionInstance, setPermissionPending, clearPermissionPending } from "./app-store.js";
 import { settingsStore } from "./settings-store.js";
 import type { AgentStatus } from "../agents/drivers/base-driver.js";
@@ -163,15 +154,6 @@ let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let syncInProgress = false;
 let lastSlackFields: string | null = null;
 
-/** True when `flaio setup --global` hooks are in the user's Claude settings. */
-async function isGlobalSetupInstalled(): Promise<boolean> {
-  try {
-    return hasGlobalSetup(await readSettingsFile(claudePaths().settingsPath));
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Start the HookServer IPC and wire all bridges.
  * Safe to call multiple times — only the first call has effect.
@@ -185,28 +167,8 @@ export async function startConnectors(): Promise<void> {
     settingsStore.getState().load();
   }
 
-  // `flaio setup --global` already installed one Flaio entry per event (and
-  // removed these per-app hooks): re-adding them would duplicate every hook.
-  const globalSetup = await isGlobalSetupInstalled();
-
-  // Install/upgrade IPC hooks (PermissionRequest, PostToolUse, Notification)
-  if (!globalSetup) installHooks({ silent: true });
-
-  // Install sideband hooks for all Claude Code events (status detection)
-  if (globalSetup) {
-    // Keep the scripts current; the settings entries are setup's.
-    await installHookScripts().catch(() => {});
-  } else {
-    try {
-      const { hookPath, statusLinePath } = await installHookScripts();
-      const claudeSettingsPath = path.join(os.homedir(), ".claude", "settings.json");
-      const hooksCfg = getClaudeHooksConfig(hookPath);
-      const statusLineCfg = getClaudeStatusLineConfig(statusLinePath);
-      await mergeSettingsFile(claudeSettingsPath, { ...hooksCfg, ...statusLineCfg });
-    } catch {
-      // Best effort — sideband hooks are optional, PTY polling is the fallback
-    }
-  }
+  // Per-app hooks, or only fresh scripts when `flaio setup --global` owns the entries.
+  await installClaudeHooks();
 
   await hookServer.start();
   await portalServer.start();
