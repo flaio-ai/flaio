@@ -22,6 +22,7 @@ import {
   type CommandResult,
   type FlaioCommand,
   type RunCommand,
+  type SettingsPlan,
 } from "./global-setup.js";
 import { installService, uninstallService, type ServicePlatform } from "./service.js";
 
@@ -94,6 +95,65 @@ function homeOf(env: NodeJS.ProcessEnv): string {
   return env.HOME;
 }
 
+/** Print the plan's lines, or `none` when there is nothing to change. */
+function printChanges(out: (line: string) => void, changes: string[], none: string): void {
+  if (changes.length === 0) out(none);
+  else changes.forEach((line) => out(`  ${line}`));
+}
+
+function notApplied(changes: string[]): SetupOutcome {
+  return { applied: false, changes, backup: null, warnings: [] };
+}
+
+/** Back up and write the planned settings (only when something changes). Returns the backup path. */
+async function writePlannedSettings(settingsPath: string, plan: SettingsPlan, deps: SetupDeps): Promise<string | null> {
+  if (plan.changes.length === 0) return null;
+  const backup = await backupFile(settingsPath, deps.now());
+  await writeSettingsFile(settingsPath, plan.next);
+  if (backup) deps.out(`Backup: ${backup}`);
+  return backup;
+}
+
+/** The output of a failed `claude` command, or its exit code when it printed nothing. */
+export function commandOutput(result: CommandResult): string {
+  return (result.stderr || result.stdout).trim() || `exit ${result.code}`;
+}
+
+/** A missing server is what uninstall wants: not a failure. */
+export function isMcpRemoveFailure(result: CommandResult): boolean {
+  return result.code !== 0 && !/not found|no .*server/i.test(result.stderr + result.stdout);
+}
+
+async function registerMcpWarnings(deps: SetupDeps): Promise<string[]> {
+  const r = await registerUserMcp((c, a) => deps.run(c, a, deps.env), deps.flaio);
+  return r.code !== 0 ? [`claude mcp add-json failed: ${commandOutput(r)}`] : [];
+}
+
+async function unregisterMcpWarnings(deps: SetupDeps): Promise<string[]> {
+  const r = await unregisterUserMcp((c, a) => deps.run(c, a, deps.env));
+  return isMcpRemoveFailure(r) ? [`claude mcp remove failed: ${commandOutput(r)}`] : [];
+}
+
+async function installServiceWarnings(home: string, deps: SetupDeps): Promise<string[]> {
+  const svc = await installService(
+    { home, flaio: deps.flaio, pathEnv: deps.env.PATH ?? "/usr/bin:/bin", uid: deps.uid, run: (c, a) => deps.run(c, a, deps.env) },
+    deps.platform,
+  );
+  if (svc.filePath) deps.out(`Service: ${svc.filePath}`);
+  return svc.warnings;
+}
+
+async function uninstallServiceWarnings(home: string, deps: SetupDeps): Promise<string[]> {
+  const svc = await uninstallService({ home, uid: deps.uid, run: (c, a) => deps.run(c, a, deps.env) }, deps.platform);
+  return svc.warnings;
+}
+
+function finish(deps: SetupDeps, changes: string[], backup: string | null, warnings: string[], done: string): SetupOutcome {
+  warnings.forEach((w) => deps.out(`Warning: ${w}`));
+  deps.out(done);
+  return { applied: true, changes, backup, warnings };
+}
+
 export async function runGlobalSetup(opts: SetupOptions, deps: SetupDeps): Promise<SetupOutcome> {
   const home = homeOf(deps.env);
   const { settingsPath } = claudePaths(deps.env);
@@ -105,43 +165,30 @@ export async function runGlobalSetup(opts: SetupOptions, deps: SetupDeps): Promi
   };
   const settings = await readSettingsFile(settingsPath);
   const plan = planGlobalSetup(settings, scripts);
-  const outcome: SetupOutcome = { applied: false, changes: plan.changes, backup: null, warnings: [] };
 
   deps.out(`Claude Code settings: ${settingsPath}`);
-  if (plan.changes.length === 0) deps.out("  Hooks are already set up; nothing to change.");
-  else for (const line of plan.changes) deps.out(`  ${line}`);
+  printChanges(deps.out, plan.changes, "  Hooks are already set up; nothing to change.");
   if (opts.mcp !== false) deps.out(`User MCP server: flaio (${[deps.flaio.command, ...deps.flaio.args, "mcp"].join(" ")})`);
   if (opts.service !== false) deps.out("Background service: flaio daemon (starts at login)");
-  if (opts.dryRun) return outcome;
+  if (opts.dryRun) return notApplied(plan.changes);
 
   if (!opts.yes && !(await deps.confirm("Apply these changes?"))) {
     deps.out("Nothing changed.");
-    return outcome;
+    return notApplied(plan.changes);
   }
 
   // Scripts first: the settings must never point at hooks that are not there.
   await installHookScripts(hookDir);
-  if (plan.changes.length > 0) {
-    outcome.backup = await backupFile(settingsPath, deps.now());
-    await writeSettingsFile(settingsPath, plan.next);
-    if (outcome.backup) deps.out(`Backup: ${outcome.backup}`);
-  }
-  if (opts.mcp !== false) {
-    const r = await registerUserMcp((c, a) => deps.run(c, a, deps.env), deps.flaio);
-    if (r.code !== 0) outcome.warnings.push(`claude mcp add-json failed: ${(r.stderr || r.stdout).trim() || `exit ${r.code}`}`);
-  }
-  if (opts.service !== false) {
-    const svc = await installService(
-      { home, flaio: deps.flaio, pathEnv: deps.env.PATH ?? "/usr/bin:/bin", uid: deps.uid, run: (c, a) => deps.run(c, a, deps.env) },
-      deps.platform,
-    );
-    outcome.warnings.push(...svc.warnings);
-    if (svc.filePath) deps.out(`Service: ${svc.filePath}`);
-  }
-  for (const w of outcome.warnings) deps.out(`Warning: ${w}`);
-  outcome.applied = true;
-  deps.out("Done. Claude Code sessions started from now on are visible in Flaio.");
-  return outcome;
+  const backup = await writePlannedSettings(settingsPath, plan, deps);
+  const mcpWarnings = opts.mcp !== false ? await registerMcpWarnings(deps) : [];
+  const serviceWarnings = opts.service !== false ? await installServiceWarnings(home, deps) : [];
+  return finish(
+    deps,
+    plan.changes,
+    backup,
+    [...mcpWarnings, ...serviceWarnings],
+    "Done. Claude Code sessions started from now on are visible in Flaio.",
+  );
 }
 
 export async function runGlobalUninstall(opts: SetupOptions, deps: SetupDeps): Promise<SetupOutcome> {
@@ -149,36 +196,25 @@ export async function runGlobalUninstall(opts: SetupOptions, deps: SetupDeps): P
   const { settingsPath } = claudePaths(deps.env);
   const settings = await readSettingsFile(settingsPath);
   const plan = planGlobalUninstall(settings);
-  const outcome: SetupOutcome = { applied: false, changes: plan.changes, backup: null, warnings: [] };
 
   deps.out(`Claude Code settings: ${settingsPath}`);
-  if (plan.changes.length === 0) deps.out("  No Flaio hooks found.");
-  else for (const line of plan.changes) deps.out(`  ${line}`);
+  printChanges(deps.out, plan.changes, "  No Flaio hooks found.");
   if (opts.mcp !== false) deps.out("User MCP server: remove flaio");
   if (opts.service !== false) deps.out("Background service: stop and remove");
-  if (opts.dryRun) return outcome;
+  if (opts.dryRun) return notApplied(plan.changes);
   if (!opts.yes && !(await deps.confirm("Remove Flaio from Claude Code?"))) {
     deps.out("Nothing changed.");
-    return outcome;
+    return notApplied(plan.changes);
   }
 
-  if (plan.changes.length > 0) {
-    outcome.backup = await backupFile(settingsPath, deps.now());
-    await writeSettingsFile(settingsPath, plan.next);
-    if (outcome.backup) deps.out(`Backup: ${outcome.backup}`);
-  }
-  if (opts.mcp !== false) {
-    const r = await unregisterUserMcp((c, a) => deps.run(c, a, deps.env));
-    if (r.code !== 0 && !/not found|no .*server/i.test(r.stderr + r.stdout)) {
-      outcome.warnings.push(`claude mcp remove failed: ${(r.stderr || r.stdout).trim() || `exit ${r.code}`}`);
-    }
-  }
-  if (opts.service !== false) {
-    const svc = await uninstallService({ home, uid: deps.uid, run: (c, a) => deps.run(c, a, deps.env) }, deps.platform);
-    outcome.warnings.push(...svc.warnings);
-  }
-  for (const w of outcome.warnings) deps.out(`Warning: ${w}`);
-  outcome.applied = true;
-  deps.out("Done. Flaio's hooks are removed; your other hooks are unchanged.");
-  return outcome;
+  const backup = await writePlannedSettings(settingsPath, plan, deps);
+  const mcpWarnings = opts.mcp !== false ? await unregisterMcpWarnings(deps) : [];
+  const serviceWarnings = opts.service !== false ? await uninstallServiceWarnings(home, deps) : [];
+  return finish(
+    deps,
+    plan.changes,
+    backup,
+    [...mcpWarnings, ...serviceWarnings],
+    "Done. Flaio's hooks are removed; your other hooks are unchanged.",
+  );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalKeysFor, planAnswer, selectOptionKeys, DIALOG_CLOSE_DELAY_MS } from "./answer.js";
+import { approvalKeysFor, planAnswer, selectOptionKeys, typeAfterDialog, DIALOG_CLOSE_DELAY_MS } from "./answer.js";
 import type { OpenAttention } from "./extract.js";
 
 const approval: OpenAttention = {
@@ -48,5 +48,19 @@ describe("planAnswer", () => {
   it("navigates with arrows past the ninth option", () => {
     expect(selectOptionKeys(0)).toBe("1");
     expect(selectOptionKeys(9)).toBe(`${"\x1b[B".repeat(9)}\r`);
+  });
+});
+
+describe("typeAfterDialog", () => {
+  it("waits for the dialog to close, then types the text", () => {
+    expect(typeAfterDialog("do this")).toEqual([
+      { kind: "wait", ms: DIALOG_CLOSE_DELAY_MS },
+      { kind: "type", text: "do this" },
+    ]);
+  });
+
+  it("is empty without text", () => {
+    expect(typeAfterDialog(null)).toEqual([]);
+    expect(typeAfterDialog("")).toEqual([]);
   });
 });

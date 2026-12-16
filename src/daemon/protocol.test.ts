@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { parseHookMessage, payloadSessionId } from "./protocol.js";
+import { parseHookMessage, payloadSessionId, parseJsonLine } from "./protocol.js";
 
 const env = { v: 1, claudePid: 7, entrypoint: "cli", flaioParentSessionId: "", payload: { session_id: "abc" } };
+
+describe("parseJsonLine", () => {
+  it("parses a JSON line", () => {
+    expect(parseJsonLine('{"a":1}')).toEqual({ a: 1 });
+  });
+
+  it("returns undefined for malformed or empty input", () => {
+    expect(parseJsonLine("{oops")).toBeUndefined();
+    expect(parseJsonLine("")).toBeUndefined();
+  });
+});
 
 describe("parseHookMessage", () => {
   it("parses the four request types", () => {

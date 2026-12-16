@@ -85,6 +85,22 @@ export function endsWithQuestion(text: string): boolean {
   return /\?[\s*_`)\]"'”’]*$/.test(last);
 }
 
+/** JSON of the arguments, or "" when there are none or they do not serialise. */
+export function argsJson(args: Record<string, unknown>): string {
+  if (Object.keys(args).length === 0) return "";
+  try {
+    return JSON.stringify(args);
+  } catch {
+    return "";
+  }
+}
+
+/** The tool name followed by its arguments (capped), or the name alone without arguments. */
+function describeToolArgs(toolName: string, args: Record<string, unknown>): string {
+  const json = argsJson(args);
+  return json ? `${toolName} ${capped(json, 300)}` : toolName;
+}
+
 /** One line describing what a tool wants to do, for an approval item. */
 export function describeToolRequest(toolName: string, input: unknown): string {
   const args = isRecord(input) ? input : {};
@@ -92,21 +108,25 @@ export function describeToolRequest(toolName: string, input: unknown): string {
   const filePath = str(args.file_path) ?? str(args.notebook_path) ?? str(args.path);
   const url = str(args.url);
   const description = str(args.description);
-  let what: string;
-  if (command) what = `${toolName}: ${command}`;
-  else if (filePath) what = `${toolName} ${filePath}`;
-  else if (url) what = `${toolName} ${url}`;
-  else {
-    let json: string;
-    try {
-      json = Object.keys(args).length > 0 ? JSON.stringify(args) : "";
-    } catch {
-      json = "";
-    }
-    what = json ? `${toolName} ${capped(json, 300)}` : toolName;
-  }
+  const what = command
+    ? `${toolName}: ${command}`
+    : filePath
+      ? `${toolName} ${filePath}`
+      : url
+        ? `${toolName} ${url}`
+        : describeToolArgs(toolName, args);
   const line = description && command ? `${what}\n${description}` : what;
   return capAttentionText(`Allow ${line}?`);
+}
+
+/** Option labels of an AskUserQuestion question (strings or `{ label }`), capped in length and count. */
+export function optionLabels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((opt: unknown) => (isRecord(opt) ? str(opt.label) : str(opt)))
+    .filter((label): label is string => label !== undefined)
+    .map((label) => capped(label, LIVE_SESSION_LIMITS.option))
+    .slice(0, LIVE_SESSION_LIMITS.options);
 }
 
 /** The first question of an AskUserQuestion input, or null when it has none. */
@@ -117,14 +137,7 @@ export function questionFromToolInput(input: unknown): { text: string; options: 
   const question = str(first.question);
   if (!question) return null;
   const header = str(first.header);
-  const options: string[] = [];
-  if (Array.isArray(first.options)) {
-    for (const opt of first.options) {
-      const label = isRecord(opt) ? str(opt.label) : str(opt);
-      if (label) options.push(capped(label, LIVE_SESSION_LIMITS.option));
-      if (options.length >= LIVE_SESSION_LIMITS.options) break;
-    }
-  }
+  const options = optionLabels(first.options);
   const text = header && header !== question ? `${header}: ${question}` : question;
   return { text: capAttentionText(text), options };
 }
@@ -134,14 +147,24 @@ function toolInputOf(event: HookEvent): unknown {
 }
 
 function questionItem(text: string, options: string[], channel: AttentionChannel, ctx: ExtractContext): OpenAttention {
-  const attention: SessionAttention = { kind: "question", text, requestId: ctx.newId(), createdAt: ctx.now };
-  if (options.length > 0) attention.options = options;
+  const attention: SessionAttention = {
+    kind: "question",
+    text,
+    requestId: ctx.newId(),
+    createdAt: ctx.now,
+    ...(options.length > 0 ? { options } : {}),
+  };
   return { attention, channel };
 }
 
 function approvalItem(text: string, toolName: string | undefined, ctx: ExtractContext): OpenAttention {
-  const attention: SessionAttention = { kind: "approval", text, requestId: ctx.newId(), createdAt: ctx.now };
-  if (toolName) attention.toolName = capped(toolName, LIVE_SESSION_LIMITS.toolName);
+  const attention: SessionAttention = {
+    kind: "approval",
+    text,
+    requestId: ctx.newId(),
+    createdAt: ctx.now,
+    ...(toolName ? { toolName: capped(toolName, LIVE_SESSION_LIMITS.toolName) } : {}),
+  };
   return { attention, channel: "permission" };
 }
 
@@ -216,6 +239,11 @@ function screenTail(lines: readonly string[], count: number): string[] {
   return lines.map(cleanScreenLine).filter((l) => l !== "").slice(-count);
 }
 
+/** Index of the last line that ends with a question, or -1. */
+export function lastQuestionIndex(lines: readonly string[]): number {
+  return lines.reduce((found, line, index) => (endsWithQuestion(line) ? index : found), -1);
+}
+
 /** Lines of the screen shown for an approval: the dialog at the bottom. */
 const APPROVAL_SCREEN_LINES = 12;
 /** Lines searched for a question at the end of the agent's turn. */
@@ -240,12 +268,10 @@ export function extractFromScreen(
   }
   if (status === "waiting_input") {
     const tail = screenTail(lines, QUESTION_SCREEN_LINES);
-    for (let i = tail.length - 1; i >= 0; i--) {
-      const line = tail[i] ?? "";
-      if (endsWithQuestion(line)) {
-        const text = tail.slice(Math.max(0, i - 2), i + 1).join("\n");
-        return { op: "open_if_none", item: questionItem(capAttentionText(text), [], "prompt", ctx) };
-      }
+    const i = lastQuestionIndex(tail);
+    if (i >= 0) {
+      const text = tail.slice(Math.max(0, i - 2), i + 1).join("\n");
+      return { op: "open_if_none", item: questionItem(capAttentionText(text), [], "prompt", ctx) };
     }
     return CLEAR;
   }

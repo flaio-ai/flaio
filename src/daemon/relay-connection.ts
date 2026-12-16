@@ -77,7 +77,7 @@ export class DaemonRelayConnection {
   private scheduleReconnect(): void {
     if (this.stopped) return;
     const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** Math.min(this.attempt, 6));
-    this.attempt++;
+    this.attempt = this.attempt + 1;
     this.retry?.cancel();
     this.retry = this.timer(() => {
       this.retry = null;
@@ -99,23 +99,17 @@ export class DaemonRelayConnection {
 
   private async connectOnce(): Promise<void> {
     if (this.stopped) return;
-    let token: string | null;
-    try {
-      token = await this.freshToken();
-    } catch (err) {
+    const token = await this.freshToken().catch((err: unknown) => {
       this.deps.log?.(`token check failed: ${err instanceof Error ? err.message : String(err)}`);
-      token = null;
-    }
+      return null;
+    });
     if (!token) {
       // Not logged in (or the login expired): try again later; `flaio login` fixes it.
       this.scheduleReconnect();
       return;
     }
-    let link: RelayLink;
-    try {
-      link = await this.deps.connect(this.deps.relayUrl());
-    } catch (err) {
-      this.deps.log?.(err instanceof Error ? err.message : String(err));
+    const link = await this.openLink();
+    if (!link) {
       this.scheduleReconnect();
       return;
     }
@@ -134,6 +128,16 @@ export class DaemonRelayConnection {
       this.scheduleReconnect();
     });
     link.send({ type: "cli_auth", token });
+  }
+
+  /** Connect to the relay; null (logged) when it fails. */
+  private async openLink(): Promise<RelayLink | null> {
+    try {
+      return await this.deps.connect(this.deps.relayUrl());
+    } catch (err) {
+      this.deps.log?.(err instanceof Error ? err.message : String(err));
+      return null;
+    }
   }
 
   private handleRaw(link: RelayLink, raw: unknown): void {

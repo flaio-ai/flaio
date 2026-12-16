@@ -1,0 +1,232 @@
+{
+  "claude": {
+    "hooks": {
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh SessionStart"
+            }
+          ],
+          "matcher": ""
+        }
+      ],
+      "UserPromptSubmit": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh UserPromptSubmit"
+            }
+          ]
+        }
+      ],
+      "PreToolUse": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh PreToolUse"
+            }
+          ],
+          "matcher": ""
+        }
+      ],
+      "PermissionRequest": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh PermissionRequest"
+            }
+          ],
+          "matcher": ""
+        }
+      ],
+      "PostToolUse": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh PostToolUse"
+            }
+          ],
+          "matcher": ""
+        }
+      ],
+      "PostToolUseFailure": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh PostToolUseFailure"
+            }
+          ],
+          "matcher": ""
+        }
+      ],
+      "Notification": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh Notification"
+            }
+          ],
+          "matcher": ""
+        }
+      ],
+      "SubagentStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh SubagentStart"
+            }
+          ],
+          "matcher": ""
+        }
+      ],
+      "SubagentStop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh SubagentStop"
+            }
+          ],
+          "matcher": ""
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh Stop"
+            }
+          ]
+        }
+      ],
+      "TaskCompleted": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh TaskCompleted"
+            }
+          ]
+        }
+      ],
+      "PreCompact": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh PreCompact"
+            }
+          ],
+          "matcher": ""
+        }
+      ],
+      "SessionEnd": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/h/relay-hook.sh SessionEnd"
+            }
+          ],
+          "matcher": ""
+        }
+      ]
+    }
+  },
+  "statusLine": {
+    "statusLine": {
+      "type": "command",
+      "command": "/h/relay-statusline.sh"
+    }
+  },
+  "gemini": {
+    "hooks": {
+      "BeforeTool": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh"
+        }
+      ],
+      "AfterTool": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh"
+        }
+      ],
+      "BeforeAgent": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh"
+        }
+      ],
+      "AfterAgent": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh"
+        }
+      ],
+      "SessionStart": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh"
+        }
+      ],
+      "SessionEnd": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh"
+        }
+      ]
+    }
+  },
+  "copilot": {
+    "hooks": {
+      "sessionStart": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh sessionStart"
+        }
+      ],
+      "sessionEnd": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh sessionEnd"
+        }
+      ],
+      "userPromptSubmitted": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh userPromptSubmitted"
+        }
+      ],
+      "preToolUse": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh preToolUse"
+        }
+      ],
+      "postToolUse": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh postToolUse"
+        }
+      ],
+      "errorOccurred": [
+        {
+          "type": "command",
+          "command": "/h/relay-hook.sh errorOccurred"
+        }
+      ]
+    }
+  }
+}

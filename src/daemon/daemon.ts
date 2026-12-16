@@ -64,8 +64,32 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
   const socketPath = opts.socketPath ?? process.env.FLAIO_DAEMON_SOCKET ?? defaultDaemonSocketPath();
   const toolsAvailable = await isUserMcpRegistered().catch(() => false);
 
-  // eslint-disable-next-line prefer-const -- assigned after `sessions`, which needs it
-  let relay: DaemonRelayConnection;
+  // Its callbacks reach `sessions` and `memory`, which exist before `relay.start()` runs.
+  const relay = new DaemonRelayConnection({
+    connect: connectRelay,
+    relayUrl: () => process.env.RELAY_URL || settingsStore.getState().config.relay.relayUrl,
+    getToken: () => {
+      settingsStore.getState().reloadTokens();
+      return settingsStore.getState().config.relay.authToken ?? null;
+    },
+    refreshToken: async () => {
+      const r = await refreshAuthTokenDetailed();
+      return r.ok ? { ok: true, token: r.token } : { ok: false, reason: r.reason };
+    },
+    tokenExpiry: (token) => getTokenExpiry(token),
+    onMessage: (msg) => {
+      sessions.handleRelayMessage(msg);
+      if (msg.type === "relay_team_memory") memory.handleTeamMemory(msg);
+      else if (msg.type === "relay_memory_search_result") memory.handleSearchResult(msg);
+      else if (msg.type === "relay_memory_propose_result") memory.handleProposeResult(msg);
+    },
+    onReady: () => {
+      sessions.onRelayReady();
+      memory.relayConnected();
+    },
+    log,
+  });
+
   const memoryEnabled = () => settingsStore.getState().config.memory?.enabled !== false;
   const sessions = new ObservedSessions({
     send: (msg) => relay.send(msg),
@@ -101,31 +125,6 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
     isEnabled: memoryEnabled,
   });
 
-  relay = new DaemonRelayConnection({
-    connect: connectRelay,
-    relayUrl: () => process.env.RELAY_URL || settingsStore.getState().config.relay.relayUrl,
-    getToken: () => {
-      settingsStore.getState().reloadTokens();
-      return settingsStore.getState().config.relay.authToken ?? null;
-    },
-    refreshToken: async () => {
-      const r = await refreshAuthTokenDetailed();
-      return r.ok ? { ok: true, token: r.token } : { ok: false, reason: r.reason };
-    },
-    tokenExpiry: (token) => getTokenExpiry(token),
-    onMessage: (msg) => {
-      sessions.handleRelayMessage(msg);
-      if (msg.type === "relay_team_memory") memory.handleTeamMemory(msg);
-      else if (msg.type === "relay_memory_search_result") memory.handleSearchResult(msg);
-      else if (msg.type === "relay_memory_propose_result") memory.handleProposeResult(msg);
-    },
-    onReady: () => {
-      sessions.onRelayReady();
-      memory.relayConnected();
-    },
-    log,
-  });
-
   const server = new DaemonSocketServer({
     socketPath,
     onRequest: (msg, conn) => sessions.handleHook(msg, conn),
@@ -151,13 +150,11 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
 
 /** `flaio daemon`: run until SIGINT/SIGTERM. Resolves with the exit code. */
 export async function runDaemon(): Promise<number> {
-  let handle: DaemonHandle;
-  try {
-    handle = await startDaemon();
-  } catch (err) {
+  const handle = await startDaemon().catch((err: unknown) => {
     log(err instanceof Error ? err.message : String(err));
-    return 1;
-  }
+    return null;
+  });
+  if (!handle) return 1;
   await new Promise<void>((resolve) => {
     process.once("SIGINT", resolve);
     process.once("SIGTERM", resolve);

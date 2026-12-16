@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { HookEvent } from "../sideband/status-resolver.js";
 import {
+  argsJson,
+  lastQuestionIndex,
+  optionLabels,
   capAttentionText,
   describeToolRequest,
   endsWithQuestion,
@@ -159,5 +162,41 @@ describe("extractFromScreen (per driver screens)", () => {
     expect(extractFromScreen("waiting_input", ["Done.", "> "], ctx)).toEqual({ op: "clear" });
     expect(extractFromScreen("running", [], ctx)).toEqual({ op: "clear" });
     expect(extractFromScreen("waiting_permission", [], ctx).op).toBe("open_if_none");
+  });
+});
+
+describe("argsJson", () => {
+  it("serialises the arguments", () => {
+    expect(argsJson({ a: 1 })).toBe('{"a":1}');
+  });
+
+  it("is empty without arguments or when they do not serialise", () => {
+    expect(argsJson({})).toBe("");
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(argsJson(circular)).toBe("");
+  });
+});
+
+describe("optionLabels", () => {
+  it("reads string and { label } options, skipping blanks", () => {
+    expect(optionLabels(["A", { label: " B " }, "", { other: 1 }, 3])).toEqual(["A", "B"]);
+  });
+
+  it("caps the count and is empty for a non-array", () => {
+    const many = Array.from({ length: LIVE_SESSION_LIMITS.options + 3 }, (_, i) => `opt ${i}`);
+    expect(optionLabels(many)).toHaveLength(LIVE_SESSION_LIMITS.options);
+    expect(optionLabels(undefined)).toEqual([]);
+  });
+});
+
+describe("lastQuestionIndex", () => {
+  it("finds the last line ending with a question", () => {
+    expect(lastQuestionIndex(["Why?", "no", "Really?", "done"])).toBe(2);
+  });
+
+  it("is -1 without a question or lines", () => {
+    expect(lastQuestionIndex(["a", "b"])).toBe(-1);
+    expect(lastQuestionIndex([])).toBe(-1);
   });
 });

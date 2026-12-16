@@ -43,40 +43,89 @@ export interface DaemonSocketServerOptions {
   log?: (line: string) => void;
 }
 
-function wrap(socket: net.Socket): HookConnection {
-  let closed = false;
-  const listeners: (() => void)[] = [];
-  const markClosed = () => {
-    if (closed) return;
-    closed = true;
-    for (const l of listeners.splice(0)) {
-      try {
-        l();
-      } catch {
-        // A listener's failure must not stop the others.
-      }
-    }
+/** A blocking hook request: one socket, answered or closed exactly once. */
+class SocketHookConnection implements HookConnection {
+  private isClosed = false;
+  private listeners: ReadonlyArray<() => void> = [];
+
+  constructor(private readonly socket: net.Socket) {
+    socket.on("close", this.markClosed);
+  }
+
+  private readonly markClosed = (): void => {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    const pending = this.listeners;
+    this.listeners = [];
+    pending.forEach(runListenerSafely);
   };
-  socket.on("close", markClosed);
-  return {
-    reply(msg) {
-      if (closed) return;
-      if (socket.writable) socket.end(JSON.stringify(msg) + "\n");
-      else socket.destroy();
-      markClosed();
-    },
-    close() {
-      if (closed) return;
-      socket.destroy();
-      markClosed();
-    },
-    onClose(listener) {
-      if (closed) listener();
-      else listeners.push(listener);
-    },
-    get closed() {
-      return closed;
-    },
+
+  reply(msg: DaemonToHookMsg): void {
+    if (this.isClosed) return;
+    if (this.socket.writable) this.socket.end(JSON.stringify(msg) + "\n");
+    else this.socket.destroy();
+    this.markClosed();
+  }
+
+  close(): void {
+    if (this.isClosed) return;
+    this.socket.destroy();
+    this.markClosed();
+  }
+
+  onClose(listener: () => void): void {
+    if (this.isClosed) listener();
+    else this.listeners = [...this.listeners, listener];
+  }
+
+  get closed(): boolean {
+    return this.isClosed;
+  }
+}
+
+function runListenerSafely(listener: () => void): void {
+  try {
+    listener();
+  } catch {
+    // A listener's failure must not stop the others.
+  }
+}
+
+/**
+ * Reads the one request line of a hook connection. The buffer is socket edge
+ * state; a line without a trailing newline is taken when the hook half-closes.
+ */
+class RequestLineReader {
+  private buffer = "";
+  private handled = false;
+
+  constructor(
+    private readonly socket: net.Socket,
+    private readonly onLine: (line: string) => void,
+  ) {
+    socket.on("data", this.onData);
+    // A hook that writes without a trailing newline and half-closes.
+    socket.on("end", this.onEnd);
+  }
+
+  private readonly onData = (chunk: Buffer): void => {
+    if (this.handled) return;
+    this.buffer += chunk.toString("utf-8");
+    const nl = this.buffer.indexOf("\n");
+    if (nl < 0) {
+      if (this.buffer.length > MAX_HOOK_LINE_BYTES) this.socket.destroy();
+      return;
+    }
+    this.handled = true;
+    this.socket.off("data", this.onData);
+    this.onLine(this.buffer.slice(0, nl));
+  };
+
+  private readonly onEnd = (): void => {
+    if (this.handled) return;
+    this.handled = true;
+    if (this.buffer.trim()) this.onLine(this.buffer);
+    else this.socket.destroy();
   };
 }
 
@@ -120,7 +169,8 @@ export class DaemonSocketServer {
   }
 
   async stop(): Promise<void> {
-    for (const s of this.sockets) s.destroy();
+    this.sockets.forEach((s) => s.destroy());
+    // eslint-disable-next-line functional/immutable-data -- registry of open hook sockets
     this.sockets.clear();
     const server = this.server;
     this.server = null;
@@ -134,31 +184,12 @@ export class DaemonSocketServer {
   }
 
   private accept(socket: net.Socket): void {
+    // eslint-disable-next-line functional/immutable-data -- registry of open hook sockets
     this.sockets.add(socket);
+    // eslint-disable-next-line functional/immutable-data -- registry of open hook sockets
     socket.on("close", () => this.sockets.delete(socket));
     socket.on("error", () => socket.destroy());
-    let buffer = "";
-    let handled = false;
-    const onData = (chunk: Buffer) => {
-      if (handled) return;
-      buffer += chunk.toString("utf-8");
-      const nl = buffer.indexOf("\n");
-      if (nl < 0) {
-        if (buffer.length > MAX_HOOK_LINE_BYTES) socket.destroy();
-        return;
-      }
-      handled = true;
-      socket.off("data", onData);
-      this.dispatch(buffer.slice(0, nl), socket);
-    };
-    socket.on("data", onData);
-    // A hook that writes without a trailing newline and half-closes.
-    socket.on("end", () => {
-      if (handled) return;
-      handled = true;
-      if (buffer.trim()) this.dispatch(buffer, socket);
-      else socket.destroy();
-    });
+    new RequestLineReader(socket, (line) => this.dispatch(line, socket));
   }
 
   private dispatch(line: string, socket: net.Socket): void {
@@ -177,7 +208,7 @@ export class DaemonSocketServer {
       this.safeHandle(msg, null);
       return;
     }
-    this.safeHandle(msg, wrap(socket));
+    this.safeHandle(msg, new SocketHookConnection(socket));
   }
 
   private handleMcp(msg: McpToDaemonMsg, socket: net.Socket): void {

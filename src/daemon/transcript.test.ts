@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { describeToolUse, parseTranscriptLine, readTranscriptFrom } from "./transcript.js";
+import { definedOnly, describeToolUse, parseTranscriptLine, parseTranscriptLines, readTranscriptFrom } from "./transcript.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ft-"));
 afterEach(() => {
@@ -45,6 +45,35 @@ describe("parseTranscriptLine", () => {
     expect(describeToolUse("Edit", { file_path: "/a.ts" })).toBe("Edit: /a.ts");
     expect(describeToolUse("AskUserQuestion", { questions: [{ question: "Q?" }] })).toBe("AskUserQuestion: Q?");
     expect(describeToolUse("X", null)).toBe("X");
+  });
+});
+
+describe("definedOnly", () => {
+  it("keeps the fields that carry a value, in a fixed order", () => {
+    expect(Object.keys(definedOnly({ durationMs: 1, costUsd: undefined, model: "m" }))).toEqual(["model", "durationMs"]);
+  });
+
+  it("returns an empty object when nothing is set", () => {
+    expect(definedOnly({ costUsd: undefined })).toEqual({});
+  });
+});
+
+describe("parseTranscriptLines", () => {
+  it("merges events in order and lets later metadata win without erasing earlier values", () => {
+    const text = [
+      user("u1", "one").trim(),
+      "",
+      JSON.stringify({ type: "cost-state", totalCostUSD: 1, modelUsage: { m1: {} } }),
+      JSON.stringify({ type: "cost-state", totalLinesAdded: 4 }),
+      user("u2", "two").trim(),
+    ].join("\n");
+    const parsed = parseTranscriptLines(text, 0);
+    expect(parsed.events.map((e) => e.id)).toEqual(["u1", "u2"]);
+    expect(parsed.metadata).toEqual({ model: "m1", costUsd: 1, linesAdded: 4 });
+  });
+
+  it("returns nothing for blank or garbage input", () => {
+    expect(parseTranscriptLines("\n  \n{oops", 0)).toEqual({ events: [], metadata: {} });
   });
 });
 

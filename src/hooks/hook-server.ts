@@ -1,117 +1,29 @@
 import net from "node:net";
 import fs from "node:fs";
-import path from "node:path";
-import os from "node:os";
 import { EventEmitter } from "node:events";
 import { makeDebugLog } from "../connectors/debug.js";
+import {
+  defaultHookSocketPath,
+  exportHookSocketEnv,
+  getHookSocketPath,
+  inodeOf,
+  isSocketLive,
+  perProcessSocketPath,
+} from "./hook-socket.js";
+import { listenOnSocket, prepareSocketDir, releaseSocketServer, startHealTimer } from "./hook-socket-lifecycle.js";
+
+export {
+  HOOK_SOCKET_PATH,
+  defaultHookSocketDir,
+  defaultHookSocketPath,
+  ensurePrivateSocketDir,
+  fallbackHookSocketDir,
+  getHookSocketPath,
+  isSocketLive,
+  perProcessSocketPath,
+} from "./hook-socket.js";
 
 const debugLog = makeDebugLog("hooks");
-
-const SOCKET_NAME = "hooks.sock";
-
-/** Stable per-user id for the socket dir name (uid on POSIX, else the user name). */
-function userTag(): string {
-  if (typeof process.getuid === "function") return String(process.getuid());
-  try {
-    return os.userInfo().username.replace(/[^A-Za-z0-9_.-]/g, "_") || "user";
-  } catch {
-    return "user";
-  }
-}
-
-/**
- * Default socket directory: per user, so two users on one machine never share
- * (or fight over) it. `<tmpdir>/flaio-<uid>` — on macOS tmpdir is already
- * per-user; on Linux it is /tmp, hence the uid suffix.
- */
-export function defaultHookSocketDir(): string {
-  return path.join(os.tmpdir(), `flaio-${userTag()}`);
-}
-
-/**
- * Fallback directory when the default one is unusable (e.g. another user
- * pre-created /tmp/flaio-<uid>): under the user's own config dir. Kept short —
- * unix socket paths are limited to ~104 bytes.
- */
-export function fallbackHookSocketDir(): string {
-  return path.join(os.homedir(), ".config", "flaio", "run");
-}
-
-/** Default socket path of the in-process hook server (without env override). */
-export function defaultHookSocketPath(): string {
-  return path.join(defaultHookSocketDir(), SOCKET_NAME);
-}
-
-/** @deprecated Use getHookSocketPath() — it honours FLAIO_HOOK_SOCKET. */
-export const HOOK_SOCKET_PATH = defaultHookSocketPath();
-
-/**
- * Socket path every client (hook scripts, the Stop hook, `flaio mcp`, spawn
- * config) connects to. `FLAIO_HOOK_SOCKET` overrides the default; the running
- * HookServer exports it into the Flaio process env on start, so every child
- * (agents and their hooks) resolves the very path the server listens on.
- */
-export function getHookSocketPath(): string {
-  return process.env.FLAIO_HOOK_SOCKET || defaultHookSocketPath();
-}
-
-/**
- * Create (or validate) the default socket directory. It may live in the shared
- * system temp dir (Linux), so another local user could pre-create it (or a
- * symlink to their own dir); mkdir's `mode` only applies on creation. If they
- * own it they can unlink our socket and bind their own, receiving
- * FLAIO_MCP_TOKEN and tool payloads and forging permission replies. Refuse to
- * use a directory we don't own; tighten permissions on one we do.
- */
-export function ensurePrivateSocketDir(dir: string): void {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform === "win32" || typeof process.getuid !== "function") return;
-  const st = fs.lstatSync(dir);
-  if (!st.isDirectory() || st.uid !== process.getuid()) {
-    throw new Error(
-      `Refusing to use hook socket directory ${dir}: it is not a directory owned by the current user. Remove it and restart Flaio.`,
-    );
-  }
-  if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
-}
-
-/**
- * Whether a server is accepting connections on `socketPath` right now. A
- * missing file, a stale socket (ECONNREFUSED) or no answer within `timeoutMs`
- * all count as "not live".
- */
-export function isSocketLive(socketPath: string, timeoutMs = 500): Promise<boolean> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (live: boolean) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      conn.destroy();
-      resolve(live);
-    };
-    const conn = net.createConnection(socketPath);
-    const timer = setTimeout(() => done(false), timeoutMs);
-    conn.once("connect", () => done(true));
-    conn.once("error", () => done(false));
-  });
-}
-
-/** The socket path a second Flaio process uses next to a live one: never the shared name. */
-export function perProcessSocketPath(sharedPath: string, pid: number = process.pid): string {
-  const ext = path.extname(sharedPath) || ".sock";
-  const base = path.basename(sharedPath, path.extname(sharedPath));
-  return path.join(path.dirname(sharedPath), `${base}-${pid}${ext}`);
-}
-
-/** Inode of the file at `p`, or null when it does not exist. */
-function inodeOf(p: string): number | null {
-  try {
-    return fs.statSync(p).ino;
-  } catch {
-    return null;
-  }
-}
 
 export interface HookMessage {
   /**
@@ -181,23 +93,7 @@ export class HookServer extends EventEmitter {
   }
 
   async start(): Promise<void> {
-    // Ensure socket directory exists (owner-only). A caller-supplied path's
-    // directory is the caller's responsibility (it may be e.g. /tmp itself).
-    if (this.usesDefaultDir) {
-      try {
-        ensurePrivateSocketDir(path.dirname(this.path));
-      } catch (err) {
-        // Default dir unusable (e.g. owned by another user): use a dir under
-        // our own config dir instead of failing startup. Clients find it via
-        // FLAIO_HOOK_SOCKET, exported below.
-        const fallback = fallbackHookSocketDir();
-        ensurePrivateSocketDir(fallback);
-        this.path = path.join(fallback, SOCKET_NAME);
-        debugLog(`hooks: ${err instanceof Error ? err.message : String(err)} Using ${this.path} instead.`);
-      }
-    } else {
-      fs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 });
-    }
+    this.path = prepareSocketDir(this.path, this.usesDefaultDir);
     // Another Flaio process (a second TUI, a daemon) may already serve this
     // path. Unlinking its socket would silently cut its agents off (their MCP
     // calls would reach us and fail with an unknown token), so take a path of
@@ -207,17 +103,10 @@ export class HookServer extends EventEmitter {
       this.path = perProcessSocketPath(shared);
       debugLog(`hooks: ${shared} is served by another Flaio process; using ${this.path}`);
     }
-    if (this.exportEnv) process.env.FLAIO_HOOK_SOCKET = this.path;
+    if (this.exportEnv) exportHookSocketEnv(this.path);
     await this.bind(this.path);
 
-    if (this.healIntervalMs > 0) {
-      this.healTimer = setInterval(() => {
-        void this.checkSocket().catch((err: unknown) => {
-          debugLog(`hooks: socket check failed: ${err instanceof Error ? err.message : String(err)}`);
-        });
-      }, this.healIntervalMs);
-      this.healTimer.unref();
-    }
+    this.healTimer = startHealTimer(this.healIntervalMs, () => this.checkSocket());
   }
 
   /**
@@ -245,22 +134,19 @@ export class HookServer extends EventEmitter {
     if (this.boundInode !== null && inodeOf(this.path) === this.boundInode) return "ok";
 
     const lost = this.path;
-    let target = lost;
-    let result: HookSocketCheck = "rebound";
-    if (await isSocketLive(lost)) {
-      target = perProcessSocketPath(lost);
-      result = "moved";
-    }
+    const taken = await isSocketLive(lost);
+    const target = taken ? perProcessSocketPath(lost) : lost;
+    const result: HookSocketCheck = taken ? "moved" : "rebound";
     if (this.server !== server) return "ok"; // stopped or rebound meanwhile
 
     // Stop listening on the orphaned handle (connections in flight, such as a
     // pending permission request, finish on it) without touching a file that
     // is not ours, then listen again.
-    this.releaseServer(server, lost, false);
+    void releaseSocketServer(server, lost, false);
     this.server = null;
     this.boundInode = null;
     this.path = target;
-    if (this.exportEnv) process.env.FLAIO_HOOK_SOCKET = target;
+    if (this.exportEnv) exportHookSocketEnv(target);
     await this.bind(target);
     debugLog(`hooks: socket ${lost} was removed or replaced; ${result === "moved" ? `moved to ${target}` : "rebound it"}`);
     return result;
@@ -268,66 +154,14 @@ export class HookServer extends EventEmitter {
 
   /** Listen on `socketPath` (removing a stale file there first). */
   private bind(socketPath: string): Promise<void> {
-    // Remove a stale socket file (no live server: checked by the caller, or a
-    // per-process path left by a crashed process with our pid).
-    try {
-      fs.unlinkSync(socketPath);
-    } catch {
-      // Doesn't exist — fine
-    }
-
-    return new Promise((resolve, reject) => {
-      const server = net.createServer((conn) => {
-        this.handleConnection(conn);
-      });
-
-      server.once("error", reject);
-
-      // Set restrictive umask before listen so the socket is created
-      // with owner-only permissions (no race window)
-      const oldUmask = process.umask(0o077);
-      server.listen(socketPath, () => {
-        process.umask(oldUmask);
-        server.off("error", reject);
-        server.on("error", (err) => debugLog(`hooks: server error: ${err.message}`));
+    return listenOnSocket(
+      socketPath,
+      (conn) => this.handleConnection(conn),
+      (server) => {
         this.server = server;
         this.boundInode = inodeOf(socketPath);
-        resolve();
-      });
-    });
-  }
-
-  /**
-   * Close `server`. Closing a unix socket server makes libuv unlink its path
-   * by name, so a file there that is not ours (another process bound its own
-   * socket after ours was removed) is hard-linked aside first and put back.
-   * Returns a promise that settles when every connection has ended.
-   */
-  private releaseServer(server: net.Server, socketPath: string, ours: boolean): Promise<void> {
-    let kept: string | null = null;
-    if (!ours && inodeOf(socketPath) !== null) {
-      kept = `${socketPath}.keep-${process.pid}`;
-      try {
-        fs.linkSync(socketPath, kept);
-      } catch {
-        kept = null;
-      }
-    }
-    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-    if (kept) {
-      try {
-        fs.renameSync(kept, socketPath);
-      } catch {
-        // Best effort: the other process can still be reached by its pid path.
-      }
-    } else if (ours) {
-      try {
-        fs.unlinkSync(socketPath);
-      } catch {
-        // Already removed by close()
-      }
-    }
-    return closed;
+      },
+    );
   }
 
   async stop(): Promise<void> {
@@ -340,7 +174,7 @@ export class HookServer extends EventEmitter {
     this.server = null;
     const ours = this.boundInode !== null && inodeOf(this.path) === this.boundInode;
     this.boundInode = null;
-    await this.releaseServer(server, this.path, ours);
+    await releaseSocketServer(server, this.path, ours);
   }
 
   private safeWrite(conn: net.Socket, data: string): void {

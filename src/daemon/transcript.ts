@@ -48,91 +48,152 @@ function timeOf(line: Record<string, unknown>, fallback: number): number {
   return Number.isFinite(ts) ? ts : fallback;
 }
 
+const TOOL_DESCRIPTION_KEYS = ["command", "file_path", "path", "url", "pattern", "description", "prompt"] as const;
+
 /** One line for a tool call: the command, the path, or a description. */
 export function describeToolUse(name: string, input: unknown): string {
   if (!isRecord(input)) return name;
-  for (const key of ["command", "file_path", "path", "url", "pattern", "description", "prompt"]) {
-    const value = input[key];
-    if (typeof value === "string" && value.trim()) return `${name}: ${value.trim().split("\n")[0]}`;
-  }
+  const described = TOOL_DESCRIPTION_KEYS.map((key) => input[key]).find(
+    (value): value is string => typeof value === "string" && value.trim() !== "",
+  );
+  if (described !== undefined) return `${name}: ${described.trim().split("\n")[0]}`;
   if (Array.isArray(input.questions) && isRecord(input.questions[0]) && typeof input.questions[0].question === "string") {
     return `${name}: ${input.questions[0].question}`;
   }
   return name;
 }
 
+/** The text blocks of a message content, joined; "" for anything else. */
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((b): b is Record<string, unknown> => isRecord(b) && b.type === "text" && typeof b.text === "string")
+    .map((b) => b.text as string)
+    .join("\n");
+}
+
 /** User-visible text of a user line; null for tool results, meta lines and command wrappers. */
 function userText(message: Record<string, unknown>): string | null {
-  const content = message.content;
-  let text = "";
-  if (typeof content === "string") text = content;
-  else if (Array.isArray(content)) {
-    text = content
-      .filter((b): b is Record<string, unknown> => isRecord(b) && b.type === "text" && typeof b.text === "string")
-      .map((b) => b.text as string)
-      .join("\n");
-  }
-  text = text.trim();
+  const text = contentText(message.content).trim();
   if (!text) return null;
   // Slash-command wrappers and hook/system injections are not the user's words.
   if (/^<(command-|local-command|system-reminder|task-notification)/.test(text)) return null;
   return text;
 }
 
-/** Events and metadata of one transcript line. */
-export function parseTranscriptLine(
-  raw: string,
-  now: number,
-): { events: ObservedTranscriptEvent[]; metadata: TranscriptMetadata } {
-  const out = { events: [] as ObservedTranscriptEvent[], metadata: {} as TranscriptMetadata };
-  let line: unknown;
+interface ParsedLine {
+  events: ObservedTranscriptEvent[];
+  metadata: TranscriptMetadata;
+}
+
+const EMPTY_LINE: ParsedLine = { events: [], metadata: {} };
+
+function parseJsonLine(raw: string): unknown {
   try {
-    line = JSON.parse(raw);
+    return JSON.parse(raw);
   } catch {
-    return out;
+    return undefined;
   }
-  if (!isRecord(line)) return out;
+}
 
-  if (line.type === "cost-state") {
-    out.metadata.costUsd = num(line.totalCostUSD);
-    out.metadata.linesAdded = num(line.totalLinesAdded);
-    out.metadata.linesRemoved = num(line.totalLinesRemoved);
-    out.metadata.durationMs = num(line.totalDuration);
-    if (isRecord(line.modelUsage)) {
-      const models = Object.keys(line.modelUsage);
-      if (models.length > 0) out.metadata.model = models[models.length - 1];
-    }
-    return out;
+/** Totals of a cost-state line; the model is the last one used. */
+function costStateMetadata(line: Record<string, unknown>): TranscriptMetadata {
+  const models = isRecord(line.modelUsage) ? Object.keys(line.modelUsage) : [];
+  return {
+    costUsd: num(line.totalCostUSD),
+    linesAdded: num(line.totalLinesAdded),
+    linesRemoved: num(line.totalLinesRemoved),
+    durationMs: num(line.totalDuration),
+    ...(models.length > 0 ? { model: models[models.length - 1] } : {}),
+  };
+}
+
+/** The event of one assistant content block, or null for anything else. */
+function assistantBlockEvent(block: unknown, id: string, at: number): ObservedTranscriptEvent | null {
+  if (!isRecord(block)) return null;
+  if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+    return { id, role: "assistant", text: cap(block.text), at };
   }
+  if (block.type === "tool_use" && typeof block.name === "string") {
+    const toolName = block.name.slice(0, LIVE_SESSION_LIMITS.toolName);
+    return { id, role: "tool", toolName, text: cap(describeToolUse(toolName, block.input)), at };
+  }
+  return null;
+}
 
-  if (line.isSidechain === true || line.isMeta === true) return out;
+function assistantModel(message: Record<string, unknown>): TranscriptMetadata {
+  const model = message.model;
+  return typeof model === "string" && model && !model.startsWith("<") ? { model } : {};
+}
+
+function assistantLine(message: Record<string, unknown>, uuid: string, at: number): ParsedLine {
+  const metadata = assistantModel(message);
+  const content = message.content;
+  if (!Array.isArray(content)) return { events: [], metadata };
+  const events = content
+    .map((block, i) => assistantBlockEvent(block, `${uuid}:${i}`, at))
+    .filter((event): event is ObservedTranscriptEvent => event !== null);
+  return { events, metadata };
+}
+
+function userLine(message: Record<string, unknown>, uuid: string, at: number): ParsedLine {
+  const text = userText(message);
+  return { events: text ? [{ id: uuid, role: "user", text: cap(text), at }] : [], metadata: {} };
+}
+
+/** Events and metadata of one transcript line. */
+export function parseTranscriptLine(raw: string, now: number): ParsedLine {
+  const line = parseJsonLine(raw);
+  if (!isRecord(line)) return { ...EMPTY_LINE };
+  if (line.type === "cost-state") return { events: [], metadata: costStateMetadata(line) };
+  if (line.isSidechain === true || line.isMeta === true) return { ...EMPTY_LINE };
   const uuid = typeof line.uuid === "string" && line.uuid ? line.uuid.slice(0, 100) : null;
-  if (!uuid || !isRecord(line.message)) return out;
+  if (!uuid || !isRecord(line.message)) return { ...EMPTY_LINE };
   const at = timeOf(line, now);
+  if (line.type === "user") return userLine(line.message, uuid, at);
+  if (line.type === "assistant") return assistantLine(line.message, uuid, at);
+  return { ...EMPTY_LINE };
+}
 
-  if (line.type === "user") {
-    const text = userText(line.message);
-    if (text) out.events.push({ id: uuid, role: "user", text: cap(text), at });
-    return out;
-  }
+const METADATA_KEYS = ["model", "costUsd", "linesAdded", "linesRemoved", "durationMs"] as const;
 
-  if (line.type === "assistant") {
-    if (typeof line.message.model === "string" && line.message.model && !line.message.model.startsWith("<")) {
-      out.metadata.model = line.message.model;
-    }
-    const content = line.message.content;
-    if (!Array.isArray(content)) return out;
-    content.forEach((block, i) => {
-      if (!isRecord(block)) return;
-      if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
-        out.events.push({ id: `${uuid}:${i}`, role: "assistant", text: cap(block.text), at });
-      } else if (block.type === "tool_use" && typeof block.name === "string") {
-        const toolName = block.name.slice(0, LIVE_SESSION_LIMITS.toolName);
-        out.events.push({ id: `${uuid}:${i}`, role: "tool", toolName, text: cap(describeToolUse(toolName, block.input)), at });
-      }
-    });
+/** The metadata fields that carry a value (undefined ones would erase earlier values). */
+export function definedOnly(meta: TranscriptMetadata): TranscriptMetadata {
+  return Object.fromEntries(METADATA_KEYS.filter((key) => meta[key] !== undefined).map((key) => [key, meta[key]]));
+}
+
+/** Events and merged metadata of complete transcript lines (blank lines skipped). */
+export function parseTranscriptLines(complete: string, now: number): ParsedLine {
+  return complete
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => parseTranscriptLine(line, now))
+    .reduce<ParsedLine>(
+      (acc, parsed) => ({
+        events: [...acc.events, ...parsed.events],
+        metadata: { ...acc.metadata, ...definedOnly(parsed.metadata) },
+      }),
+      { events: [], metadata: {} },
+    );
+}
+
+async function readChunk(fh: fsp.FileHandle, offset: number, now: number): Promise<TranscriptChunk> {
+  const { size } = await fh.stat();
+  // Truncated or replaced: start again.
+  const start = size < offset ? 0 : offset;
+  const length = Math.min(size - start, TRANSCRIPT_READ_CHUNK);
+  if (length <= 0) return { events: [], metadata: {}, offset: start };
+  const buf = Buffer.alloc(length);
+  const { bytesRead } = await fh.read(buf, 0, length, start);
+  const text = buf.subarray(0, bytesRead).toString("utf-8");
+  const lastNl = text.lastIndexOf("\n");
+  if (lastNl < 0) {
+    // One line longer than the chunk: skip it rather than stall forever.
+    return { events: [], metadata: {}, offset: bytesRead === TRANSCRIPT_READ_CHUNK ? start + bytesRead : start };
   }
-  return out;
+  const complete = text.slice(0, lastNl);
+  return { ...parseTranscriptLines(complete, now), offset: start + Buffer.byteLength(complete, "utf-8") + 1 };
 }
 
 /**
@@ -141,45 +202,10 @@ export function parseTranscriptLine(
  * nothing and the same offset.
  */
 export async function readTranscriptFrom(filePath: string, offset: number, now = Date.now()): Promise<TranscriptChunk> {
-  const result: TranscriptChunk = { events: [], metadata: {}, offset };
-  let fh: fsp.FileHandle | null = null;
-  try {
-    fh = await fsp.open(filePath, "r");
-    const { size } = await fh.stat();
-    // Truncated or replaced: start again.
-    const start = size < offset ? 0 : offset;
-    const length = Math.min(size - start, TRANSCRIPT_READ_CHUNK);
-    if (length <= 0) return { ...result, offset: start };
-    const buf = Buffer.alloc(length);
-    const { bytesRead } = await fh.read(buf, 0, length, start);
-    const text = buf.subarray(0, bytesRead).toString("utf-8");
-    const lastNl = text.lastIndexOf("\n");
-    if (lastNl < 0) {
-      // One line longer than the chunk: skip it rather than stall forever.
-      return bytesRead === TRANSCRIPT_READ_CHUNK ? { ...result, offset: start + bytesRead } : { ...result, offset: start };
-    }
-    const complete = text.slice(0, lastNl);
-    result.offset = start + Buffer.byteLength(complete, "utf-8") + 1;
-    for (const line of complete.split("\n")) {
-      if (!line.trim()) continue;
-      const parsed = parseTranscriptLine(line, now);
-      result.events.push(...parsed.events);
-      result.metadata = { ...result.metadata, ...definedOnly(parsed.metadata) };
-    }
-    return result;
-  } catch {
-    return result;
-  } finally {
-    await fh?.close().catch(() => {});
-  }
-}
-
-function definedOnly(meta: TranscriptMetadata): TranscriptMetadata {
-  const out: TranscriptMetadata = {};
-  if (meta.model !== undefined) out.model = meta.model;
-  if (meta.costUsd !== undefined) out.costUsd = meta.costUsd;
-  if (meta.linesAdded !== undefined) out.linesAdded = meta.linesAdded;
-  if (meta.linesRemoved !== undefined) out.linesRemoved = meta.linesRemoved;
-  if (meta.durationMs !== undefined) out.durationMs = meta.durationMs;
-  return out;
+  const unread: TranscriptChunk = { events: [], metadata: {}, offset };
+  const fh = await fsp.open(filePath, "r").catch(() => null);
+  if (!fh) return unread;
+  return readChunk(fh, offset, now)
+    .catch(() => unread)
+    .finally(() => fh.close().catch(() => {}));
 }

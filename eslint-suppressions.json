@@ -42,30 +42,6 @@
       "count": 1
     }
   },
-  "src/agents/attention/answer.ts": {
-    "functional/immutable-data": {
-      "count": 2
-    }
-  },
-  "src/agents/attention/extract.ts": {
-    "functional/immutable-data": {
-      "count": 3
-    },
-    "functional/no-let": {
-      "count": 3
-    },
-    "functional/no-loop-statements": {
-      "count": 2
-    }
-  },
-  "src/agents/attention/tracker.ts": {
-    "functional/no-let": {
-      "count": 1
-    },
-    "functional/no-loop-statements": {
-      "count": 1
-    }
-  },
   "src/agents/drivers/claude-driver.ts": {
     "functional/immutable-data": {
       "count": 21
@@ -231,92 +207,6 @@
       "count": 1
     }
   },
-  "src/daemon/daemon.ts": {
-    "functional/no-let": {
-      "count": 2
-    }
-  },
-  "src/daemon/global-setup.ts": {
-    "functional/immutable-data": {
-      "count": 18
-    },
-    "functional/no-let": {
-      "count": 2
-    },
-    "functional/no-loop-statements": {
-      "count": 7
-    }
-  },
-  "src/daemon/mcp-client.ts": {
-    "functional/no-let": {
-      "count": 3
-    }
-  },
-  "src/daemon/observed-sessions.ts": {
-    "functional/immutable-data": {
-      "count": 56
-    },
-    "functional/no-let": {
-      "count": 6
-    },
-    "functional/no-loop-statements": {
-      "count": 15
-    },
-    "max-lines": {
-      "count": 1
-    },
-    "no-param-reassign": {
-      "count": 17
-    }
-  },
-  "src/daemon/protocol.ts": {
-    "functional/no-let": {
-      "count": 2
-    }
-  },
-  "src/daemon/relay-connection.ts": {
-    "functional/immutable-data": {
-      "count": 1
-    },
-    "functional/no-let": {
-      "count": 2
-    }
-  },
-  "src/daemon/service.ts": {
-    "functional/immutable-data": {
-      "count": 3
-    }
-  },
-  "src/daemon/setup-command.ts": {
-    "functional/immutable-data": {
-      "count": 8
-    },
-    "functional/no-loop-statements": {
-      "count": 4
-    }
-  },
-  "src/daemon/socket-server.ts": {
-    "functional/immutable-data": {
-      "count": 5
-    },
-    "functional/no-let": {
-      "count": 3
-    },
-    "functional/no-loop-statements": {
-      "count": 2
-    }
-  },
-  "src/daemon/transcript.ts": {
-    "functional/immutable-data": {
-      "count": 17
-    },
-    "functional/no-let": {
-      "count": 3
-    },
-    "functional/no-loop-statements": {
-      "count": 2
-    }
-  },
   "src/handoff/brief.ts": {
     "functional/immutable-data": {
       "count": 8
@@ -376,16 +266,13 @@
   },
   "src/hooks/hook-server.ts": {
     "functional/immutable-data": {
-      "count": 3
+      "count": 1
     },
     "functional/no-let": {
-      "count": 7
+      "count": 3
     },
     "functional/no-loop-statements": {
       "count": 2
-    },
-    "max-lines": {
-      "count": 1
     }
   },
   "src/hooks/hook.ts": {
@@ -395,13 +282,13 @@
   },
   "src/hooks/install.ts": {
     "functional/immutable-data": {
-      "count": 10
+      "count": 6
     },
     "functional/no-let": {
-      "count": 3
+      "count": 1
     },
     "functional/no-loop-statements": {
-      "count": 6
+      "count": 3
     },
     "no-param-reassign": {
       "count": 3

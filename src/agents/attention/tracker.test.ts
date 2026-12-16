@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentStatus } from "../drivers/base-driver.js";
 import type { DetailedStatus, HookEvent } from "../sideband/status-resolver.js";
 import type { AttentionResolution, SessionAttention } from "../../contracts/live-sessions.js";
-import { AttentionTracker, type AnswerTarget } from "./tracker.js";
+import { AttentionTracker, readScreen, type AnswerTarget } from "./tracker.js";
 
 function makeTracker(driverName = "claude") {
   let n = 0;
@@ -141,5 +141,19 @@ describe("AttentionTracker", () => {
     expect(tracker.list()[0]?.text).toBe("Permission needed");
     tracker.clear();
     expect(tracker.list()).toEqual([]);
+  });
+});
+
+describe("readScreen", () => {
+  it("returns the screen lines", () => {
+    expect(readScreen(() => ["a", "b"])).toEqual(["a", "b"]);
+  });
+
+  it("is empty when reading the screen throws", () => {
+    expect(
+      readScreen(() => {
+        throw new Error("gone");
+      }),
+    ).toEqual([]);
   });
 });

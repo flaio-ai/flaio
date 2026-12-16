@@ -62,6 +62,15 @@ export interface AttentionTrackerOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** The screen's lines, or none when reading it fails. */
+export function readScreen(screen: () => string[]): string[] {
+  try {
+    return screen();
+  } catch {
+    return [];
+  }
+}
+
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class AttentionTracker extends EventEmitter {
@@ -96,14 +105,7 @@ export class AttentionTracker extends EventEmitter {
   /** A status change of a session whose hooks do not describe prompts; `screen` reads its text. */
   onStatus(status: AgentStatus, screen: () => string[]): void {
     const needsScreen = status === "waiting_permission" || status === "waiting_input";
-    let lines: string[] = [];
-    if (needsScreen) {
-      try {
-        lines = screen();
-      } catch {
-        lines = [];
-      }
-    }
+    const lines = needsScreen ? readScreen(screen) : [];
     this.apply(extractFromScreen(status, lines, this.context()));
   }
 
@@ -127,7 +129,10 @@ export class AttentionTracker extends EventEmitter {
 
     this.answering = requestId;
     try {
-      for (const step of plan.steps) await this.runStep(step, target);
+      await plan.steps.reduce<Promise<void>>(
+        (previous, step) => previous.then(() => this.runStep(step, target)),
+        Promise.resolve(),
+      );
     } catch {
       return { ok: false, error: "write_failed" };
     } finally {
