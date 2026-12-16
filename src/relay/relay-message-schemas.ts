@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
+import { KNOWLEDGE_KINDS, PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
+import { LIVE_SESSION_LIMITS } from "../contracts/live-sessions.js";
 
 // ---------------------------------------------------------------------------
 // Zod schemas for runtime validation of Relay → CLI messages.
@@ -382,6 +383,7 @@ export const TeamMemoryItemSchema = z.object({
   body: z.string().max(TEAM_MEMORY_LIMITS.body),
   scope: z.enum(["repo", "team", "org"]),
   updatedAt: z.number(),
+  kind: z.enum(KNOWLEDGE_KINDS).optional(),
 });
 
 const RelayTeamMemorySchema = z.object({
@@ -404,6 +406,22 @@ const RelayMemoryProposeResultSchema = z.object({
   requestId: z.string(),
   proposalId: z.string().nullable(),
   error: z.string().nullable(),
+});
+
+/** An answer from the web. Option and text values are capped like the relay caps them. */
+export const AttentionAnswerSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("allow") }),
+  z.object({ type: z.literal("deny"), reason: z.string().max(LIVE_SESSION_LIMITS.text).optional() }),
+  z.object({ type: z.literal("option"), option: z.string().min(1).max(LIVE_SESSION_LIMITS.option) }),
+  z.object({ type: z.literal("text"), text: z.string().min(1).max(LIVE_SESSION_LIMITS.text) }),
+]);
+
+const RelayAnswerAttentionSchema = z.object({
+  type: z.literal("relay_answer_attention"),
+  sessionId: z.string().min(1).max(LIVE_SESSION_LIMITS.id),
+  requestId: z.string().min(1).max(LIVE_SESSION_LIMITS.id),
+  answer: AttentionAnswerSchema,
+  answeredBy: z.object({ uid: z.string(), name: z.string().nullable() }),
 });
 
 export const RelayToCliMsgSchema = z.discriminatedUnion("type", [
@@ -434,4 +452,5 @@ export const RelayToCliMsgSchema = z.discriminatedUnion("type", [
   RelayTeamMemorySchema,
   RelayMemorySearchResultSchema,
   RelayMemoryProposeResultSchema,
+  RelayAnswerAttentionSchema,
 ]);
