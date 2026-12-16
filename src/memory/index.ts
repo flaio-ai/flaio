@@ -60,6 +60,7 @@ export function initTeamMemory(): () => void {
   });
   const unsubRelay = relayStore.subscribe((state, prev) => {
     if (prev.connectionStatus === "connected" && state.connectionStatus !== "connected") teamMemory.relayDisconnected();
+    if (prev.connectionStatus !== "connected" && state.connectionStatus === "connected") teamMemory.relayConnected();
     if (prev.isLoggedIn && !state.isLoggedIn) teamMemory.forgetAll();
   });
   let wasEnabled = isTeamMemoryEnabled();
@@ -76,6 +77,7 @@ export function initTeamMemory(): () => void {
     unsubSessions();
     unsubRelay();
     unsubSettings();
+    teamMemory.dispose();
   };
   return stop;
 }

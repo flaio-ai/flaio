@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TeamMemoryItem } from "../contracts/supervisor.js";
-import { buildMemoryPrompt, MEMORY_PROMPT_BUDGET, MEMORY_PROMPT_ENTRY_BODY_MAX, PROPOSE_NUDGE } from "./memory-prompt.js";
+import { buildMemoryPrompt, CITE_NUDGE, MEMORY_PROMPT_BUDGET, MEMORY_PROMPT_ENTRY_BODY_MAX, PROPOSE_NUDGE } from "./memory-prompt.js";
 
 function item(id: string, title: string, body: string): TeamMemoryItem {
   return { id, title, body, scope: "repo", updatedAt: Date.UTC(2026, 0, 2) };
@@ -98,5 +98,17 @@ describe("buildMemoryPrompt", () => {
       expect(prompt?.text.length).toBeLessThanOrEqual(2500);
       expect((prompt?.included ?? 0) + (prompt?.omitted ?? 0)).toBe(n);
     }
+  });
+});
+
+describe("citation nudge", () => {
+  it("asks agents with the tools to cite notes that changed what they did", () => {
+    const text = buildMemoryPrompt([], { toolsAvailable: true })?.text ?? "";
+    expect(text).toContain("cite_team_memory");
+    expect(text).toContain(CITE_NUDGE);
+  });
+
+  it("never mentions the tool to agents without it", () => {
+    expect(buildMemoryPrompt([{ id: "m1", title: "T", body: "B", scope: "repo", updatedAt: 1 }], { toolsAvailable: false })?.text).not.toContain("cite_team_memory");
   });
 });
