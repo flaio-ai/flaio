@@ -49,16 +49,17 @@ export function parseSummaryAnswer(text: string, nonce: string, repoFullName?: s
   const block = extractMarkedBlock(text, begin, end);
   if (!block.ok) return block;
 
-  let prUrl: string | null = null;
-  const lines: string[] = [];
-  for (const line of block.lines) {
-    const pr = PR_LINE.exec(line.trim());
-    if (pr) {
-      prUrl ??= parseGitHubPrUrl(pr[1].replace(/[<>)\].,]+$/, ""), repoFullName ?? undefined)?.url ?? null;
-      continue;
-    }
-    lines.push(line);
-  }
+  const prUrl = firstPrUrl(block.lines, repoFullName ?? undefined);
+  const lines = block.lines.filter((line) => !PR_LINE.test(line.trim()));
   const summary = sanitizeSessionSummaryText(lines.join("\n"));
   return summary ? { ok: true, text: summary, prUrl } : { ok: false, reason: "empty" };
+}
+
+/** The first "PR:" line whose value is a GitHub pull request url (of `repoFullName` when given), else null. */
+export function firstPrUrl(lines: readonly string[], repoFullName: string | undefined): string | null {
+  const candidates = lines
+    .map((line) => PR_LINE.exec(line.trim())?.[1])
+    .filter((value): value is string => value !== undefined);
+  const urls = candidates.map((value) => parseGitHubPrUrl(value.replace(/[<>)\].,]+$/, ""), repoFullName)?.url ?? null);
+  return urls.find((url): url is string => url !== null) ?? null;
 }

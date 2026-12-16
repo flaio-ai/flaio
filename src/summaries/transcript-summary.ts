@@ -22,21 +22,20 @@
 // observed-sessions daemon for sessions it did not start.
 // ---------------------------------------------------------------------------
 
-import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { sanitizeSessionSummaryText, type SessionSummaryTextOrigin } from "../contracts/session-summary-text.js";
 import { buildGitFactsSummary, type GitFactsDeps } from "./git-facts.js";
 import { buildSummaryRequest, newSummaryNonce, parseSummaryAnswer } from "./summary-format.js";
+import { HEADLESS_RUN_LIMITS, runHeadless, type HeadlessRunRequest, type HeadlessRunResult } from "./headless-run.js";
+
+export { runHeadless, type HeadlessRunRequest, type HeadlessRunResult } from "./headless-run.js";
 
 export const SUMMARY_RUN_ENV = "FLAIO_SUMMARY_RUN";
 
 export const TRANSCRIPT_SUMMARY_DEFAULTS = {
   timeoutMs: 60_000,
-  /** Grace between SIGTERM and SIGKILL when the run overstays. */
-  killGraceMs: 2_000,
-  /** Agent output kept for parsing (the tail). */
-  maxOutputChars: 256 * 1024,
+  ...HEADLESS_RUN_LIMITS,
 } as const;
 
 /** Variables a Flaio-managed agent gets that must not reach the summary run. */
@@ -91,25 +90,6 @@ export interface SummaryTextResult {
   prUrl: string | null;
 }
 
-export interface HeadlessRunRequest {
-  command: string;
-  args: string[];
-  cwd: string;
-  env: NodeJS.ProcessEnv;
-  stdin: string;
-  timeoutMs: number;
-  signal?: AbortSignal;
-}
-
-export interface HeadlessRunResult {
-  stdout: string;
-  exitCode: number | null;
-  timedOut: boolean;
-  aborted: boolean;
-  /** Spawn error (e.g. the command is not installed). */
-  error: string | null;
-}
-
 export interface TranscriptSummaryDeps {
   runHeadless: (req: HeadlessRunRequest) => Promise<HeadlessRunResult>;
   transcriptExists: (p: string) => Promise<boolean>;
@@ -121,74 +101,6 @@ export interface TranscriptSummaryDeps {
 
 const AGENT_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/;
-
-/** Spawn a process, feed it stdin, collect stdout (tail), and stop it at the deadline. Never rejects. */
-export function runHeadless(req: HeadlessRunRequest): Promise<HeadlessRunResult> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let settled = false;
-    let timedOut = false;
-    let aborted = false;
-    let killTimer: NodeJS.Timeout | null = null;
-
-    const finish = (exitCode: number | null, error: string | null): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(deadline);
-      if (killTimer) clearTimeout(killTimer);
-      req.signal?.removeEventListener("abort", onAbort);
-      resolve({ stdout, exitCode, timedOut, aborted, error });
-    };
-
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn(req.command, req.args, { cwd: req.cwd, env: req.env, stdio: ["pipe", "pipe", "ignore"] });
-    } catch (err) {
-      resolve({ stdout: "", exitCode: null, timedOut: false, aborted: false, error: err instanceof Error ? err.message : String(err) });
-      return;
-    }
-
-    const stop = (): void => {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // Already gone.
-      }
-      killTimer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // Already gone.
-        }
-      }, TRANSCRIPT_SUMMARY_DEFAULTS.killGraceMs);
-      killTimer.unref?.();
-    };
-    const onAbort = (): void => {
-      aborted = true;
-      stop();
-    };
-    const deadline = setTimeout(() => {
-      timedOut = true;
-      stop();
-    }, req.timeoutMs);
-    deadline.unref?.();
-    if (req.signal?.aborted) onAbort();
-    else req.signal?.addEventListener("abort", onAbort, { once: true });
-
-    child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => {
-      stdout += chunk;
-      const max = TRANSCRIPT_SUMMARY_DEFAULTS.maxOutputChars;
-      if (stdout.length > max) stdout = stdout.slice(-max / 2);
-    });
-    child.on("error", (err) => finish(null, err.message));
-    child.on("close", (code) => finish(code, null));
-    child.stdin?.on("error", () => {
-      // The child exited before reading its input; "close" reports it.
-    });
-    child.stdin?.end(req.stdin);
-  });
-}
 
 async function fileExists(p: string): Promise<boolean> {
   try {
@@ -208,10 +120,9 @@ const defaultDeps: TranscriptSummaryDeps = {
 
 /** Environment of the summary run: the user's, minus Flaio's sideband variables, plus the summary-run marker. */
 export function summaryRunEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base };
-  for (const key of STRIPPED_ENV) delete env[key];
-  env[SUMMARY_RUN_ENV] = "1";
-  return env;
+  const stripped: ReadonlySet<string> = new Set(STRIPPED_ENV);
+  const kept = Object.entries(base).filter(([key]) => !stripped.has(key));
+  return { ...Object.fromEntries(kept), [SUMMARY_RUN_ENV]: "1" };
 }
 
 /** The agent session id to resume: the given one, or the transcript's file name. Null when neither is a plain id. */
@@ -222,7 +133,7 @@ export function resolveAgentSessionId(transcriptPath: string, agentSessionId?: s
 
 /** Arguments of the headless claude run (the request goes on stdin). */
 export function claudeSummaryArgs(agentSessionId: string, model?: string | null): string[] {
-  const args = [
+  const base = [
     "-p",
     "--resume",
     agentSessionId,
@@ -234,8 +145,7 @@ export function claudeSummaryArgs(agentSessionId: string, model?: string | null)
     "",
     "--strict-mcp-config",
   ];
-  if (model && MODEL_RE.test(model)) args.push("--model", model);
-  return args;
+  return model && MODEL_RE.test(model) ? [...base, "--model", model] : base;
 }
 
 /**
@@ -248,17 +158,12 @@ export async function summarizeFromTranscript(
 ): Promise<SummaryTextResult> {
   const d = { ...defaultDeps, ...deps };
   const fallback = async (reason: SummaryFallbackReason): Promise<SummaryTextResult> => {
-    let text: string | null;
-    try {
-      text = sanitizeSessionSummaryText(
-        await buildGitFactsSummary(
-          { cwd: input.cwd, driver: input.driver, startedAt: input.startedAt, endedAt: input.endedAt },
-          d.git,
-        ),
-      );
-    } catch {
-      text = null;
-    }
+    const text = await buildGitFactsSummary(
+      { cwd: input.cwd, driver: input.driver, startedAt: input.startedAt, endedAt: input.endedAt },
+      d.git,
+    )
+      .then(sanitizeSessionSummaryText)
+      .catch(() => null);
     return {
       text: text ?? `The ${input.driver} agent's session ended (no summary from the agent).`,
       origin: "git",

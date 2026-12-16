@@ -6,7 +6,7 @@
 // ---------------------------------------------------------------------------
 
 import path from "node:path";
-import { collectGitEvidence } from "../handoff/note-builder.js";
+import { collectGitEvidence, type HandoffEvidence } from "../handoff/note-builder.js";
 import { runSafeGit } from "../relay/safe-git.js";
 
 const GIT_TIMEOUT_MS = 10_000;
@@ -55,7 +55,7 @@ function quote(subject: string): string {
 /** The last line of `git diff --stat` ("3 files changed, 10 insertions(+)"), when there is one. */
 function diffTotals(diffStat: string | null): string | null {
   if (!diffStat) return null;
-  const last = diffStat.trim().split("\n").pop()?.trim() ?? "";
+  const last = diffStat.trim().split("\n").at(-1)?.trim() ?? "";
   return /files? changed/.test(last) ? last : null;
 }
 
@@ -75,25 +75,23 @@ export async function buildGitFactsSummary(input: GitFactsInput, deps: Partial<G
     d.commitsSince(input.cwd, input.startedAt).catch(() => [] as string[]),
   ]);
 
-  const lines: string[] = [];
   const branch = git?.branch ? ` on branch ${git.branch}` : "";
-  lines.push(`The ${input.driver} agent worked in ${where}${branch} for ${minutes(input.endedAt - input.startedAt)} (no summary from the agent).`);
-  if (!git?.isGitRepo) {
-    lines.push("The directory is not a git repository.");
-    return lines.join("\n");
-  }
-  if (subjects.length > 0) {
-    const named = subjects.slice(0, MAX_SUBJECTS).map(quote).join(", ");
-    const more = subjects.length > MAX_SUBJECTS ? ` and ${subjects.length - MAX_SUBJECTS} more` : "";
-    lines.push(`${subjects.length} commit(s): ${named}${more}.`);
-  } else {
-    lines.push("No commits during the session.");
-  }
-  if (git.dirty) {
-    const totals = diffTotals(git.diffStat);
-    lines.push(`Uncommitted changes in ${git.changedPaths.length} path(s)${totals ? ` (${totals})` : ""}.`);
-  } else {
-    lines.push("The working tree is clean.");
-  }
-  return lines.join("\n");
+  const worked = `The ${input.driver} agent worked in ${where}${branch} for ${minutes(input.endedAt - input.startedAt)} (no summary from the agent).`;
+  if (!git?.isGitRepo) return [worked, "The directory is not a git repository."].join("\n");
+  return [worked, commitsLine(subjects), workingTreeLine(git)].join("\n");
+}
+
+/** The commits of the session, naming the newest few. */
+export function commitsLine(subjects: readonly string[]): string {
+  if (subjects.length === 0) return "No commits during the session.";
+  const named = subjects.slice(0, MAX_SUBJECTS).map(quote).join(", ");
+  const more = subjects.length > MAX_SUBJECTS ? ` and ${subjects.length - MAX_SUBJECTS} more` : "";
+  return `${subjects.length} commit(s): ${named}${more}.`;
+}
+
+/** Whether the working tree has uncommitted changes, with the diff totals when git gave them. */
+export function workingTreeLine(git: Pick<HandoffEvidence, "dirty" | "diffStat" | "changedPaths">): string {
+  if (!git.dirty) return "The working tree is clean.";
+  const totals = diffTotals(git.diffStat);
+  return `Uncommitted changes in ${git.changedPaths.length} path(s)${totals ? ` (${totals})` : ""}.`;
 }

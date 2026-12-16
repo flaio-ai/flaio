@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { HandoffEvidence } from "../handoff/note-builder.js";
-import { buildGitFactsSummary, countCommitsSince } from "./git-facts.js";
+import { buildGitFactsSummary, commitsLine, countCommitsSince, workingTreeLine } from "./git-facts.js";
 
 type GitEvidence = Pick<HandoffEvidence, "isGitRepo" | "branch" | "statusEntries" | "changedPaths" | "dirty" | "diffStat" | "recentCommits">;
 
@@ -74,5 +74,29 @@ describe("countCommitsSince (real git)", () => {
   it("returns 0 outside a repository and for a bad start", async () => {
     expect(await countCommitsSince(os.tmpdir(), Date.now() - 60_000)).toBe(0);
     expect(await countCommitsSince(dir, Number.NaN)).toBe(0);
+  });
+});
+
+describe("commitsLine", () => {
+  it("names the newest three subjects and counts the rest", () => {
+    expect(commitsLine(["a", "b", "c", "d", "e"])).toBe('5 commit(s): "a", "b", "c" and 2 more.');
+    expect(commitsLine(["x".repeat(90)])).toBe(`1 commit(s): "${"x".repeat(79)}…".`);
+  });
+
+  it("says so when there are none", () => {
+    expect(commitsLine([])).toBe("No commits during the session.");
+  });
+});
+
+describe("workingTreeLine", () => {
+  it("counts uncommitted paths and adds the diff totals line", () => {
+    expect(workingTreeLine({ dirty: true, changedPaths: ["a", "b"], diffStat: " a | 1 +\n 2 files changed, 3 insertions(+)\n" })).toBe(
+      "Uncommitted changes in 2 path(s) (2 files changed, 3 insertions(+)).",
+    );
+  });
+
+  it("is clean without changes, and leaves out totals git did not give", () => {
+    expect(workingTreeLine({ dirty: false, changedPaths: [], diffStat: null })).toBe("The working tree is clean.");
+    expect(workingTreeLine({ dirty: true, changedPaths: ["a"], diffStat: "garbage" })).toBe("Uncommitted changes in 1 path(s).");
   });
 });
