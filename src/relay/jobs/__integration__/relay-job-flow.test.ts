@@ -219,7 +219,10 @@ afterAll(async () => {
   fs.rmSync(sockDir, { recursive: true, force: true });
 });
 
-describe("relay ⇄ CLI job flow (fake relay, real client)", () => {
+// One scenario told in steps: each test is the next step of the same job's
+// life (register, plan, implement, duplicate, ...) and builds on the state the
+// previous one left. Never shuffled, even under --sequence.shuffle.
+describe("relay ⇄ CLI job flow (fake relay, real client)", { shuffle: false }, () => {
   let agentSessionId = "";
   let firstToken = "";
   let firstMcpDir = "";
