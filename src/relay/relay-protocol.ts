@@ -19,6 +19,8 @@ import type {
 } from "../contracts/supervisor.js";
 import type {
   AttentionAnswer,
+  AttentionResolution,
+  ObservedSessionInfo,
   ObservedTranscriptEvent,
   OrchestratorPlan,
   SessionAttention,
@@ -76,6 +78,12 @@ export interface RelaySessionInfo {
   attention?: SessionAttention[];
   /** Current plan of an orchestrator session. */
   plan?: OrchestratorPlan;
+  /**
+   * Set for kind "observed" (sessions Flaio did not start). SessionEnd is not
+   * reliable for them (it does not fire when claude is killed), so the daemon
+   * also reports status "ended" from its liveness check.
+   */
+  observed?: ObservedSessionInfo;
 }
 
 // ---------------------------------------------------------------------------
@@ -103,6 +111,8 @@ export interface CliRegisterSessionMsg extends SessionLineage {
   interactive?: boolean;
   /** The CLI command string that was used to spawn this session */
   command?: string;
+  /** Sent by the flaio daemon for kind "observed" sessions. */
+  observed?: ObservedSessionInfo;
 }
 
 export interface CliUnregisterSessionMsg {
@@ -428,6 +438,8 @@ export interface CliSessionAttentionMsg {
   type: "cli_session_attention";
   sessionId: string;
   attention: SessionAttention[];
+  /** Items that left the set since the last message, and why. Absent from older senders. */
+  resolved?: AttentionResolution[];
 }
 
 /** An orchestrator's plan changed (work split, a step moved). Replaces the previous plan. */

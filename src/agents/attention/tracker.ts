@@ -5,6 +5,11 @@
 // hooks do not describe prompts, status changes with the screen (onStatus).
 // Emits "change" with the new set whenever it changes; the relay client sends
 // it as cli_session_attention. answer() types a web answer into the session.
+//
+// Each "change" also says why items left the set (AttentionResolution):
+// answered_remote (answer() applied it), answered_local (the agent moved on:
+// the person answered in the terminal first), superseded (a new prompt
+// replaced it) or session_ended.
 // ---------------------------------------------------------------------------
 
 import { randomUUID } from "node:crypto";
@@ -12,6 +17,8 @@ import { EventEmitter } from "node:events";
 import {
   LIVE_SESSION_LIMITS,
   sanitizeAttentionAnswer,
+  type AttentionResolution,
+  type AttentionResolutionReason,
   type SessionAttention,
 } from "../../contracts/live-sessions.js";
 import { typeIntoSession } from "../../orchestrator/type-text.js";
@@ -102,7 +109,7 @@ export class AttentionTracker extends EventEmitter {
 
   /** Drop everything (the session exited or was killed). */
   clear(): void {
-    this.apply({ op: "clear" });
+    this.apply({ op: "clear" }, "session_ended");
   }
 
   /**
@@ -126,7 +133,7 @@ export class AttentionTracker extends EventEmitter {
     } finally {
       this.answering = null;
     }
-    this.remove(requestId);
+    this.remove(requestId, "answered_remote");
     return { ok: true };
   }
 
@@ -159,30 +166,45 @@ export class AttentionTracker extends EventEmitter {
     }
   }
 
-  private apply(signal: AttentionSignal): void {
+  /**
+   * `clearReason`: why a clear removes items. Hook and screen clears mean the
+   * agent moved on while the item was open, i.e. it was answered locally.
+   */
+  private apply(signal: AttentionSignal, clearReason: AttentionResolutionReason = "answered_local"): void {
+    const before = this.open;
     switch (signal.op) {
       case "none":
         return;
       case "clear":
-        if (this.open.length === 0) return;
+        if (before.length === 0) return;
         this.open = [];
-        break;
+        this.emitChange(this.resolutions(before, clearReason));
+        return;
       case "open_if_none":
-        if (this.open.some((o) => o.attention.kind === signal.item.attention.kind)) return;
-        this.open = [signal.item];
+        if (before.some((o) => o.attention.kind === signal.item.attention.kind)) return;
         break;
       case "open":
-        // A terminal shows one prompt at a time: a new one replaces what was open.
-        this.open = [signal.item].slice(0, LIVE_SESSION_LIMITS.attentionPerSession);
         break;
     }
-    this.emit("change", this.list());
+    // A terminal shows one prompt at a time: a new one replaces what was open.
+    this.open = [signal.item].slice(0, LIVE_SESSION_LIMITS.attentionPerSession);
+    this.emitChange(this.resolutions(before, "superseded"));
   }
 
-  private remove(requestId: string): void {
-    const next = this.open.filter((o) => o.attention.requestId !== requestId);
-    if (next.length === this.open.length) return;
-    this.open = next;
-    this.emit("change", this.list());
+  private remove(requestId: string, reason: AttentionResolutionReason): void {
+    const gone = this.open.filter((o) => o.attention.requestId === requestId);
+    if (gone.length === 0) return;
+    this.open = this.open.filter((o) => o.attention.requestId !== requestId);
+    this.emitChange(this.resolutions(gone, reason));
+  }
+
+  private resolutions(items: readonly OpenAttention[], reason: AttentionResolutionReason): AttentionResolution[] {
+    const at = this.now();
+    return items.map((o) => ({ requestId: o.attention.requestId, reason, at }));
+  }
+
+  /** "change" carries the new open set and the items that left it. */
+  private emitChange(resolved: AttentionResolution[]): void {
+    this.emit("change", this.list(), resolved);
   }
 }

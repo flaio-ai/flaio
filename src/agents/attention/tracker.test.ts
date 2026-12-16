@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { AgentStatus } from "../drivers/base-driver.js";
 import type { DetailedStatus, HookEvent } from "../sideband/status-resolver.js";
-import type { SessionAttention } from "../../contracts/live-sessions.js";
+import type { AttentionResolution, SessionAttention } from "../../contracts/live-sessions.js";
 import { AttentionTracker, type AnswerTarget } from "./tracker.js";
 
 function makeTracker(driverName = "claude") {
   let n = 0;
   const tracker = new AttentionTracker({ driverName, now: () => 5, newId: () => `r${++n}`, submitDelayMs: 0, sleep: async () => {} });
   const changes: SessionAttention[][] = [];
-  tracker.on("change", (list: SessionAttention[]) => changes.push(list));
-  return { tracker, changes };
+  const resolved: AttentionResolution[][] = [];
+  tracker.on("change", (list: SessionAttention[], r: AttentionResolution[]) => {
+    changes.push(list);
+    resolved.push(r);
+  });
+  return { tracker, changes, resolved };
 }
 
 class FakeTarget implements AnswerTarget {
@@ -107,6 +111,26 @@ describe("AttentionTracker", () => {
     };
     expect(await tracker.answer("r1", { type: "allow" }, target)).toEqual({ ok: false, error: "write_failed" });
     expect(tracker.list()).toHaveLength(1);
+  });
+
+  it("says why items left the set", async () => {
+    const { tracker, resolved } = makeTracker();
+    tracker.onHook(permission());
+    expect(resolved.at(-1)).toEqual([]);
+    // The person approved in the terminal: the tool ran.
+    tracker.onHook({ hook: "PostToolUse", toolName: "Bash" });
+    expect(resolved.at(-1)).toEqual([{ requestId: "r1", reason: "answered_local", at: 5 }]);
+
+    tracker.onHook({ hook: "Stop", raw: { last_assistant_message: "Ship it?" } });
+    tracker.onHook(permission());
+    expect(resolved.at(-1)).toEqual([{ requestId: "r2", reason: "superseded", at: 5 }]);
+
+    await tracker.answer("r3", { type: "allow" }, new FakeTarget("waiting_permission"));
+    expect(resolved.at(-1)).toEqual([{ requestId: "r3", reason: "answered_remote", at: 5 }]);
+
+    tracker.onHook(permission());
+    tracker.clear();
+    expect(resolved.at(-1)).toEqual([{ requestId: "r4", reason: "session_ended", at: 5 }]);
   });
 
   it("survives a screen reader that throws", () => {

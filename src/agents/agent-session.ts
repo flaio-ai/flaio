@@ -19,7 +19,7 @@ import {
 } from "./sideband/status-resolver.js";
 import { sessionMetadataStore, type SessionMetadata } from "./session-metadata.js";
 import { AttentionTracker, type AnswerResult } from "./attention/tracker.js";
-import type { SessionAttention } from "../contracts/live-sessions.js";
+import type { AttentionResolution, SessionAttention } from "../contracts/live-sessions.js";
 import { trackCliEvent, startSpanAsync, startTransaction } from "../analytics/index.js";
 
 const HOOK_RESOLVERS: Record<string, (event: HookEvent) => ResolvedStatus> = {
@@ -160,7 +160,9 @@ export class AgentSession extends EventEmitter {
     this.screenBuffer = new ScreenBuffer(30);
     this.sideband = new SidebandReceiver(this.id);
     this.attention = new AttentionTracker({ driverName: driver.name });
-    this.attention.on("change", (list: SessionAttention[]) => this.emit("attention", list));
+    this.attention.on("change", (list: SessionAttention[], resolved: AttentionResolution[]) =>
+      this.emit("attention", list, resolved),
+    );
 
     // Wire PTY output → xterm → screen buffer + OSC parsing
     this.pty.on("data", (data) => {

@@ -8,17 +8,20 @@
 // relay-client.ts so it can be tested without a socket.
 // ---------------------------------------------------------------------------
 
-import type { SessionAttention } from "../contracts/live-sessions.js";
+import type { AttentionResolution, SessionAttention } from "../contracts/live-sessions.js";
 import type { AnswerResult } from "../agents/attention/tracker.js";
 import { PlanTracker, type PlanSession } from "../orchestrator/plan.js";
 import type { CliToRelayMsg, RelayAnswerAttentionMsg, ShareMode } from "./relay-protocol.js";
+
+/** "attention" event of an AgentSession: the open set, and the items that just left it. */
+export type AttentionListener = (list: SessionAttention[], resolved?: AttentionResolution[]) => void;
 
 /** The part of an AgentSession this module uses. */
 export interface AttentionSource {
   readonly openAttention: SessionAttention[];
   answerAttention(requestId: string, answer: unknown): Promise<AnswerResult>;
-  on(event: "attention", listener: (list: SessionAttention[]) => void): unknown;
-  removeListener(event: "attention", listener: (list: SessionAttention[]) => void): unknown;
+  on(event: "attention", listener: AttentionListener): unknown;
+  removeListener(event: "attention", listener: AttentionListener): unknown;
 }
 
 export type LiveAnswerOutcome =
@@ -56,8 +59,13 @@ export class LiveWorkReporter {
    * function (call it when the session is untracked).
    */
   attach(sessionId: string, session: AttentionSource): () => void {
-    const onAttention = (attention: SessionAttention[]) => {
-      this.deps.send({ type: "cli_session_attention", sessionId, attention });
+    const onAttention: AttentionListener = (attention, resolved) => {
+      this.deps.send({
+        type: "cli_session_attention",
+        sessionId,
+        attention,
+        ...(resolved && resolved.length > 0 ? { resolved } : {}),
+      });
       // A child waiting on a person shows as a blocked step.
       this.plan.update();
     };

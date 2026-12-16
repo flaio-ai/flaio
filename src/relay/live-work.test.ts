@@ -45,11 +45,13 @@ describe("LiveWorkReporter", () => {
     const detach = reporter.attach("s1", s);
     s.emit("attention", [question]);
     s.emit("attention", []);
+    s.emit("attention", [], [{ requestId: "r1", reason: "answered_local", at: 2 }]);
     detach();
     s.emit("attention", [question]);
     expect(sent).toEqual([
       { type: "cli_session_attention", sessionId: "s1", attention: [question] },
       { type: "cli_session_attention", sessionId: "s1", attention: [] },
+      { type: "cli_session_attention", sessionId: "s1", attention: [], resolved: [{ requestId: "r1", reason: "answered_local", at: 2 }] },
     ]);
   });
 

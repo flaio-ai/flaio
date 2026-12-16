@@ -3,6 +3,8 @@ import {
   LIVE_SESSION_LIMITS,
   planProgress,
   sanitizeAttentionAnswer,
+  sanitizeAttentionResolutions,
+  sanitizeObservedSessionInfo,
   sanitizeObservedTranscriptEvents,
   sanitizeOrchestratorPlan,
   sanitizeOwnerName,
@@ -172,5 +174,40 @@ describe("sanitizeOwnerName", () => {
     expect(sanitizeOwnerName("z".repeat(500))).toHaveLength(LIVE_SESSION_LIMITS.ownerName);
     expect(sanitizeOwnerName("")).toBeNull();
     expect(sanitizeOwnerName(7)).toBeNull();
+  });
+});
+
+describe("sanitizeAttentionResolutions", () => {
+  it("keeps valid resolutions once per request", () => {
+    expect(
+      sanitizeAttentionResolutions([
+        { requestId: "r1", reason: "answered_local", at: 3 },
+        { requestId: "r1", reason: "superseded", at: 4 },
+        { requestId: "r2", reason: "forgotten", at: 4 },
+        { requestId: "", reason: "superseded", at: 4 },
+        { requestId: "r3", reason: "answered_remote", at: -1 },
+        { requestId: "r4", reason: "session_ended", at: 5 },
+      ]),
+    ).toEqual([
+      { requestId: "r1", reason: "answered_local", at: 3 },
+      { requestId: "r4", reason: "session_ended", at: 5 },
+    ]);
+    expect(sanitizeAttentionResolutions(undefined)).toEqual([]);
+  });
+});
+
+describe("sanitizeObservedSessionInfo", () => {
+  it("keeps id, pid and entrypoint", () => {
+    expect(sanitizeObservedSessionInfo({ claudeSessionId: "abc", claudePid: 42, entrypoint: "cli" })).toEqual({
+      claudeSessionId: "abc",
+      claudePid: 42,
+      entrypoint: "cli",
+    });
+  });
+
+  it("drops bad optional fields and rejects a missing id", () => {
+    expect(sanitizeObservedSessionInfo({ claudeSessionId: "abc", claudePid: -1, entrypoint: "e".repeat(65) })).toEqual({ claudeSessionId: "abc" });
+    expect(sanitizeObservedSessionInfo({ claudePid: 42 })).toBeNull();
+    expect(sanitizeObservedSessionInfo("abc")).toBeNull();
   });
 });
