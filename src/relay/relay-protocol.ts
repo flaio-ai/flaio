@@ -755,6 +755,12 @@ export interface RelayRepoDetectedMsg {
     model?: boolean;
     worktree?: boolean;
   };
+  /**
+   * Round 3 (K3): the org of this repository turned session summaries on, so
+   * the CLI asks the agent for a summary text when the session ends. Absent
+   * (older relays) means off.
+   */
+  sessionSummariesEnabled?: boolean;
 }
 
 export interface RelayUserSettingsMsg {

@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import type { JobKind, PhaseResult } from "./agent-loop.js";
+import type { SessionSummaryTextOrigin } from "./session-summary-text.js";
 
 // ---- Platform events (relay -> CLI, for the orchestrator session) ----------
 
@@ -176,6 +177,18 @@ export interface SessionSummary {
   exitCode: number | null;
   outcome: SessionOutcome;
   startedBy: SessionStarter;
+  /**
+   * Round 3 (K3): what the session did, in at most five short lines, written
+   * by the agent itself at session end (`textOrigin: "agent"`) or assembled
+   * from git facts when the agent did not answer in time (`"git"`). Sent only
+   * when the org turned session summaries on (relay_repo_detected
+   * `sessionSummariesEnabled`). Untrusted: the relay re-checks it with
+   * sanitizeSessionSummaryText. Absent from older CLIs.
+   */
+  text?: string;
+  textOrigin?: SessionSummaryTextOrigin;
+  /** GitHub pull request the session opened or worked on, when known. Checked against repoFullName by the relay. */
+  prUrl?: string;
 }
 
 /**

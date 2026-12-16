@@ -33,16 +33,32 @@
 //
 // Sessions still open when Flaio quits are summarised by
 // flushSessionSummaries() (called from RelayClient.stop on a clean shutdown).
+//
+// Round 3 (K3), summary text: when relay_repo_detected said the org turned
+// session summaries on, a session that is worth it (isSummaryWorthy: not
+// handed off, at least five minutes or a commit) gets a five-line text
+// written by its own agent from its local transcript (src/summaries), with a
+// timeout and a git-facts fallback. The message then leaves once the text is
+// ready instead of right away. Sessions flushed at shutdown get no text (no
+// time to ask). The transcript itself never leaves the machine.
 // ---------------------------------------------------------------------------
 
 import path from "node:path";
 import type { SessionOutcome, SessionSummary } from "../contracts/supervisor.js";
-import { appStore, type AppState, type SessionState } from "../store/app-store.js";
+import type { AgentSessionInfo } from "../agents/agent-session.js";
+import { appStore, getSessionInstance, type AppState, type SessionState } from "../store/app-store.js";
 import { settingsStore } from "../store/settings-store.js";
 import { makeDebugLog } from "../connectors/debug.js";
 import type { CliSessionSummaryMsg } from "./relay-protocol.js";
 import { relayStore, type RelayState } from "./relay-store.js";
 import { ticketTracker } from "./ticket-tracker.js";
+import {
+  countCommitsSince,
+  isSummaryWorthy,
+  summarizeFromTranscript,
+  type SummaryTextResult,
+  type TranscriptSummaryInput,
+} from "../summaries/index.js";
 
 const debugLog = makeDebugLog("relay");
 
@@ -159,6 +175,12 @@ export interface SessionSummaryReporterDeps {
   isEnabled?: () => boolean;
   getTicketForSession?: (sessionId: string) => string | undefined;
   now?: () => number;
+  /** Agent CLI session id and transcript of a live session (default: the AgentSession instance). */
+  getAgentInfo?: (sessionId: string) => AgentSessionInfo | undefined;
+  /** K3: the agent's summary text (default: summarizeFromTranscript). */
+  summarize?: (input: TranscriptSummaryInput) => Promise<SummaryTextResult>;
+  /** K3: commits made in `cwd` since `sinceMs` (default: git log). */
+  countCommits?: (cwd: string, sinceMs: number) => Promise<number>;
 }
 
 export type SummarySkipReason = "disabled" | "relay_disconnected" | "no_org_repo";
@@ -170,9 +192,17 @@ export class SessionSummaryReporter {
   private readonly isEnabled: () => boolean;
   private readonly getTicketForSession: (sessionId: string) => string | undefined;
   private readonly now: () => number;
+  private readonly getAgentInfo: (sessionId: string) => AgentSessionInfo | undefined;
+  private readonly summarize: (input: TranscriptSummaryInput) => Promise<SummaryTextResult>;
+  private readonly countCommits: (cwd: string, sinceMs: number) => Promise<number>;
 
   /** sessionId -> "owner/name", for sessions whose repository belongs to an organisation. */
   private readonly repos = new Map<string, string>();
+  /** Sessions whose org turned session summaries on (K3 text). */
+  private readonly textEnabled = new Set<string>();
+  private readonly agentInfo = new Map<string, AgentSessionInfo>();
+  /** Summaries waiting for their text (tests await them through whenIdle). */
+  private readonly pending = new Set<Promise<void>>();
   private readonly tickets = new Map<string, string>();
   private readonly firstSeen = new Map<string, number>();
   /** Sessions summarised while still open (flushOpenSessions): not reported again when they close. */
@@ -186,6 +216,9 @@ export class SessionSummaryReporter {
     this.isEnabled = deps.isEnabled ?? (() => settingsStore.getState().config.relay.sendSessionSummaries !== false);
     this.getTicketForSession = deps.getTicketForSession ?? ((id) => ticketTracker.getTicketForSession(id));
     this.now = deps.now ?? Date.now;
+    this.getAgentInfo = deps.getAgentInfo ?? ((id) => getSessionInstance(id)?.agentInfo);
+    this.summarize = deps.summarize ?? ((input) => summarizeFromTranscript(input));
+    this.countCommits = deps.countCommits ?? countCommitsSince;
   }
 
   setSend(send: SessionSummaryReporterDeps["send"]): void {
@@ -233,7 +266,7 @@ export class SessionSummaryReporter {
     for (const session of this.sessions.getState().sessions) {
       if (this.flushed.has(session.id)) continue;
       this.flushed.add(session.id);
-      if (this.sessionEnded(session)) sent++;
+      if (this.sessionEnded(session, { allowText: false })) sent++;
     }
     return sent;
   }
@@ -249,7 +282,15 @@ export class SessionSummaryReporter {
   private noteRepos(detected: RelayState["sessionOrgSettings"]): void {
     // Entries are only added here: connector-store clears the relay store's
     // copy when the session goes away, before sessionEnded() runs.
-    for (const [sessionId, org] of detected) this.repos.set(sessionId, org.repoFullName);
+    for (const [sessionId, org] of detected) {
+      this.repos.set(sessionId, org.repoFullName);
+      if (org.sessionSummariesEnabled === true) this.textEnabled.add(sessionId);
+    }
+  }
+
+  /** Resolves when every summary waiting for its text has been sent or dropped. */
+  async whenIdle(): Promise<void> {
+    while (this.pending.size > 0) await Promise.all([...this.pending]);
   }
 
   private noteLiveSessions(sessions: readonly SessionState[]): void {
@@ -260,12 +301,21 @@ export class SessionSummaryReporter {
         const ticketId = this.getTicketForSession(s.id);
         if (ticketId) this.tickets.set(s.id, ticketId);
       }
+      // The AgentSession instance is gone once the session ended: keep its agent identity.
+      try {
+        const info = this.getAgentInfo(s.id);
+        if (info?.transcriptPath) this.agentInfo.set(s.id, { ...info });
+      } catch {
+        // No instance (tests, or a session being torn down).
+      }
     }
   }
 
   /** Send the summary of an ended session. True when it was handed to `send`. */
-  private sessionEnded(session: SessionState): boolean {
+  private sessionEnded(session: SessionState, opts: { allowText: boolean } = { allowText: true }): boolean {
     const id = session.id;
+    const wantsText = opts.allowText && this.textEnabled.has(id);
+    const agentInfo = this.agentInfo.get(id);
     const skip = this.skipReason(id);
     const repoFullName = this.repos.get(id) ?? null;
     const ticketId = this.tickets.get(id) ?? this.getTicketForSession(id);
@@ -276,6 +326,8 @@ export class SessionSummaryReporter {
     this.tickets.delete(id);
     this.firstSeen.delete(id);
     markedOutcomes.delete(id);
+    this.textEnabled.delete(id);
+    this.agentInfo.delete(id);
 
     if (skip) {
       debugLog(`relay: no session summary for ${id} (${skip})`);
@@ -283,11 +335,60 @@ export class SessionSummaryReporter {
     }
     try {
       const summary = buildSessionSummary(session, { repoFullName, ticketId, startedAt, endedAt: this.now(), outcome });
-      this.send({ type: "cli_session_summary", summary });
+      if (!wantsText || summary.outcome === "handed_off") {
+        this.send({ type: "cli_session_summary", summary });
+        return true;
+      }
+      const task = this.sendWithText(session, summary, agentInfo).finally(() => {
+        this.pending.delete(task);
+      });
+      this.pending.add(task);
       return true;
     } catch (err) {
       debugLog(`relay: session summary for ${id} failed: ${err instanceof Error ? err.message : String(err)}`);
       return false;
+    }
+  }
+
+  /**
+   * K3: ask for the summary text when the session is worth it, then send.
+   * Never rejects: any failure sends the summary without text.
+   */
+  private async sendWithText(session: SessionState, summary: SessionSummary, agentInfo: AgentSessionInfo | undefined): Promise<void> {
+    let withText: SessionSummary = summary;
+    try {
+      const commitCount = await this.countCommits(session.cwd, summary.startedAt).catch(() => 0);
+      if (isSummaryWorthy({ startedAt: summary.startedAt, endedAt: summary.endedAt, commitCount, handedOff: false })) {
+        const result = await this.summarize({
+          transcriptPath: agentInfo?.transcriptPath ?? "",
+          agentSessionId: agentInfo?.agentSessionId ?? null,
+          cwd: session.cwd,
+          driver: session.driverName,
+          model: session.modelId ?? null,
+          startedAt: summary.startedAt,
+          endedAt: summary.endedAt,
+          repoFullName: summary.repoFullName,
+        });
+        withText = {
+          ...summary,
+          text: result.text,
+          textOrigin: result.origin,
+          ...(result.prUrl ? { prUrl: result.prUrl } : {}),
+        };
+        debugLog(`relay: summary text for ${session.id} (${result.origin}${result.fallbackReason ? `: ${result.fallbackReason}` : ""})`);
+      }
+    } catch (err) {
+      debugLog(`relay: summary text for ${session.id} failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    // Nothing is queued: the relay may have gone away while the agent wrote.
+    if (this.relay.getState().connectionStatus !== "connected") {
+      debugLog(`relay: no session summary for ${session.id} (relay_disconnected after summarising)`);
+      return;
+    }
+    try {
+      this.send({ type: "cli_session_summary", summary: withText });
+    } catch (err) {
+      debugLog(`relay: session summary for ${session.id} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 }

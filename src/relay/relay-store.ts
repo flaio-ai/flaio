@@ -30,6 +30,8 @@ export interface OrgRepoSettings {
     model?: boolean;
     worktree?: boolean;
   };
+  /** The org turned automatic session summaries on (K3). Absent = off. */
+  sessionSummariesEnabled?: boolean;
 }
 
 export interface WorktreeDefaults {
