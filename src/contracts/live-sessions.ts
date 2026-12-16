@@ -113,6 +113,14 @@ export function sanitizeAttentionResolutions(input: unknown): AttentionResolutio
   return out;
 }
 
+/**
+ * Audit action the relay writes when it routes an answer to a session
+ * (AuditAction "agent_session.attention_answered" in @flaio/shared, without
+ * the answer text). The CLI does not write audit entries; it shows who
+ * answered from relay_answer_attention.answeredBy.
+ */
+export const ATTENTION_ANSWERED_AUDIT_ACTION = "agent_session.attention_answered" as const;
+
 // ---- Observed session identity -------------------------------------------------
 
 /** Where Claude Code runs (CLAUDE_CODE_ENTRYPOINT): "cli", "sdk-cli", IDE and desktop values. */

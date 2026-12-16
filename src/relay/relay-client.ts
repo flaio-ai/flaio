@@ -13,6 +13,7 @@ import {
   type RelayRequestChangesMsg,
   type RelayRunJobMsg,
   type RelayCancelJobMsg,
+  type RelayAnswerAttentionMsg,
 } from "./relay-protocol.js";
 import { ticketTracker } from "./ticket-tracker.js";
 import { createWorktree, autoSaveAllWorktrees, pruneStaleEntries } from "./worktree-manager.js";
@@ -60,6 +61,9 @@ import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 import { RateLimiter } from "./rate-limiter.js";
 import { LiveWorkReporter } from "./live-work.js";
+import { ViewerAccess } from "./viewer-access.js";
+import { describeAnswer, localSessionLabel, needsYouKey } from "./team/needs-you.js";
+import { recordAnswered } from "./team/team-store.js";
 import { getOrchestratorSessionId } from "../orchestrator/orchestrator-store.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
@@ -254,6 +258,9 @@ export class RelayClient extends EventEmitter {
   private browseLimiter = new RateLimiter(10, 10); // 10 browse requests/sec
   private createSessionLimiter = new RateLimiter(1, 0.2); // 1 per 5 seconds
   private answerLimiter = new RateLimiter(5, 1); // 5 answers burst, 1/sec per session
+
+  // Teammates watching read-only: they get the E2E key, never input
+  private viewerAccess = new ViewerAccess();
 
   // Attention items, orchestrator plan and answers from the web
   private liveWork = new LiveWorkReporter({
@@ -507,6 +514,7 @@ export class RelayClient extends EventEmitter {
         }
 
         // Clear viewer keys on disconnect — viewers must re-handshake
+        this.viewerAccess.clear();
         for (const tracked of this.trackedSessions.values()) {
           tracked.viewerKeys.clear();
         }
@@ -581,6 +589,10 @@ export class RelayClient extends EventEmitter {
         break;
 
       case "relay_input":
+        if (!this.viewerAccess.mayInput(msg.sessionId, msg.viewerId)) {
+          debugLog(`relay: refusing input from read-only viewer ${msg.viewerId} on ${msg.sessionId}`);
+          break;
+        }
         this.handleRelayInput(msg.sessionId, msg.data);
         break;
 
@@ -589,13 +601,15 @@ export class RelayClient extends EventEmitter {
         break;
 
       case "relay_viewer_joined":
-        debugLog(`relay: viewer ${msg.viewerId} joined session ${msg.sessionId}`);
+        debugLog(`relay: viewer ${msg.viewerId} joined session ${msg.sessionId}${msg.readonly ? " (read-only)" : ""}`);
+        this.viewerAccess.note(msg.sessionId, msg.viewerId, msg.readonly);
         updateViewerCount(msg.sessionId, 1);
         break;
 
       case "relay_viewer_left":
         debugLog(`relay: viewer ${msg.viewerId} left session ${msg.sessionId}`);
         updateViewerCount(msg.sessionId, -1);
+        this.viewerAccess.leave(msg.sessionId, msg.viewerId);
         this.cleanupViewerCrypto(msg.sessionId, msg.viewerId);
         this.browseLimiter.removeKey(msg.viewerId);
         this.inputLimiter.removeKey(msg.viewerId);
@@ -625,10 +639,17 @@ export class RelayClient extends EventEmitter {
         break;
 
       case "relay_viewer_public_key":
+        // A read-only teammate gets the key too (output only): the relay lets a
+        // read-only viewer offer a key for itself alone, and input stays refused.
+        this.viewerAccess.note(msg.sessionId, msg.viewerId, msg.readonly);
         this.handleViewerPublicKey(msg.sessionId, msg.viewerId, msg.publicKey);
         break;
 
       case "relay_encrypted_input":
+        if (!this.viewerAccess.mayInput(msg.sessionId, msg.viewerId)) {
+          debugLog(`relay: refusing encrypted input from read-only viewer ${msg.viewerId} on ${msg.sessionId}`);
+          break;
+        }
         this.handleEncryptedInput(msg.sessionId, msg.viewerId, msg.data);
         break;
 
@@ -690,9 +711,26 @@ export class RelayClient extends EventEmitter {
         break;
 
       case "relay_answer_attention":
-        void this.liveWork.handleAnswer(msg);
+        void this.applyAnswer(msg);
         break;
     }
+  }
+
+  /** An answer from the web: apply it, and show in the TUI who answered. */
+  private async applyAnswer(msg: RelayAnswerAttentionMsg): Promise<void> {
+    const question = getSessionInstance(msg.sessionId)?.openAttention.find((a) => a.requestId === msg.requestId);
+    const outcome = await this.liveWork.handleAnswer(msg);
+    if (!outcome.ok || !question) return;
+    const sessionState = appStore.getState().sessions.find((s) => s.id === msg.sessionId);
+    recordAnswered({
+      key: needsYouKey(msg.sessionId, msg.requestId),
+      sessionLabel: sessionState ? localSessionLabel(sessionState) : msg.sessionId,
+      owner: "you",
+      question: question.text,
+      answer: describeAnswer(msg.answer),
+      by: msg.answeredBy.name ?? "a teammate",
+      at: Date.now(),
+    });
   }
 
   private async handleAuthFailure(): Promise<void> {
@@ -1642,6 +1680,7 @@ export class RelayClient extends EventEmitter {
   }
 
   private untrackSession(tracked: TrackedSession): void {
+    this.viewerAccess.forgetSession(tracked.sessionId);
     if (tracked.rawDataUnsub) {
       tracked.rawDataUnsub();
       tracked.rawDataUnsub = null;
@@ -1673,6 +1712,12 @@ export class RelayClient extends EventEmitter {
     });
   }
 
+  /** The current workspace (`flaio workspace`), sent with each session; absent for personal. */
+  private workspaceClaim(): { workspaceId?: string } {
+    const workspaceId = registrationWorkspaceId(settingsStore.getState().config.workspace, getCurrentUid());
+    return workspaceId ? { workspaceId } : {};
+  }
+
   private registerAllSessions(): void {
     for (const s of appStore.getState().sessions) {
       this.registerSession(s.id);
@@ -1701,6 +1746,7 @@ export class RelayClient extends EventEmitter {
       interactive: sessionState.interactive,
       command: sessionState.command,
       ...lineage,
+      ...this.workspaceClaim(),
     });
     this.liveWork.afterRegister(sessionId);
 

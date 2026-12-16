@@ -9,6 +9,20 @@ import { noticeStore } from "../../store/notice-store.js";
 import { useUpdateCheck } from "../hooks/use-update-check.js";
 import { extractUidFromToken } from "../../relay/relay-auth.js";
 import { workspaceStatusLabel } from "../../account/workspace-selection.js";
+import { useNeedsYou } from "../hooks/use-team.js";
+
+/** "! 2 need you · Alt+T": items you can answer (yours and teammates' questions). */
+export function NeedsYouBadge(): React.ReactElement | null {
+  const items = useNeedsYou();
+  const count = items.filter((i) => i.mode !== "none").length;
+  if (count === 0) return null;
+  return (
+    <Text>
+      <Text color="#FFA500" bold>! {count} need{count === 1 ? "s" : ""} you</Text>
+      <Text dimColor> · Alt+T | </Text>
+    </Text>
+  );
+}
 
 const CONNECTOR_ICONS: Record<string, string> = {
   slack: "#",
@@ -203,6 +217,7 @@ export function StatusBar({
             <Text dimColor> | </Text>
           </Text>
         )}
+        <NeedsYouBadge />
         {!relay.needsLogin && <WorkspaceBadge />}
         {relay.connectionStatus !== "disconnected" && !relay.needsLogin && (
           <Text>

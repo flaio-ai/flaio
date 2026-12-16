@@ -5,6 +5,8 @@ import { NewSessionDialog } from "./ui/components/new-session-dialog.js";
 import { SettingsPanel } from "./ui/components/settings-panel.js";
 import { HelpModal } from "./ui/components/help-modal.js";
 import { AdoptAgentDialog } from "./ui/components/adopt-agent-dialog.js";
+import { TeamView } from "./ui/components/team-view.js";
+import { startLocalLiveTracking, startTeam, stopTeam } from "./relay/team/index.js";
 import { HandoffDialog } from "./handoff/handoff-dialog.js";
 import type { DetectedAgent } from "./agents/agent-detector.js";
 import { useTerminalSize } from "./ui/hooks/use-terminal-size.js";
@@ -27,6 +29,7 @@ export function App(): React.ReactElement {
   const [showSettings, setShowSettings] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showAdoptDialog, setShowAdoptDialog] = useState(false);
+  const [showTeam, setShowTeam] = useState(false);
   const [handoffSourceId, setHandoffSourceId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sessionStartError, setSessionStartError] = useState<string | null>(null);
@@ -37,6 +40,13 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     settingsStore.getState().load();
+  }, []);
+
+  // Live work: your sessions' attention and plan, and the workspace stream.
+  useEffect(() => startLocalLiveTracking(), []);
+  useEffect(() => {
+    startTeam();
+    return () => stopTeam();
   }, []);
 
   useEffect(() => {
@@ -82,6 +92,8 @@ export function App(): React.ReactElement {
     onToggleHelp: toggleHelp,
     onAdoptAgent: useCallback(() => setShowAdoptDialog(true), []),
     onHandoff: useCallback(() => setHandoffSourceId(appStore.getState().activeSessionId), []),
+    onToggleTeam: useCallback(() => setShowTeam((v) => !v), []),
+    plainKeysTaken: showTeam,
   });
 
   // Compute actual pane dimensions for the PTY/xterm
@@ -99,7 +111,7 @@ export function App(): React.ReactElement {
 
   useRawInput(
     activeInstance,
-    !showNewSession && !showSettings && !showHelp && !showAdoptDialog && !handoffSourceId,
+    !showNewSession && !showSettings && !showHelp && !showAdoptDialog && !handoffSourceId && !showTeam,
     paneWidth,
     paneRows,
     paneLeft,
@@ -155,6 +167,16 @@ export function App(): React.ReactElement {
           agents={detectedAgents}
           onAdopt={handleAdoptAgent}
           onCancel={() => setShowAdoptDialog(false)}
+        />
+      ) : showTeam ? (
+        <TeamView
+          columns={columns}
+          rows={rows}
+          onClose={() => setShowTeam(false)}
+          onOpenLocal={(sessionId) => {
+            appStore.getState().switchSession(sessionId);
+            setShowTeam(false);
+          }}
         />
       ) : handoffSourceId ? (
         <Box flexDirection="column" alignItems="center" justifyContent="center" width={columns} height={rows}>
