@@ -2,36 +2,21 @@
 // current workspace. Keyboard only: j/k move, Enter answers or opens, digits
 // pick an option, y/n approve your own prompts, r replies, Esc goes back.
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Transform, useInput } from "ink";
+import React, { useEffect, useState } from "react";
+import { Box, useInput } from "ink";
 import chalk from "chalk";
-import { LIVE_SESSION_LIMITS, type AttentionAnswer } from "../../contracts/live-sessions.js";
-import type { TeamState } from "../../relay/team/team-store.js";
+import type { AttentionAnswer } from "../../contracts/live-sessions.js";
 import { answerForKey, canReplyWithText, type NeedsYouItem } from "../../relay/team/needs-you.js";
-import { useLocalLive, useNeedsYou, useSessions, useTeamState } from "../hooks/use-team.js";
 import { answerItem, endWatch, watchSession } from "../../relay/team/index.js";
 import type { RemoteScreen, TranscriptLog } from "../../relay/team/remote-view.js";
-import { buildLiveGroups } from "../team-rows.js";
-import { buildTeamView, visibleWindow } from "../team-view-model.js";
-import { composeLine, seg } from "../line.js";
+import { useClock } from "../hooks/use-clock.js";
+import { useLatestState } from "../hooks/use-latest-state.js";
+import { useTeamView } from "../hooks/use-team-view.js";
+import { visibleWindow } from "../team-view-model.js";
+import { LIST_MODE, replyKey, type TeamViewMode } from "../team-reply.js";
+import { selectionDown, selectionUp, teamFooterLine, teamHeaderLine, teamStatusLine } from "../team-view-frame.js";
+import { AnsiLine } from "./ansi-line.js";
 import { WatchView } from "./watch-view.js";
-
-const PLACEHOLDER = " ";
-
-function Line({ text }: { text: string }): React.ReactElement {
-  return (
-    <Box height={1}>
-      <Transform transform={() => text}>{PLACEHOLDER}</Transform>
-    </Box>
-  );
-}
-
-const STATUS_DOTS: Record<TeamState["status"], string> = {
-  live: chalk.green("● live"),
-  connecting: chalk.yellow("◐ connecting"),
-  error: chalk.red("● offline"),
-  off: chalk.gray("○ off"),
-};
 
 interface TeamViewProps {
   columns: number;
@@ -47,72 +32,20 @@ interface TeamViewProps {
   watch?: typeof watchSession;
 }
 
-type Mode = { kind: "list" } | { kind: "reply"; item: NeedsYouItem; text: string };
-
-/** Upper bound of the session entries (local plus streamed). */
-function sessionsCountOf(local: number, streamed: number): number {
-  return local + streamed;
-}
+type Watching = { screen: RemoteScreen | null; transcript: TranscriptLog | null };
 
 export function TeamView({ columns, rows, onClose, onOpenLocal, now, answer: answerItemProp = answerItem, watch = watchSession }: TeamViewProps): React.ReactElement {
-  const team = useTeamState();
-  const local = useLocalLive();
-  const sessions = useSessions();
-  const needs = useNeedsYou();
   const [rawSelected, setSelected] = useState(0);
-  const [mode, setModeState] = useState<Mode>({ kind: "list" });
-  // Keys can arrive faster than renders: read and write the mode through a ref.
-  const modeRef = useRef<Mode>(mode);
-  const setMode = (next: Mode) => {
-    modeRef.current = next;
-    setModeState(next);
-  };
-  const [watching, setWatching] = useState<{ screen: RemoteScreen | null; transcript: TranscriptLog | null } | null>(null);
-  const [clock, setClock] = useState(() => now ?? Date.now());
-
-  // Relative times ("3m") move on their own.
-  useEffect(() => {
-    if (now !== undefined) return;
-    const timer = setInterval(() => setClock(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, [now]);
+  // Keys can arrive faster than renders: read the mode through `latestMode`.
+  const [mode, latestMode, setMode] = useLatestState<TeamViewMode>(LIST_MODE);
+  const [watching, setWatching] = useState<Watching | null>(null);
+  const width = Math.max(20, columns);
+  const { team, groups, model, selected } = useTeamView(rawSelected, width, useClock(now));
+  const current = model.selectables[selected] ?? null;
+  const count = model.selectables.length;
 
   // Leaving the view ends any watch.
   useEffect(() => () => endWatch(), []);
-
-  // Keep the selection on an existing entry when the lists shrink.
-  const selectableCount = needs.length + sessionsCountOf(sessions.length, team.sessions.length);
-  const selected = Math.max(0, Math.min(rawSelected, selectableCount - 1));
-
-  const groups = useMemo(
-    () =>
-      buildLiveGroups({
-        local: sessions,
-        localAttention: local.attention,
-        localPlan: local.plan,
-        team: team.sessions,
-        myUid: team.myUid,
-      }),
-    [sessions, local.attention, local.plan, team.sessions, team.myUid],
-  );
-
-  const width = Math.max(20, columns);
-  const model = useMemo(
-    () =>
-      buildTeamView({
-        needs,
-        answered: team.answered,
-        pending: team.pending,
-        groups,
-        selected,
-        width,
-        now: now ?? clock,
-        ...(team.error && team.sessions.length === 0 ? { emptyNote: "   Teammates' sessions are not available (see above)." } : {}),
-      }),
-    [needs, team.answered, team.pending, team.error, team.sessions.length, groups, selected, width, now, clock],
-  );
-
-  const current = model.selectables[selected] ?? null;
 
   useInput((input, key) => {
     if (team.watch) {
@@ -122,26 +55,11 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now, answer: ans
       }
       return;
     }
-    const reply = modeRef.current;
+    const reply = latestMode();
     if (reply.kind === "reply") {
-      if (key.escape) {
-        setMode({ kind: "list" });
-        return;
-      }
-      if (key.return) {
-        const text = reply.text.trim();
-        if (text) answerItemProp(reply.item, { type: "text", text });
-        setMode({ kind: "list" });
-        return;
-      }
-      if (key.backspace || key.delete) {
-        setMode({ ...reply, text: reply.text.slice(0, -1) });
-        return;
-      }
-      if (input && !key.ctrl && !key.meta) {
-        const typed = input.replace(/[\r\n]/g, " ");
-        if (reply.text.length + typed.length <= LIVE_SESSION_LIMITS.text) setMode({ ...reply, text: reply.text + typed });
-      }
+      const { next, send } = replyKey(reply, input, key);
+      if (send) answerItemProp(reply.item, { type: "text", text: send });
+      if (next !== reply) setMode(next);
       return;
     }
 
@@ -150,11 +68,11 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now, answer: ans
       return;
     }
     if (input === "j" || key.downArrow) {
-      setSelected((s) => Math.max(0, Math.min(model.selectables.length - 1, Math.min(s, model.selectables.length - 1) + 1)));
+      setSelected((s) => selectionDown(s, count));
       return;
     }
     if (input === "k" || key.upArrow) {
-      setSelected((s) => Math.max(0, Math.min(s, model.selectables.length - 1) - 1));
+      setSelected((s) => selectionUp(s, count));
       return;
     }
     if (input === "g") {
@@ -186,14 +104,6 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now, answer: ans
     }
   });
 
-  const headerLeft = [
-    seg(" Team", chalk.cyan.bold),
-    seg(team.workspaceName ? ` · ${team.workspaceName}` : "", chalk.white),
-  ];
-  const people = groups.filter((g) => g.rows.length > 0).length;
-  const sessionCount = groups.reduce((n, g) => n + g.rows.length, 0);
-  const headerRight = [seg(`${people} ${people === 1 ? "person" : "people"} · ${sessionCount} live   `, chalk.dim), seg(STATUS_DOTS[team.status]), seg(" ")];
-
   if (team.watch) {
     return (
       <WatchView
@@ -206,34 +116,21 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now, answer: ans
     );
   }
 
-  const footerText =
-    mode.kind === "reply"
-      ? composeLine(
-          [seg(` Reply to ${mode.item.owner === "you" ? "your" : `${mode.item.owner}'s`} ${mode.item.sessionLabel}: `, chalk.cyan), seg(mode.text), seg("▌", chalk.cyan)],
-          width,
-          [seg("enter send · esc cancel ", chalk.dim)],
-        )
-      : composeLine(
-          [seg(" j/k", chalk.yellow), seg(" move  "), seg("enter", chalk.yellow), seg(" answer/open  "), seg("1-9", chalk.yellow), seg(" option  "), seg("y/n", chalk.yellow), seg(" approve  "), seg("r", chalk.yellow), seg(" reply  "), seg("esc", chalk.yellow), seg(" back")],
-          width,
-          [seg("Alt+T ", chalk.dim)],
-        );
-
   const bodyHeight = Math.max(1, rows - 4);
   const [start, end] = visibleWindow(model.lines.length, model.selectedLine, bodyHeight);
   const body = model.lines.slice(start, end);
 
   return (
     <Box flexDirection="column" width={columns} height={rows} overflow="hidden">
-      <Line text={composeLine(headerLeft, width, headerRight)} />
-      <Line text={team.error ? composeLine([seg(` ${team.error}`, chalk.red)], width) : chalk.gray("─".repeat(width))} />
+      <AnsiLine text={teamHeaderLine(team.workspaceName, team.status, groups, width)} />
+      <AnsiLine text={teamStatusLine(team.error, width)} />
       <Box flexDirection="column" height={bodyHeight}>
         {body.map((line, i) => (
-          <Line key={start + i} text={line.text} />
+          <AnsiLine key={start + i} text={line.text} />
         ))}
       </Box>
-      <Line text={chalk.gray("─".repeat(width))} />
-      <Line text={footerText} />
+      <AnsiLine text={chalk.gray("─".repeat(width))} />
+      <AnsiLine text={teamFooterLine(mode, width)} />
     </Box>
   );
 }
