@@ -26,8 +26,8 @@ describe("selection", () => {
 describe("team frame lines", () => {
   it("counts people with sessions and live sessions in the header", () => {
     const header = stripAnsi(teamHeaderLine("Acme", "live", [group(2), group(0), group(1)], 60));
-    expect(header).toMatch(/^ Team · Acme\s+2 people · 3 live   ● live $/);
-    expect(stripAnsi(teamHeaderLine(null, "off", [group(1)], 40))).toMatch(/^ Team\s+1 person · 1 live   ○ off $/);
+    expect(header).toMatch(/^ Team · Acme\s+2 people · 3 live {3}● live $/);
+    expect(stripAnsi(teamHeaderLine(null, "off", [group(1)], 40))).toMatch(/^ Team\s+1 person · 1 live {3}○ off $/);
   });
 
   it("shows an error or a rule under the header", () => {

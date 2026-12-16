@@ -61,7 +61,7 @@ describe("watchBodyLines", () => {
 
 describe("watch header and footer", () => {
   it("names the owner, the phase, encryption and skipped chunks", () => {
-    expect(stripAnsi(watchHeaderLine(watch({ encrypted: true }), 60))).toMatch(/^ Read only Ana's session · api  e2e\s+● live $/);
+    expect(stripAnsi(watchHeaderLine(watch({ encrypted: true }), 60))).toMatch(/^ Read only Ana's session · api {2}e2e\s+● live $/);
     expect(stripAnsi(watchHeaderLine(watch({ owner: "you" }), 60))).toContain("your session");
     expect(stripAnsi(watchFooterLine(watch({ dropped: 2 }), 100))).toMatch(/2 chunks skipped $/);
   });

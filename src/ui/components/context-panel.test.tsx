@@ -10,6 +10,8 @@ import { MainPane } from "../layout/main-pane.js";
 import { contextIndicatorText } from "./context-indicator.js";
 import { ContextPanel } from "./context-panel.js";
 import { contextRowText } from "../context-panel-model.js";
+import { appStore } from "../../store/app-store.js";
+import { ActiveContextPanel } from "./active-context-panel.js";
 
 class FakeStdout extends EventEmitter {
   columns = 110;
@@ -148,6 +150,20 @@ describe("context panel (Alt+K)", () => {
     stdin.press("\u001b");
     for (let i = 0; i < 20 && closed === 0; i++) await tick();
     expect(closed).toBe(1);
+  });
+
+  it("shows the active session's panel the same as the panel itself, and Esc closes the list", async () => {
+    appStore.setState({ sessions: [state] });
+    contextTracker.getState().addLoaded("s1", [item("r", "Use pnpm, not npm", { layer: "repo", kind: "convention" })]);
+    contextTracker.getState().toggleDetail();
+    const direct = (await draw(<ContextPanel view={contextTracker.getState().sessions.s1} sessionName="Claude Code" width={100} maxRows={30} onClose={() => {}} />)).last();
+    unmount?.();
+    const active = await draw(<ActiveContextPanel sessionId="s1" columns={104} rows={30} />);
+    expect(active.last()).toBe(direct);
+    stdin.press("\u001b");
+    for (let i = 0; i < 20 && contextTracker.getState().detailOpen; i++) await tick();
+    expect(contextTracker.getState().detailOpen).toBe(false);
+    appStore.setState({ sessions: [] });
   });
 
   it("keeps a row within its width", () => {

@@ -12,3 +12,8 @@ export function useSessionContext(sessionId: string | null | undefined): Session
 export function useContextDetailOpen(): boolean {
   return useSyncExternalStore(contextTracker.subscribe, () => contextTracker.getState().detailOpen);
 }
+
+/** The store action that closes the Alt+K context list. */
+export function useCloseContextDetail(): () => void {
+  return useSyncExternalStore(contextTracker.subscribe, () => contextTracker.getState().closeDetail);
+}
