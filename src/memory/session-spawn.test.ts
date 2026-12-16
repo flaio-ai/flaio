@@ -31,6 +31,7 @@ import { getAllDrivers } from "../agents/agent-registry.js";
 import type { TeamMemoryItem } from "../contracts/supervisor.js";
 import { _clearMcpSessions, resolveMcpSession } from "../mcp/session-registry.js";
 import { TeamMemoryStore } from "./memory-store.js";
+import { contextCounts, createContextTracker } from "./context-tracker.js";
 import { createMemorySpawnExtender, forgetMemoryDelivery, getMemoryDelivery, MEMORY_AUTO_ALLOWED_TOOLS } from "./session-spawn.js";
 
 type SpawnOptions = Parameters<BaseDriver["buildSpawnArgs"]>[0];
@@ -213,6 +214,34 @@ describe("team memory at session spawn", () => {
     state.enabled = false;
     expect(extend(driver, "s2")).toBeNull();
     expect(getMemoryDelivery("s2")?.skipped).toBe("memory_disabled");
+  });
+
+  it("counts the notes written into the prompt as loaded, without the private team notes of an earlier session", () => {
+    store.setForSession(
+      "earlier",
+      {
+        orgId: "o",
+        repoFullName: "acme/api",
+        entries: [item("m1", "Deploys"), { ...item("p1", "Team only"), scope: "team", layer: "team", visibility: "team" }],
+        receivedAt: 1,
+      },
+      CWD,
+    );
+    const tracker = createContextTracker();
+    const ext = createMemorySpawnExtender({ store, isEnabled: () => true, isRelayConnected: () => false, tracker });
+    const extras = ext({ id: "s7", cwd: CWD, driver: new FakeDriver({ prompt: true }), mode: "interactive" });
+    expect(extras?.appendSystemPrompt).toContain('id="m1"');
+    expect(extras?.appendSystemPrompt).not.toContain("Team only");
+    expect(tracker.getState().sessions.s7?.loaded.map((n) => n.id)).toEqual(["m1"]);
+  });
+
+  it("marks a session with the tools but no notes as wired (0 loaded), and leaves unsupported drivers alone", () => {
+    const tracker = createContextTracker();
+    const ext = createMemorySpawnExtender({ store, isEnabled: () => true, isRelayConnected: () => true, tracker });
+    ext({ id: "s8", cwd: "/nowhere", driver: new FakeDriver({ mcp: true }), mode: "interactive" });
+    expect(contextCounts(tracker.getState().sessions.s8)).toEqual({ loaded: 0, used: 0 });
+    ext({ id: "s9", cwd: CWD, driver: new FakeDriver(), mode: "interactive" });
+    expect(tracker.getState().sessions.s9).toBeUndefined();
   });
 
   it("falls back to the prompt alone when the MCP config cannot be written", () => {

@@ -29,7 +29,7 @@
 import { randomUUID } from "node:crypto";
 import type { AttentionResolution, AttentionResolutionReason, SessionAttention } from "../contracts/live-sessions.js";
 import { LIVE_SESSION_LIMITS, OBSERVED_ENTRYPOINT_MAX, sanitizeAttentionAnswer } from "../contracts/live-sessions.js";
-import type { TeamMemoryItem } from "../contracts/supervisor.js";
+import { isPrivateTeamMemoryItem, type TeamMemoryItem } from "../contracts/supervisor.js";
 import { extractFromClaudeHook, ASK_USER_QUESTION_TOOL } from "../agents/attention/extract.js";
 import { planHookAnswer, type HookAttentionContext } from "../agents/attention/hook-decision.js";
 import { normalizeHookEvent } from "../agents/sideband/sideband-receiver.js";
@@ -202,14 +202,46 @@ export class ObservedSessions {
     this.timer = deps.setTimer ?? defaultTimer;
   }
 
+  /**
+   * Remember the notes of a directory for the next session there. Private team
+   * notes are never kept: they were delivered for that session's audience, and
+   * the next session gets them only from its own delivery.
+   */
   private cacheNotes(cwd: string, notes: TeamMemoryItem[], repoFullName: string | null): void {
     this.notesByCwd.delete(cwd);
-    this.notesByCwd.set(cwd, { notes, repoFullName });
+    this.notesByCwd.set(cwd, { notes: notes.filter((n) => !isPrivateTeamMemoryItem(n)), repoFullName });
     while (this.notesByCwd.size > MAX_CACHED_NOTE_DIRS) {
       const oldest = this.notesByCwd.keys().next().value;
       if (oldest === undefined) break;
       this.notesByCwd.delete(oldest);
     }
+  }
+
+  /**
+   * The observed session of a claude process, for the user-scope MCP server
+   * running under it. A claude process can change directory between
+   * sessions: the one in `cwd` wins, else its most recently active one.
+   * Null without a pid (a directory alone does not name a session).
+   */
+  findSession(claudePid: number, cwd: string): string | null {
+    if (claudePid <= 0) return null;
+    let best: ObservedSession | null = null;
+    for (const s of this.sessions.values()) {
+      if (s.claudePid !== claudePid) continue;
+      if (cwd && s.cwd === cwd) return s.sessionId;
+      if (!best || s.lastEventAt > best.lastEventAt) best = s;
+    }
+    return best?.sessionId ?? null;
+  }
+
+  /** Working directory of an observed session; undefined when it is gone. */
+  sessionCwd(sessionId: string): string | undefined {
+    return this.sessions.get(sessionId)?.cwd;
+  }
+
+  /** "owner/name" the relay detected for an observed session. */
+  sessionRepo(sessionId: string): string | undefined {
+    return this.sessions.get(sessionId)?.repo?.repoFullName;
   }
 
   /** Flaio session ids currently observed (tests, diagnostics). */
@@ -700,6 +732,8 @@ export class ObservedSessions {
 
   /** After (re)connecting: register every session again and resend its state. */
   onRelayReady(): void {
+    // The connection may belong to another login now: notes cached for the old one are not reused.
+    this.notesByCwd.clear();
     for (const session of this.sessions.values()) {
       this.register(session);
       this.sendStatus(session);

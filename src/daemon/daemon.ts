@@ -17,6 +17,8 @@ import { DaemonSocketServer } from "./socket-server.js";
 import { buildObservedSummary, defaultSummarizer } from "./summary.js";
 import { readTranscriptFrom } from "./transcript.js";
 import { isUserMcpRegistered } from "./global-setup.js";
+import { DaemonMcpBridge } from "./mcp-bridge.js";
+import { TeamMemory } from "../memory/team-memory.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -64,6 +66,7 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
 
   // eslint-disable-next-line prefer-const -- assigned after `sessions`, which needs it
   let relay: DaemonRelayConnection;
+  const memoryEnabled = () => settingsStore.getState().config.memory?.enabled !== false;
   const sessions = new ObservedSessions({
     send: (msg) => relay.send(msg),
     relayReady: () => relay.ready,
@@ -74,11 +77,28 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
     toolsAvailable,
     log,
     onSessionEnded: (ended) => {
+      memory.sessionClosed(ended.sessionId);
       void (async () => {
         const msg = await buildObservedSummary(ended, defaultSummarizer);
         if (msg && !relay.send(msg)) log(`summary for ${ended.sessionId} dropped: relay not connected`);
       })().catch((err: unknown) => log(`summary failed: ${err instanceof Error ? err.message : String(err)}`));
     },
+  });
+
+  // Team memory tools of the user-scope flaio MCP server (src/daemon/mcp-bridge.ts).
+  const memory = new TeamMemory({
+    isEnabled: memoryEnabled,
+    isRelayConnected: () => relay.ready,
+    getSessionCwd: (id) => sessions.sessionCwd(id),
+    getDetectedRepo: (id) => sessions.sessionRepo(id),
+  });
+  memory.setSender((msg) => {
+    if (!relay.send(msg)) log(`${msg.type} dropped: relay not connected`);
+  });
+  const mcpBridge = new DaemonMcpBridge({
+    memory,
+    findSession: (pid, cwd) => sessions.findSession(pid, cwd),
+    isEnabled: memoryEnabled,
   });
 
   relay = new DaemonRelayConnection({
@@ -95,14 +115,21 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
     tokenExpiry: (token) => getTokenExpiry(token),
     onMessage: (msg) => {
       sessions.handleRelayMessage(msg);
+      if (msg.type === "relay_team_memory") memory.handleTeamMemory(msg);
+      else if (msg.type === "relay_memory_search_result") memory.handleSearchResult(msg);
+      else if (msg.type === "relay_memory_propose_result") memory.handleProposeResult(msg);
     },
-    onReady: () => sessions.onRelayReady(),
+    onReady: () => {
+      sessions.onRelayReady();
+      memory.relayConnected();
+    },
     log,
   });
 
   const server = new DaemonSocketServer({
     socketPath,
     onRequest: (msg, conn) => sessions.handleHook(msg, conn),
+    onMcpRequest: (msg) => mcpBridge.handle(msg),
     log,
   });
   await server.start();
@@ -115,6 +142,7 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
     async stop() {
       clearInterval(sweep);
       sessions.shutdown();
+      memory.dispose();
       await server.stop();
       relay.stop();
     },

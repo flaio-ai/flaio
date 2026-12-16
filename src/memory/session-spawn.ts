@@ -7,7 +7,7 @@
 //     propose_memory), when the relay is connected: drivers with
 //     ticketCapabilities.mcpConfig that also honour an MCP config in
 //     buildSpawnArgs (sessionSpawnCapabilities.mcpConfig);
-//   - the approved entries as appended system prompt, each one delimited as
+//   - the active entries as appended system prompt, layered narrowest first,, each one delimited as
 //     reference material and inside a size budget: drivers with
 //     appendSystemPrompt in both capability sets.
 // A driver that supports neither gets nothing, and the reason is recorded
@@ -38,6 +38,7 @@ import { makeDebugLog } from "../connectors/debug.js";
 import { disposeMcpSpawnConfig, getSessionMcpSpawnConfig, type McpSpawnConfig } from "../mcp/spawn-config.js";
 import { buildMemoryPrompt } from "./memory-prompt.js";
 import type { TeamMemoryStore } from "./memory-store.js";
+import type { ContextTrackerStore } from "./context-tracker.js";
 
 const debugLog = makeDebugLog("memory");
 
@@ -85,6 +86,8 @@ export interface MemorySpawnDeps {
   isRelayConnected: () => boolean;
   getSpawnConfig?: typeof getSessionMcpSpawnConfig;
   disposeSpawnConfig?: (cfg: McpSpawnConfig) => void;
+  /** Notes written into the prompt count as loaded for the session (TUI context indicator). */
+  tracker?: ContextTrackerStore;
 }
 
 const deliveries = new Map<string, MemoryDelivery>();
@@ -159,12 +162,16 @@ export function createMemorySpawnExtender(deps: MemorySpawnDeps): SessionSpawnEx
         extras.appendSystemPrompt = prompt.text;
         delivery.promptEntries = prompt.included;
         delivery.promptOmitted = prompt.omitted;
+        const included = new Set(prompt.includedIds);
+        const entries = (remembered?.entries ?? []).filter((e) => included.has(e.id));
+        if (entries.length > 0) deps.tracker?.getState().addLoaded(id, entries);
       } else {
         delivery.promptSkipped = "nothing_to_say";
       }
     }
 
     record(delivery);
+    if (delivery.mcp || extras.appendSystemPrompt) deps.tracker?.getState().touch(id);
     return extras.mcpConfigPath || extras.appendSystemPrompt ? extras : null;
   };
 }

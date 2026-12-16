@@ -95,7 +95,7 @@ describe("team memory tools", () => {
       },
     ]);
     memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p1", error: null });
-    await expect(pending).resolves.toEqual({ proposalId: "p1" });
+    await expect(pending).resolves.toMatchObject({ proposalId: "p1", status: "unknown" });
   });
 
   it("a ticket session is resolved through its ticket when the binding names no session", async () => {
@@ -116,7 +116,7 @@ describe("team memory tools", () => {
     await Promise.resolve();
     expect(sent[0]).toMatchObject({ type: "cli_memory_propose", sessionId: null, repoFullName: null, scope: "org" });
     memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p2", error: null });
-    await expect(pending).resolves.toEqual({ proposalId: "p2" });
+    await expect(pending).resolves.toMatchObject({ proposalId: "p2" });
   });
 
   it("rejects invalid input before anything is sent", async () => {

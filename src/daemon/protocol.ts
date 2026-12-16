@@ -132,3 +132,51 @@ export function payloadRecord(payload: HookPayload, key: string): Record<string,
   const value = payload[key];
   return isRecord(value) ? value : null;
 }
+
+// ---- `flaio mcp` <-> daemon ------------------------------------------------------
+//
+// The user-scope flaio MCP server (registered by `flaio setup --global`) runs
+// inside sessions Flaio did not start, so it has no FLAIO_MCP_TOKEN and no
+// Flaio CLI to call. It asks the daemon instead, on the same socket:
+//   mcp_hello      which tools the daemon serves; reply `mcp_hello`
+//   mcp_tool_call  run a team memory tool for the observed session of the
+//                  claude process `claudePid` in `cwd`; reply `mcp_tool_result`
+
+export interface McpHelloMsg {
+  type: "mcp_hello";
+}
+
+export interface McpToolCallMsg {
+  type: "mcp_tool_call";
+  /** The claude process the MCP server runs under ($CLAUDE_PID, else its parent pid); 0 when unknown. */
+  claudePid: number;
+  /** Working directory of the MCP server (the claude session's). */
+  cwd: string;
+  tool: string;
+  /** Validated by the daemon against the tool's schema. */
+  input: unknown;
+}
+
+export type McpToDaemonMsg = McpHelloMsg | McpToolCallMsg;
+
+export type DaemonToMcpMsg =
+  | { v: 1; type: "mcp_hello"; tools: string[] }
+  | { v: 1; type: "mcp_tool_result"; ok: true; result: unknown }
+  | { v: 1; type: "mcp_tool_result"; ok: false; error: string };
+
+/** Parse one line from `flaio mcp`. Null for anything that is not an MCP request of this protocol version. */
+export function parseMcpMessage(line: string): McpToDaemonMsg | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!isRecord(raw) || raw.v !== DAEMON_PROTOCOL_VERSION) return null;
+  if (raw.type === "mcp_hello") return { type: "mcp_hello" };
+  if (raw.type !== "mcp_tool_call") return null;
+  const tool = str(raw.tool, 64);
+  if (!/^[a-z][a-z0-9_]*$/.test(tool)) return null;
+  const pid = typeof raw.claudePid === "number" && Number.isInteger(raw.claudePid) && raw.claudePid > 0 ? raw.claudePid : 0;
+  return { type: "mcp_tool_call", claudePid: pid, cwd: str(raw.cwd, 4096), tool, input: raw.input };
+}

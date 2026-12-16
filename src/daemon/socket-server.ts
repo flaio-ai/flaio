@@ -12,8 +12,11 @@ import { ensurePrivateSocketDir } from "../hooks/hook-server.js";
 import {
   MAX_HOOK_LINE_BYTES,
   parseHookMessage,
+  parseMcpMessage,
   type DaemonToHookMsg,
+  type DaemonToMcpMsg,
   type HookToDaemonMsg,
+  type McpToDaemonMsg,
 } from "./protocol.js";
 
 /** A hook that is waiting for the daemon (session_start, permission_request, await_reply). */
@@ -29,9 +32,14 @@ export interface HookConnection {
 
 export type HookRequestHandler = (msg: HookToDaemonMsg, conn: HookConnection | null) => void;
 
+/** Answers one `flaio mcp` request. Must not throw (a rejection closes the connection without an answer). */
+export type McpRequestHandler = (msg: McpToDaemonMsg) => Promise<DaemonToMcpMsg>;
+
 export interface DaemonSocketServerOptions {
   socketPath: string;
   onRequest: HookRequestHandler;
+  /** Requests of the user-scope flaio MCP server; without it they are dropped. */
+  onMcpRequest?: McpRequestHandler;
   log?: (line: string) => void;
 }
 
@@ -154,6 +162,11 @@ export class DaemonSocketServer {
   }
 
   private dispatch(line: string, socket: net.Socket): void {
+    const mcp = parseMcpMessage(line.trim());
+    if (mcp) {
+      this.handleMcp(mcp, socket);
+      return;
+    }
     const msg = parseHookMessage(line.trim());
     if (!msg) {
       socket.destroy();
@@ -165,6 +178,23 @@ export class DaemonSocketServer {
       return;
     }
     this.safeHandle(msg, wrap(socket));
+  }
+
+  private handleMcp(msg: McpToDaemonMsg, socket: net.Socket): void {
+    const handler = this.opts.onMcpRequest;
+    if (!handler) {
+      socket.destroy();
+      return;
+    }
+    handler(msg)
+      .then((reply) => {
+        if (socket.writable) socket.end(JSON.stringify(reply) + "\n");
+        else socket.destroy();
+      })
+      .catch((err: unknown) => {
+        this.opts.log?.(`mcp request failed: ${err instanceof Error ? err.message : String(err)}`);
+        socket.destroy();
+      });
   }
 
   private safeHandle(msg: HookToDaemonMsg, conn: HookConnection | null): void {

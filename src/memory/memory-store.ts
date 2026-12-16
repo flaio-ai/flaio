@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // Team memory store (stream E)
 //
-// Approved team memory entries the relay delivered (relay_team_memory), kept
+// Active team memory entries the relay delivered (relay_team_memory), kept
 // per Flaio session. Each delivery replaces the previous set of its session;
 // the set is dropped when the session closes.
 //
@@ -13,13 +13,13 @@
 // ---------------------------------------------------------------------------
 
 import path from "node:path";
-import type { TeamMemoryItem } from "../contracts/supervisor.js";
+import { isPrivateTeamMemoryItem, type TeamMemoryItem } from "../contracts/supervisor.js";
 
 export interface DeliveredMemory {
   orgId: string;
   /** "owner/name" */
   repoFullName: string;
-  /** Approved entries, most recently updated first (the order the relay sent). */
+  /** Active entries, narrowest layer first (the order the relay sent). */
   entries: readonly TeamMemoryItem[];
   /** epoch ms the set arrived */
   receivedAt: number;
@@ -51,9 +51,15 @@ export class TeamMemoryStore {
     return this.bySession.get(sessionId);
   }
 
-  /** The last set delivered to any session of this process in `cwd`. */
+  /**
+   * The last set delivered to any session of this process in `cwd`, without
+   * private team notes: those were delivered for that session's audience, and
+   * a new session gets them only from its own delivery.
+   */
   getForCwd(cwd: string): DeliveredMemory | undefined {
-    return this.byCwd.get(path.resolve(cwd));
+    const memory = this.byCwd.get(path.resolve(cwd));
+    if (!memory || !memory.entries.some(isPrivateTeamMemoryItem)) return memory;
+    return { ...memory, entries: memory.entries.filter((e) => !isPrivateTeamMemoryItem(e)) };
   }
 
   /** Drop the set of a closed session. The working directory's set stays for the next session there. */

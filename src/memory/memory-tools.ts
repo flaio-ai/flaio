@@ -44,9 +44,14 @@ export function registerMemoryToolHandlers(memory: TeamMemory, deps: MemoryToolD
     detached.push(
       registerToolHandler(
         "propose_memory",
-        async (ctx, input) => ({
-          proposalId: await memory.propose(callerOf(ctx, deps), { title: input.title, body: input.body, scope: input.scope }),
-        }),
+        async (ctx, input) =>
+          memory.propose(callerOf(ctx, deps), {
+            title: input.title,
+            body: input.body,
+            scope: input.scope,
+            ...(input.kind ? { kind: input.kind } : {}),
+            ...(input.visibility ? { visibility: input.visibility } : {}),
+          }),
         availability,
       ),
     );

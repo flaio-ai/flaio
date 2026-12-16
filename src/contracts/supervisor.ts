@@ -235,6 +235,23 @@ export type TeamMemoryStatus = KnowledgeStatus | "approved";
 /** Narrowest audience of an entry: one repository, one team, or the whole organisation. */
 export type TeamMemoryScope = "repo" | "team" | "org";
 
+/**
+ * Delivery layer of an entry, narrowest first: a repository, a product, a
+ * team or the whole org. Finer than TeamMemoryScope (which has no product).
+ */
+export type TeamMemoryLayer = "repo" | "product" | "team" | "org";
+export const TEAM_MEMORY_LAYERS = ["repo", "product", "team", "org"] as const satisfies readonly TeamMemoryLayer[];
+
+/** Layer of a delivered item: its own `layer`, else derived from `scope` (relays before knowledge v2 layers). */
+export function teamMemoryItemLayer(item: Pick<TeamMemoryItem, "scope" | "layer">): TeamMemoryLayer {
+  return item.layer ?? item.scope;
+}
+
+/** True for a private team note (only that team's members get it). */
+export function isPrivateTeamMemoryItem(item: Pick<TeamMemoryItem, "visibility">): boolean {
+  return item.visibility === "team";
+}
+
 export const TEAM_MEMORY_LIMITS = {
   title: 200,
   body: 8000,
@@ -293,6 +310,10 @@ export interface TeamMemoryItem {
   updatedAt: number;
   /** Knowledge v2 kind, when the entry has one. Absent from older relays. */
   kind?: KnowledgeKind;
+  /** Delivery layer (repo, product, team, org). Absent from older relays: derive it from `scope`. */
+  layer?: TeamMemoryLayer;
+  /** `team` = a private team note, only for that team's members. Absent from older relays (= workspace). */
+  visibility?: KnowledgeVisibility;
 }
 
 /** Scope of an entry: repo when it names a repository, else team when it names a team, else org. */

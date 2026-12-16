@@ -5,12 +5,14 @@
 // shows only a 2,000-char preview beyond that, F3 spike Q3):
 //   1. The Flaio framing, ALWAYS. Without it models refuse replies relayed
 //      from the web (Stop hook feedback) as not the user's words (spike Q2).
-//   2. Team notes, layered narrowest first (repo, then team, then org), cut
-//      to the remaining budget.
+//   2. Team notes, layered narrowest first (repo, product, team, org), with
+//      their kind and private team notes marked, cut to the remaining budget.
 // ---------------------------------------------------------------------------
 
-import type { TeamMemoryItem, TeamMemoryScope } from "../contracts/supervisor.js";
-import { buildMemoryPrompt } from "../memory/memory-prompt.js";
+import type { TeamMemoryItem } from "../contracts/supervisor.js";
+import { buildMemoryPrompt, layerTeamNotes } from "../memory/memory-prompt.js";
+
+export { layerTeamNotes };
 
 /** Hard cap for the whole context (Claude's limit is 10,000; keep a margin). */
 export const SESSION_CONTEXT_MAX = 9_000;
@@ -26,13 +28,6 @@ export const FLAIO_FRAMING = [
   "Permission prompts and questions the user answers in Flaio arrive as ordinary permission decisions and question answers.",
 ].join("\n");
 
-const SCOPE_RANK: Record<TeamMemoryScope, number> = { repo: 0, team: 1, org: 2 };
-
-/** Narrowest layer first; most recently updated first within a layer. Does not mutate. */
-export function layerTeamNotes(entries: readonly TeamMemoryItem[]): TeamMemoryItem[] {
-  return [...entries].sort((a, b) => SCOPE_RANK[a.scope] - SCOPE_RANK[b.scope] || b.updatedAt - a.updatedAt);
-}
-
 export interface SessionContextInput {
   /** Notes delivered for the session's repository (relay_team_memory); null when none are known. */
   notes: readonly TeamMemoryItem[] | null;
@@ -47,7 +42,7 @@ export function buildSessionContext(input: SessionContextInput): string {
   const room = SESSION_CONTEXT_MAX - FLAIO_FRAMING.length - 2;
   const memory =
     room > 200
-      ? buildMemoryPrompt(layerTeamNotes(notes), {
+      ? buildMemoryPrompt(notes, {
           repoFullName: input.repoFullName ?? null,
           toolsAvailable: input.toolsAvailable,
           budget: room,

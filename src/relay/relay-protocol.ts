@@ -418,8 +418,8 @@ export interface CliMemorySearchMsg {
 }
 
 /**
- * Propose a team memory entry (propose_memory tool). The relay stores it as a
- * TeamMemoryEntry with status "pending"; a human approves it on the platform.
+ * Add a team memory entry (propose_memory tool). The relay stores it as
+ * `active` (live at once), or `pending` when the org requires approval.
  * Answered by relay_memory_propose_result with the same requestId.
  */
 export interface CliMemoryProposeMsg {
@@ -917,9 +917,14 @@ export interface RelayMemorySearchResultMsg {
 export interface RelayMemoryProposeResultMsg {
   type: "relay_memory_propose_result";
   requestId: string;
-  /** Id of the pending TeamMemoryEntry; null on error. */
+  /** Id of the new TeamMemoryEntry; null on error. */
   proposalId: string | null;
   error: string | null;
+  /**
+   * Status the entry was stored with: `active` (agents get it at once) or
+   * `pending` (the org requires approval). Null on error; absent from older relays.
+   */
+  status?: "active" | "pending" | null;
 }
 
 // Live work (round 3): Relay -> CLI
