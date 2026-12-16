@@ -13,7 +13,6 @@ import {
   type RelayRequestChangesMsg,
   type RelayRunJobMsg,
   type RelayCancelJobMsg,
-  type RelayAnswerAttentionMsg,
 } from "./relay-protocol.js";
 import { ticketTracker } from "./ticket-tracker.js";
 import { createWorktree, autoSaveAllWorktrees, pruneStaleEntries } from "./worktree-manager.js";
@@ -60,11 +59,9 @@ import {
 import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 import { RateLimiter } from "./rate-limiter.js";
-import { LiveWorkReporter } from "./live-work.js";
+import { createRelayLiveWork, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
 import { ViewerAccess } from "./viewer-access.js";
-import { describeAnswer, localSessionLabel, needsYouKey } from "./team/needs-you.js";
-import { recordAnswered } from "./team/team-store.js";
-import { getOrchestratorSessionId } from "../orchestrator/orchestrator-store.js";
+import { applyWebAnswer } from "./web-answer.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
 import { sessionMetadataStore } from "../agents/session-metadata.js";
@@ -218,7 +215,7 @@ export class RelayClient extends EventEmitter {
   /** Lineage key each session was last registered with (re-register when it changes). */
   private registeredLineage = new Map<string, string>();
   /** Sessions the relay refused to register (id held by another user): kept local. */
-  private refusedSessions = new Set<string>();
+  private refusedSessions: ReadonlySet<string> = new Set();
   private replayBuffer: ReplayBuffer;
   private storeUnsub: (() => void) | null = null;
 
@@ -265,12 +262,8 @@ export class RelayClient extends EventEmitter {
   private viewerAccess = new ViewerAccess();
 
   // Attention items, orchestrator plan and answers from the web
-  private liveWork = new LiveWorkReporter({
+  private liveWork = createRelayLiveWork({
     send: (msg) => this.send(msg),
-    getSession: (sessionId) => getSessionInstance(sessionId),
-    listSessions: () => appStore.getState().sessions,
-    getOrchestratorSessionId,
-    shareMode: () => settingsStore.getState().config.relay.defaultShareMode,
     allowAnswer: (sessionId) => this.answerLimiter.allow(sessionId),
     log: (line) => debugLog(line),
   });
@@ -717,26 +710,9 @@ export class RelayClient extends EventEmitter {
         break;
 
       case "relay_answer_attention":
-        void this.applyAnswer(msg);
+        void applyWebAnswer(msg, webAnswerDeps(this.liveWork));
         break;
     }
-  }
-
-  /** An answer from the web: apply it, and show in the TUI who answered. */
-  private async applyAnswer(msg: RelayAnswerAttentionMsg): Promise<void> {
-    const question = getSessionInstance(msg.sessionId)?.openAttention.find((a) => a.requestId === msg.requestId);
-    const outcome = await this.liveWork.handleAnswer(msg);
-    if (!outcome.ok || !question) return;
-    const sessionState = appStore.getState().sessions.find((s) => s.id === msg.sessionId);
-    recordAnswered({
-      key: needsYouKey(msg.sessionId, msg.requestId),
-      sessionLabel: sessionState ? localSessionLabel(sessionState) : msg.sessionId,
-      owner: "you",
-      question: question.text,
-      answer: describeAnswer(msg.answer),
-      by: msg.answeredBy.name ?? "a teammate",
-      at: Date.now(),
-    });
   }
 
   private async handleAuthFailure(): Promise<void> {
@@ -1718,12 +1694,6 @@ export class RelayClient extends EventEmitter {
     });
   }
 
-  /** The current workspace (`flaio workspace`), sent with each session; absent for personal. */
-  private workspaceClaim(): { workspaceId?: string } {
-    const workspaceId = registrationWorkspaceId(settingsStore.getState().config.workspace, getCurrentUid());
-    return workspaceId ? { workspaceId } : {};
-  }
-
   private registerAllSessions(): void {
     for (const s of appStore.getState().sessions) {
       this.registerSession(s.id);
@@ -1736,7 +1706,8 @@ export class RelayClient extends EventEmitter {
    * on reconnect or lineage changes, which would only be refused again.
    */
   private handleRegisterRefused(sessionId: string): void {
-    this.refusedSessions.add(sessionId);
+    this.refusedSessions = new Set([...this.refusedSessions, sessionId]);
+    // eslint-disable-next-line functional/immutable-data -- edge registry of the relay connection: lineage last registered per session
     this.registeredLineage.delete(sessionId);
     debugLog(`relay: session ${sessionId} not shared, its id is in use by another user on the relay`);
   }
@@ -1764,7 +1735,7 @@ export class RelayClient extends EventEmitter {
       interactive: sessionState.interactive,
       command: sessionState.command,
       ...lineage,
-      ...this.workspaceClaim(),
+      ...workspaceClaim(),
     });
     this.liveWork.afterRegister(sessionId);
 

@@ -93,16 +93,13 @@ export function sanitizeTeamSession(input: unknown): TeamSession | null {
 /** The sessions of a snapshot, capped at TEAM_SESSION_LIMIT, one per id. */
 export function sanitizeTeamSessions(input: unknown): TeamSession[] {
   if (!Array.isArray(input)) return [];
-  const out: TeamSession[] = [];
-  const seen = new Set<string>();
-  for (const raw of input) {
-    if (out.length >= TEAM_SESSION_LIMIT) break;
+  return input.reduce<TeamSession[]>((kept, raw: unknown) => {
+    // Full: the rest is not even parsed.
+    if (kept.length >= TEAM_SESSION_LIMIT) return kept;
     const session = sanitizeTeamSession(raw);
-    if (!session || seen.has(session.sessionId)) continue;
-    seen.add(session.sessionId);
-    out.push(session);
-  }
-  return out;
+    if (!session || kept.some((k) => k.sessionId === session.sessionId)) return kept;
+    return [...kept, session];
+  }, []);
 }
 
 export { sanitizeAttentionResolutions, type AttentionResolution };

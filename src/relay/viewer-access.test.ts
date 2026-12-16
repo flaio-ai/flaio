@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ViewerAccess } from "./viewer-access.js";
+import { ViewerAccess, withoutReadonlyViewer, withReadonlyViewer } from "./viewer-access.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 
 describe("ViewerAccess", () => {
@@ -42,5 +42,23 @@ describe("ViewerAccess", () => {
     expect(key).toMatchObject({ readonly: true });
     expect(RelayToCliMsgSchema.safeParse({ type: "relay_viewer_joined", sessionId: "s1", viewerId: "v" }).success).toBe(true);
     expect(RelayToCliMsgSchema.safeParse({ type: "relay_viewer_joined", sessionId: "s1", viewerId: "v", readonly: "yes" }).success).toBe(false);
+  });
+});
+
+describe("read-only viewer helpers", () => {
+  it("adds a viewer without changing the input map", () => {
+    const empty = new Map<string, ReadonlySet<string>>();
+    const one = withReadonlyViewer(empty, "s1", "v1");
+    const two = withReadonlyViewer(one, "s1", "v2");
+    expect([...(two.get("s1") ?? [])]).toEqual(["v1", "v2"]);
+    expect(empty.size).toBe(0);
+    expect([...(one.get("s1") ?? [])]).toEqual(["v1"]);
+  });
+
+  it("removes a viewer and drops a session left empty; unknown sessions are a no-op", () => {
+    const viewers = withReadonlyViewer(withReadonlyViewer(new Map(), "s1", "v1"), "s1", "v2");
+    expect([...(withoutReadonlyViewer(viewers, "s1", "v1").get("s1") ?? [])]).toEqual(["v2"]);
+    expect(withoutReadonlyViewer(withoutReadonlyViewer(viewers, "s1", "v1"), "s1", "v2").has("s1")).toBe(false);
+    expect(withoutReadonlyViewer(viewers, "nope", "v1")).toBe(viewers);
   });
 });

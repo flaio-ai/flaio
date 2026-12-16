@@ -96,13 +96,18 @@ export function recordAnswered(entry: Omit<AnsweredRecord, "question" | "answer"
   }));
 }
 
+/** `pending` with `key` set, or removed when `value` is null. */
+export function withPending(
+  pending: Readonly<Record<string, PendingAnswer>>,
+  key: string,
+  value: PendingAnswer | null,
+): Record<string, PendingAnswer> {
+  const others = Object.fromEntries(Object.entries(pending).filter(([k]) => k !== key));
+  return value ? { ...others, [key]: value } : others;
+}
+
 export function setPendingAnswer(key: string, pending: PendingAnswer | null): void {
-  teamStore.setState((s) => {
-    const next = { ...s.pending };
-    if (pending) next[key] = pending;
-    else delete next[key];
-    return { pending: next };
-  });
+  teamStore.setState((s) => ({ pending: withPending(s.pending, key, pending) }));
 }
 
 /** Replace the workspace snapshot. */
@@ -126,6 +131,40 @@ function resolvedBy(resolution: AttentionResolution, owner: string): string | nu
   }
 }
 
+/**
+ * The "answered" records for a teammate's items the relay just resolved
+ * (`before` is the session as it was). Items already recorded are skipped:
+ * yours were recorded when relay_answer_attention_result confirmed them.
+ */
+export function resolvedRecords(
+  state: Pick<TeamState, "answered" | "myUid">,
+  before: TeamSession,
+  resolved: readonly AttentionResolution[],
+  now: number,
+): AnsweredRecord[] {
+  const owner = before.ownerUid !== null && before.ownerUid === state.myUid ? "you" : ownerLabel(before);
+  return resolved.flatMap((resolution) => {
+    const key = needsYouKey(before.sessionId, resolution.requestId);
+    if (state.answered.some((a) => a.key === key)) return [];
+    const item: SessionAttention | undefined = before.attention.find((a) => a.requestId === resolution.requestId);
+    const by = resolvedBy(resolution, owner);
+    if (!item || !by) return [];
+    return [{ key, sessionLabel: sessionLabelFor(before), owner, question: item.text, answer: null, by, at: resolution.at || now }];
+  });
+}
+
+/** The session list after one upsert or remove; a new session past `limit` is not added. */
+export function updatedSessions(
+  sessions: readonly TeamSession[],
+  update: { op: "upsert"; session: TeamSession } | { op: "remove"; sessionId: string },
+  limit: number,
+): TeamSession[] | null {
+  if (update.op === "remove") return sessions.filter((x) => x.sessionId !== update.sessionId);
+  const exists = sessions.some((x) => x.sessionId === update.session.sessionId);
+  if (exists) return sessions.map((x) => (x.sessionId === update.session.sessionId ? update.session : x));
+  return sessions.length >= limit ? null : [...sessions, update.session];
+}
+
 /** Apply one relay_workspace_session_update. `limit` caps the list. */
 export function applyTeamUpdate(
   update: { op: "upsert"; session: TeamSession } | { op: "remove"; sessionId: string },
@@ -136,30 +175,10 @@ export function applyTeamUpdate(
   const state = teamStore.getState();
   const sessionId = update.op === "upsert" ? update.session.sessionId : update.sessionId;
   const before = state.sessions.find((s) => s.sessionId === sessionId);
-
-  if (before && resolved.length > 0) {
-    const owner = before.ownerUid !== null && before.ownerUid === state.myUid ? "you" : ownerLabel(before);
-    for (const resolution of resolved) {
-      const key = needsYouKey(sessionId, resolution.requestId);
-      // Ours: recorded when relay_answer_attention_result confirmed it.
-      if (state.answered.some((a) => a.key === key)) continue;
-      const item: SessionAttention | undefined = before.attention.find((a) => a.requestId === resolution.requestId);
-      const by = resolvedBy(resolution, owner);
-      if (!item || !by) continue;
-      recordAnswered({ key, sessionLabel: sessionLabelFor(before), owner, question: item.text, answer: null, by, at: resolution.at || now });
-    }
-  }
-
+  if (before) resolvedRecords(state, before, resolved, now).forEach(recordAnswered);
   teamStore.setState((s) => {
-    if (update.op === "remove") return { sessions: s.sessions.filter((x) => x.sessionId !== sessionId) };
-    const index = s.sessions.findIndex((x) => x.sessionId === sessionId);
-    if (index >= 0) {
-      const next = [...s.sessions];
-      next[index] = update.session;
-      return { sessions: next };
-    }
-    if (s.sessions.length >= limit) return {};
-    return { sessions: [...s.sessions, update.session] };
+    const sessions = updatedSessions(s.sessions, update, limit);
+    return sessions ? { sessions } : {};
   });
 }
 

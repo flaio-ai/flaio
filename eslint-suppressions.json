@@ -741,7 +741,7 @@
   },
   "src/relay/relay-client.ts": {
     "functional/immutable-data": {
-      "count": 40
+      "count": 38
     },
     "functional/no-let": {
       "count": 15
@@ -800,78 +800,13 @@
   },
   "src/relay/session-summary.ts": {
     "functional/immutable-data": {
-      "count": 19
-    },
-    "functional/no-let": {
-      "count": 3
-    },
-    "functional/no-loop-statements": {
-      "count": 6
-    }
-  },
-  "src/relay/team/index.ts": {
-    "functional/no-let": {
-      "count": 2
-    }
-  },
-  "src/relay/team/local-live.ts": {
-    "functional/immutable-data": {
-      "count": 5
-    },
-    "functional/no-let": {
-      "count": 1
-    },
-    "functional/no-loop-statements": {
-      "count": 3
-    }
-  },
-  "src/relay/team/needs-you.ts": {
-    "functional/immutable-data": {
-      "count": 6
-    },
-    "functional/no-loop-statements": {
-      "count": 4
-    }
-  },
-  "src/relay/team/remote-view.ts": {
-    "functional/immutable-data": {
       "count": 7
     },
-    "functional/no-loop-statements": {
-      "count": 3
-    }
-  },
-  "src/relay/team/team-client.ts": {
-    "functional/immutable-data": {
-      "count": 24
-    },
     "functional/no-let": {
-      "count": 3
-    },
-    "functional/no-loop-statements": {
-      "count": 2
-    },
-    "max-lines": {
-      "count": 1
-    },
-    "no-param-reassign": {
-      "count": 5
-    }
-  },
-  "src/relay/team/team-session.ts": {
-    "functional/immutable-data": {
       "count": 2
     },
     "functional/no-loop-statements": {
-      "count": 1
-    }
-  },
-  "src/relay/team/team-store.ts": {
-    "functional/immutable-data": {
       "count": 3
-    },
-    "functional/no-loop-statements": {
-      "count": 1
     }
   },
   "src/relay/ticket-cleanup.ts": {
@@ -896,14 +831,6 @@
       "count": 1
     },
     "no-param-reassign": {
-      "count": 1
-    }
-  },
-  "src/relay/viewer-access.ts": {
-    "functional/immutable-data": {
-      "count": 6
-    },
-    "functional/no-let": {
       "count": 1
     }
   },
