@@ -4,7 +4,7 @@ import { SessionOverviewRow } from "../components/session-overview-row.js";
 import { OrchestratorFeed } from "../components/orchestrator-feed.js";
 import { StandaloneAgents } from "../components/standalone-agents.js";
 import { orderSessionRows } from "../session-rows.js";
-import { closedSteps, planBar, planSummary, stepForSession, stepLine, STEP_COLORS, STEP_GLYPHS } from "../plan-view.js";
+import { closedSteps, planSummaryShort, stepForSession, stepLine, STEP_COLORS, STEP_GLYPHS } from "../plan-view.js";
 import { truncateToWidth } from "../../terminal/span-ansi.js";
 import type { OrchestratorPlan } from "../../contracts/live-sessions.js";
 import type { SessionState } from "../../store/app-store.js";
@@ -26,7 +26,7 @@ export function planLineFor(
   plan: { sessionId: string; plan: OrchestratorPlan } | null | undefined,
 ): string | null {
   if (!plan || plan.plan.steps.length === 0) return null;
-  if (role === "orchestrator" && sessionId === plan.sessionId) return `${planBar(plan.plan, 4)} ${planSummary(plan.plan)}`;
+  if (role === "orchestrator" && sessionId === plan.sessionId) return planSummaryShort(plan.plan);
   if (role === "child") {
     const step = stepForSession(plan.plan, sessionId);
     return step ? stepLine(step) : null;

@@ -42,12 +42,19 @@ export function planSummary(plan: OrchestratorPlan): string {
   return parts.join(" · ");
 }
 
+/** Short form for the 20-column sidebar row: "▰▱▱▱ 1/3 · 1 blocked", "▰▰▱▱ 2/4 done". */
+export function planSummaryShort(plan: OrchestratorPlan): string {
+  const p = planProgress(plan);
+  const trouble = p.blocked > 0 ? ` · ${p.blocked} blocked` : p.failed > 0 ? ` · ${p.failed} failed` : " done";
+  return `${planBar(plan, 4)} ${p.done}/${p.total}${trouble}`;
+}
+
 /** The step a session runs, if the plan has one for it. */
 export function stepForSession(plan: OrchestratorPlan | null | undefined, sessionId: string): OrchestratorPlanStep | null {
   return plan?.steps.find((s) => s.childSessionId === sessionId) ?? null;
 }
 
-/** Steps whose session is gone (closed): they keep their outcome in the tree. */
+/** Steps with no live session: closed ones keep their outcome in the tree, pending ones have not started. */
 export function closedSteps(plan: OrchestratorPlan | null | undefined): OrchestratorPlanStep[] {
   return plan ? plan.steps.filter((s) => !s.childSessionId) : [];
 }

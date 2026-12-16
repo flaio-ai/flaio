@@ -69,8 +69,9 @@ export interface TeamClientDeps {
 }
 
 interface WatchCrypto {
-  keyPair: SessionKeyPair;
-  peerPublicKeyBase64: string;
+  /** Ours, made when the owner's key arrives. */
+  keyPair: SessionKeyPair | null;
+  peerPublicKeyBase64: string | null;
   sck: SessionContentKey | null;
   /** Encrypted chunks received before the key, by seq. */
   early: { seq: number; data: string }[];
@@ -485,10 +486,14 @@ export class TeamClient {
     const peer = str(msg.publicKey, 1024);
     if (!watch || !peer || !this.viewerId || watch.crypto?.peerPublicKeyBase64 === peer) return;
     patchWatch(watch.sessionId, { encrypted: true, phase: "waiting_key" });
+    // Set up at once, so output arriving while the key pair is made is kept.
+    const crypto = this.cryptoFor(watch);
+    crypto.peerPublicKeyBase64 = peer;
+    crypto.keyPair = null;
     try {
       const keyPair = await generateSessionKeyPair();
-      if (this.watch !== watch) return;
-      watch.crypto = { keyPair, peerPublicKeyBase64: peer, sck: null, early: [], queued: 0, chain: Promise.resolve() };
+      if (this.watch !== watch || watch.crypto !== crypto || crypto.peerPublicKeyBase64 !== peer) return;
+      crypto.keyPair = keyPair;
       this.send({ type: "web_viewer_public_key", sessionId: watch.sessionId, viewerId: this.viewerId, publicKey: keyPair.publicKeyBase64 });
     } catch (err) {
       this.log(`team: key generation failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -500,16 +505,12 @@ export class TeamClient {
     const crypto = watch?.crypto;
     const wrapped = str(msg.wrappedKey, 4096);
     const salt = str(msg.salt, 1024);
-    if (!watch || !crypto || msg.viewerId !== this.viewerId || !wrapped || !salt) return;
+    if (!watch || !crypto?.keyPair || !crypto.peerPublicKeyBase64 || msg.viewerId !== this.viewerId || !wrapped || !salt) return;
+    const keyPair = crypto.keyPair;
+    const peerPublicKeyBase64 = crypto.peerPublicKeyBase64;
     try {
-      const peerKey = await importPeerPublicKey(crypto.peerPublicKeyBase64);
-      const { kek } = await deriveKeyEncryptionKey(
-        crypto.keyPair.privateKey,
-        peerKey,
-        crypto.keyPair.publicKeyBase64,
-        crypto.peerPublicKeyBase64,
-        salt,
-      );
+      const peerKey = await importPeerPublicKey(peerPublicKeyBase64);
+      const { kek } = await deriveKeyEncryptionKey(keyPair.privateKey, peerKey, keyPair.publicKeyBase64, peerPublicKeyBase64, salt);
       const sck = await unwrapSessionContentKey(wrapped, kek);
       if (this.watch !== watch || watch.crypto !== crypto) {
         sck.rawBytes.fill(0);
@@ -530,15 +531,10 @@ export class TeamClient {
     const data = str(msg.data, 4 * 1024 * 1024);
     if (!watch?.screen || !data) return;
     const seq = typeof msg.seq === "number" ? msg.seq : 0;
-    const crypto = watch.crypto;
-    if (!crypto?.sck) {
+    const crypto = this.cryptoFor(watch);
+    if (!crypto.sck) {
       // The key is not here yet (or never will be): keep a few chunks, drop the rest.
-      if (!crypto) {
-        patchWatch(watch.sessionId, { encrypted: true, phase: "waiting_key" });
-        watch.screen.dropped += 1;
-        patchWatch(watch.sessionId, { dropped: watch.screen.dropped });
-        return;
-      }
+      if (teamStore.getState().watch?.phase !== "waiting_key") patchWatch(watch.sessionId, { encrypted: true, phase: "waiting_key" });
       crypto.early.push({ seq, data });
       if (crypto.early.length > KEY_WAIT_CHUNK_LIMIT) {
         crypto.early.shift();
@@ -548,6 +544,11 @@ export class TeamClient {
       return;
     }
     this.queueDecrypt(watch, crypto, data);
+  }
+
+  private cryptoFor(watch: ActiveWatch): WatchCrypto {
+    watch.crypto ??= { keyPair: null, peerPublicKeyBase64: null, sck: null, early: [], queued: 0, chain: Promise.resolve() };
+    return watch.crypto;
   }
 
   private queueDecrypt(watch: ActiveWatch, crypto: WatchCrypto, data: string): void {

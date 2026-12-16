@@ -34,6 +34,23 @@ const ROLE_LABELS: Record<ObservedTranscriptEvent["role"], (t: string) => string
   tool: chalk.gray,
 };
 
+/** Word-wrap `text` to `width` columns (long words are cut). */
+export function wrapWords(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (candidate.length <= width) {
+      line = candidate;
+      continue;
+    }
+    if (line) lines.push(line);
+    line = word.length > width ? truncateToWidth(word, width) : word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 /** The last `height` lines of a conversation, each event wrapped to `width`. */
 export function transcriptLines(events: readonly ObservedTranscriptEvent[], width: number, height: number): string[] {
   const out: string[] = [];
@@ -43,7 +60,7 @@ export function transcriptLines(events: readonly ObservedTranscriptEvent[], widt
     const text = event.text.replace(/\s+/g, " ").trim();
     const room = Math.max(10, width - 2);
     out.push(style(truncateToWidth(` ${label}`, room)));
-    for (let i = 0; i < text.length && i < room * 6; i += room) out.push(` ${truncateToWidth(text.slice(i, i + room), room)}`);
+    for (const line of wrapWords(text, room).slice(0, 6)) out.push(` ${line}`);
     out.push("");
   }
   return out.slice(Math.max(0, out.length - height));
@@ -63,13 +80,11 @@ export function WatchView({ watch, screen, transcript, columns, rows }: WatchVie
 
   useEffect(() => {
     if (!screen) return;
-    setContent(screen.getContent());
     return screen.onChange((next) => setContent(next));
   }, [screen]);
 
   useEffect(() => {
     if (!transcript) return;
-    setEvents([...transcript.list()]);
     return transcript.onChange((next) => setEvents([...next]));
   }, [transcript]);
 

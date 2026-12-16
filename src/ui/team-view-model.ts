@@ -121,7 +121,7 @@ function sessionLine(row: LiveRow, selected: boolean): { left: Segment[]; right:
   const indent = row.role === "child" ? "    " : "  ";
   const markerColor = row.role === "plain" ? undefined : chalk.magenta;
   const nameStyle = row.role === "orchestrator" ? chalk.magenta.bold : selected ? chalk.bold : (t: string) => t;
-  const left: Segment[] = [cursor, seg(indent), seg(ROW_MARKERS[row.role], markerColor), seg(row.label.padEnd(18), nameStyle)];
+  const left: Segment[] = [cursor, seg(indent), seg(ROW_MARKERS[row.role], markerColor), seg(row.label.padEnd(row.role === "child" ? 16 : 18), nameStyle)];
   if (row.role === "orchestrator" && row.plan && row.plan.steps.length > 0) {
     left.push(seg(" "), seg(planBar(row.plan, 8), chalk.magenta), seg(` ${planSummary(row.plan)}`, dim));
   } else if (row.stepTitle) {
@@ -182,7 +182,7 @@ export function buildTeamView({ needs, answered, pending, groups, selected, widt
       if (lastOfTree) {
         const orchestrator = [...group.rows.slice(0, i + 1)].reverse().find((r) => r.role === "orchestrator");
         for (const step of closedSteps(orchestrator?.plan)) {
-          push([seg("         "), seg(`${STEP_GLYPHS[step.status]} `, hex(STEP_COLORS[step.status])), seg(oneLine(step.title), dim), seg("  closed", dim)]);
+          push([seg("         "), seg(`${STEP_GLYPHS[step.status]} `, hex(STEP_COLORS[step.status])), seg(oneLine(step.title), dim), seg(step.status === "done" || step.status === "failed" ? "  closed" : "  not started", dim)]);
         }
       }
     });

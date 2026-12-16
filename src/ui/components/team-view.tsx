@@ -2,10 +2,10 @@
 // current workspace. Keyboard only: j/k move, Enter answers or opens, digits
 // pick an option, y/n approve your own prompts, r replies, Esc goes back.
 
-import React, { useEffect, useMemo, useState } from "react";
-import { Box, Text, Transform, useInput } from "ink";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Box, Transform, useInput } from "ink";
 import chalk from "chalk";
-import { LIVE_SESSION_LIMITS } from "../../contracts/live-sessions.js";
+import { LIVE_SESSION_LIMITS, type AttentionAnswer } from "../../contracts/live-sessions.js";
 import type { TeamState } from "../../relay/team/team-store.js";
 import { answerForKey, canReplyWithText, type NeedsYouItem } from "../../relay/team/needs-you.js";
 import { useLocalLive, useNeedsYou, useSessions, useTeamState } from "../hooks/use-team.js";
@@ -41,17 +41,32 @@ interface TeamViewProps {
   onOpenLocal: (sessionId: string) => void;
   /** Fixed clock (captures, tests). */
   now?: number;
+  /** Answer router (default: local session or the relay). */
+  answer?: (item: NeedsYouItem, answer: AttentionAnswer) => void;
+  /** Start a read-only watch (default: the Team connection). */
+  watch?: typeof watchSession;
 }
 
 type Mode = { kind: "list" } | { kind: "reply"; item: NeedsYouItem; text: string };
 
-export function TeamView({ columns, rows, onClose, onOpenLocal, now }: TeamViewProps): React.ReactElement {
+/** Upper bound of the session entries (local plus streamed). */
+function sessionsCountOf(local: number, streamed: number): number {
+  return local + streamed;
+}
+
+export function TeamView({ columns, rows, onClose, onOpenLocal, now, answer: answerItemProp = answerItem, watch = watchSession }: TeamViewProps): React.ReactElement {
   const team = useTeamState();
   const local = useLocalLive();
   const sessions = useSessions();
   const needs = useNeedsYou();
-  const [selected, setSelected] = useState(0);
-  const [mode, setMode] = useState<Mode>({ kind: "list" });
+  const [rawSelected, setSelected] = useState(0);
+  const [mode, setModeState] = useState<Mode>({ kind: "list" });
+  // Keys can arrive faster than renders: read and write the mode through a ref.
+  const modeRef = useRef<Mode>(mode);
+  const setMode = (next: Mode) => {
+    modeRef.current = next;
+    setModeState(next);
+  };
   const [watching, setWatching] = useState<{ screen: RemoteScreen | null; transcript: TranscriptLog | null } | null>(null);
   const [clock, setClock] = useState(() => now ?? Date.now());
 
@@ -64,6 +79,10 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now }: TeamViewP
 
   // Leaving the view ends any watch.
   useEffect(() => () => endWatch(), []);
+
+  // Keep the selection on an existing entry when the lists shrink.
+  const selectableCount = needs.length + sessionsCountOf(sessions.length, team.sessions.length);
+  const selected = Math.max(0, Math.min(rawSelected, selectableCount - 1));
 
   const groups = useMemo(
     () =>
@@ -92,11 +111,6 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now }: TeamViewP
     [needs, team.answered, team.pending, groups, selected, width, now, clock],
   );
 
-  // Keep the selection on an existing entry when the lists change.
-  useEffect(() => {
-    if (selected >= model.selectables.length && model.selectables.length > 0) setSelected(model.selectables.length - 1);
-  }, [model.selectables.length, selected]);
-
   const current = model.selectables[selected] ?? null;
 
   useInput((input, key) => {
@@ -107,23 +121,25 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now }: TeamViewP
       }
       return;
     }
-    if (mode.kind === "reply") {
+    const reply = modeRef.current;
+    if (reply.kind === "reply") {
       if (key.escape) {
         setMode({ kind: "list" });
         return;
       }
       if (key.return) {
-        const text = mode.text.trim();
-        if (text) answerItem(mode.item, { type: "text", text });
+        const text = reply.text.trim();
+        if (text) answerItemProp(reply.item, { type: "text", text });
         setMode({ kind: "list" });
         return;
       }
       if (key.backspace || key.delete) {
-        setMode({ ...mode, text: mode.text.slice(0, -1) });
+        setMode({ ...reply, text: reply.text.slice(0, -1) });
         return;
       }
-      if (input && !key.ctrl && !key.meta && mode.text.length + input.length <= LIVE_SESSION_LIMITS.text) {
-        setMode({ ...mode, text: mode.text + input.replace(/[\r\n]/g, " ") });
+      if (input && !key.ctrl && !key.meta) {
+        const typed = input.replace(/[\r\n]/g, " ");
+        if (reply.text.length + typed.length <= LIVE_SESSION_LIMITS.text) setMode({ ...reply, text: reply.text + typed });
       }
       return;
     }
@@ -133,11 +149,11 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now }: TeamViewP
       return;
     }
     if (input === "j" || key.downArrow) {
-      setSelected((s) => Math.min(model.selectables.length - 1, s + 1));
+      setSelected((s) => Math.max(0, Math.min(model.selectables.length - 1, Math.min(s, model.selectables.length - 1) + 1)));
       return;
     }
     if (input === "k" || key.upArrow) {
-      setSelected((s) => Math.max(0, s - 1));
+      setSelected((s) => Math.max(0, Math.min(s, model.selectables.length - 1) - 1));
       return;
     }
     if (input === "g") {
@@ -150,7 +166,7 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now }: TeamViewP
       const item = current.item;
       const answer = answerForKey(item, input);
       if (answer) {
-        answerItem(item, answer);
+        answerItemProp(item, answer);
         return;
       }
       if ((input === "r" || key.return) && canReplyWithText(item)) {
@@ -165,7 +181,7 @@ export function TeamView({ columns, rows, onClose, onOpenLocal, now }: TeamViewP
         onOpenLocal(row.sessionId);
         return;
       }
-      if (row.remote) setWatching(watchSession(row.remote));
+      if (row.remote) setWatching(watch(row.remote));
     }
   });
 
