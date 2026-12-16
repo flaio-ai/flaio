@@ -42,6 +42,14 @@ function statusToDetailed(status: AgentStatus): DetailedStatus {
 
 let nextId = 1;
 
+/**
+ * Random tag of this Flaio process, part of every session id. The relay keys
+ * sessions by id across all users, and `session-N` alone restarts at 1 in
+ * every process: two people running Flaio would both register "session-1",
+ * and the second registration would replace the first person's session.
+ */
+export const SESSION_PROCESS_TAG = randomUUID().replace(/-/g, "").slice(0, 6);
+
 /** Extras for the spawn of a session without a ticket (team memory: Flaio MCP config, system prompt). */
 export interface SessionSpawnExtras {
   mcpConfigPath?: string;
@@ -95,7 +103,7 @@ function agentInfoFromHookRaw(raw: Record<string, unknown> | undefined): AgentSe
 
 export class AgentSession extends EventEmitter {
   /**
-   * Short local id (`session-N`), unique only inside this Flaio process: the
+   * Session id (`session-N-<process tag>`), unique across Flaio processes: the
    * UI, the MCP tools, the portal and relay session registration use it.
    */
   readonly id: string;
@@ -148,7 +156,7 @@ export class AgentSession extends EventEmitter {
     options: { cwd: string; cols?: number; rows?: number; scrollback?: number },
   ) {
     super();
-    this.id = `session-${nextId++}`;
+    this.id = `session-${nextId++}-${SESSION_PROCESS_TAG}`;
     this.driverName = driver.name;
     this.cwd = options.cwd;
 

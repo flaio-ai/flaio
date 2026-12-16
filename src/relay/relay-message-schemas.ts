@@ -147,6 +147,12 @@ const RelayListDriversSchema = z.object({
   viewerId: z.string(),
 });
 
+const RelaySessionRegisterRefusedSchema = z.object({
+  type: z.literal("relay_session_register_refused"),
+  sessionId: z.string(),
+  reason: z.literal("session_id_in_use"),
+});
+
 const RelayRepoDetectedSchema = z.object({
   type: z.literal("relay_repo_detected"),
   sessionId: z.string(),
@@ -451,6 +457,7 @@ export const RelayToCliMsgSchema = z.discriminatedUnion("type", [
   RelayRequestGitInfoSchema,
   RelayListDriversSchema,
   RelayRepoDetectedSchema,
+  RelaySessionRegisterRefusedSchema,
   RelayUserSettingsSchema,
   RelayRunJobSchema,
   RelayCancelJobSchema,
