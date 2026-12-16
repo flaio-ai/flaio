@@ -90,8 +90,8 @@ function attribute(text: string): string {
 }
 
 function formatEntry(entry: TeamMemoryItem, bodyMax: number): string {
-  let body = sanitize(entry.body).trim();
-  if (body.length > bodyMax) body = body.slice(0, bodyMax).trimEnd() + TRUNCATED;
+  const fullBody = sanitize(entry.body).trim();
+  const body = fullBody.length > bodyMax ? fullBody.slice(0, bodyMax).trimEnd() + TRUNCATED : fullBody;
   const updated = Number.isFinite(entry.updatedAt) ? new Date(entry.updatedAt).toISOString().slice(0, 10) : "unknown";
   const kind = entry.kind ? ` kind="${entry.kind}"` : "";
   const visibility = isPrivateTeamMemoryItem(entry) ? ` visibility="private to your team"` : "";
@@ -144,21 +144,43 @@ export function buildMemoryPrompt(entries: readonly TeamMemoryItem[], opts: Memo
   const omittedLine = (n: number) =>
     `\n\n[${n} more note${n === 1 ? "" : "s"} not shown${opts.toolsAvailable ? ": use search_team_memory" : ""}]`;
 
-  let text = header;
-  let layer: TeamMemoryLayer | null = null;
-  const includedIds: string[] = [];
-  for (const entry of layered) {
-    const entryLayer = teamMemoryItemLayer(entry);
-    const heading = entryLayer !== layer ? `\n\n${LAYER_HEADINGS[entryLayer]}` : "";
-    const block = `${heading}\n\n${formatEntry(entry, bodyMax)}`;
-    // Room for the "more notes" line, unless this is the last entry.
-    const reserve = includedIds.length + 1 < layered.length ? omittedLine(layered.length).length : 0;
-    if (text.length + block.length + reserve > budget) break;
-    text += block;
-    layer = entryLayer;
-    includedIds.push(entry.id);
-  }
-  const omitted = layered.length - includedIds.length;
-  if (omitted > 0) text += omittedLine(omitted);
-  return { text, included: includedIds.length, omitted, includedIds };
+  const filled = fillEntries({ text: header, layer: null, includedIds: [] }, layered, {
+    budget,
+    bodyMax,
+    omittedLineLength: omittedLine(layered.length).length,
+  });
+  const omitted = layered.length - filled.includedIds.length;
+  const text = omitted > 0 ? filled.text + omittedLine(omitted) : filled.text;
+  return { text, included: filled.includedIds.length, omitted, includedIds: filled.includedIds };
+}
+
+interface PromptFill {
+  text: string;
+  /** Layer of the last entry written, for its heading. */
+  layer: TeamMemoryLayer | null;
+  includedIds: string[];
+}
+
+interface FillLimits {
+  budget: number;
+  bodyMax: number;
+  /** Room kept for the "more notes" line while an entry is not the last one. */
+  omittedLineLength: number;
+}
+
+/**
+ * Write entries in order, each under its layer's heading when the layer
+ * changes, until the next one would not fit the budget.
+ */
+function fillEntries(fill: PromptFill, entries: readonly TeamMemoryItem[], limits: FillLimits): PromptFill {
+  const entry = entries[fill.includedIds.length];
+  if (entry === undefined) return fill;
+  const entryLayer = teamMemoryItemLayer(entry);
+  const heading = entryLayer !== fill.layer ? `\n\n${LAYER_HEADINGS[entryLayer]}` : "";
+  const block = `${heading}\n\n${formatEntry(entry, limits.bodyMax)}`;
+  const isLast = fill.includedIds.length + 1 >= entries.length;
+  const reserve = isLast ? 0 : limits.omittedLineLength;
+  if (fill.text.length + block.length + reserve > limits.budget) return fill;
+  const next = { text: fill.text + block, layer: entryLayer, includedIds: [...fill.includedIds, entry.id] };
+  return fillEntries(next, entries, limits);
 }
