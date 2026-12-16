@@ -63,6 +63,16 @@ function textOf(answer: AttentionAnswer): string | null {
   return null;
 }
 
+/** Wait for the dialog to close, then type `text`; nothing without text. */
+export function typeAfterDialog(text: string | null): AnswerStep[] {
+  return text
+    ? [
+        { kind: "wait", ms: DIALOG_CLOSE_DELAY_MS },
+        { kind: "type", text },
+      ]
+    : [];
+}
+
 /** The steps that answer `item` with `answer` in a `driverName` session. */
 export function planAnswer(item: OpenAttention, answer: AttentionAnswer, driverName: string): AnswerPlan {
   const keys = approvalKeysFor(driverName);
@@ -72,9 +82,7 @@ export function planAnswer(item: OpenAttention, answer: AttentionAnswer, driverN
       if (answer.type === "deny" || answer.type === "text") {
         // Text on an approval is "No, and do this instead".
         const reason = textOf(answer);
-        const steps: AnswerStep[] = [{ kind: "keys", data: keys.deny }];
-        if (reason) steps.push({ kind: "wait", ms: DIALOG_CLOSE_DELAY_MS }, { kind: "type", text: reason });
-        return { ok: true, steps };
+        return { ok: true, steps: [{ kind: "keys", data: keys.deny }, ...typeAfterDialog(reason)] };
       }
       return { ok: false, error: "not_supported" };
     }
@@ -89,9 +97,7 @@ export function planAnswer(item: OpenAttention, answer: AttentionAnswer, driverN
       if (answer.type === "deny" || answer.type === "text") {
         // Decline the dialog, then say what to do at the prompt.
         const text = textOf(answer);
-        const steps: AnswerStep[] = [{ kind: "keys", data: ESC }];
-        if (text) steps.push({ kind: "wait", ms: DIALOG_CLOSE_DELAY_MS }, { kind: "type", text });
-        return { ok: true, steps };
+        return { ok: true, steps: [{ kind: "keys", data: ESC }, ...typeAfterDialog(text)] };
       }
       return { ok: false, error: "not_supported" };
     }
