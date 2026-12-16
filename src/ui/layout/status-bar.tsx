@@ -1,14 +1,10 @@
-import React, { useSyncExternalStore } from "react";
+import React from "react";
 import { Box, Text } from "ink";
 import type { SessionState } from "../../store/app-store.js";
-import { connectorStatusStore, type ConnectorBadge } from "../../store/connector-store.js";
 import type { ConnectorStatus } from "../../connectors/connector-interface.js";
-import { relayStore, type RelayConnectionStatus } from "../../relay/relay-store.js";
-import { settingsStore } from "../../store/settings-store.js";
-import { noticeStore } from "../../store/notice-store.js";
+import type { RelayConnectionStatus } from "../../relay/relay-store.js";
 import { useUpdateCheck } from "../hooks/use-update-check.js";
-import { extractUidFromToken } from "../../relay/relay-auth.js";
-import { workspaceStatusLabel } from "../../account/workspace-selection.js";
+import { useConnectorBadges, useNotice, useRelayState, useShowCost, useWorkspaceLabel } from "../hooks/use-status-bar.js";
 import { NeedsYouBadge } from "../components/needs-you-badge.js";
 
 const CONNECTOR_ICONS: Record<string, string> = {
@@ -22,13 +18,6 @@ const STATUS_STYLE: Record<ConnectorStatus, { symbol: string; color: string }> =
   error:        { symbol: "●", color: "red" },
 };
 
-function useConnectorBadges(): ConnectorBadge[] {
-  return useSyncExternalStore(
-    connectorStatusStore.subscribe,
-    () => connectorStatusStore.getState().connectors,
-  );
-}
-
 const RELAY_STATUS_STYLE: Record<RelayConnectionStatus, { symbol: string; color: string }> = {
   connected:      { symbol: "●", color: "green" },
   connecting:     { symbol: "◐", color: "yellow" },
@@ -36,22 +25,6 @@ const RELAY_STATUS_STYLE: Record<RelayConnectionStatus, { symbol: string; color:
   disconnected:   { symbol: "○", color: "gray" },
   error:          { symbol: "●", color: "red" },
 };
-
-function useRelayState() {
-  return useSyncExternalStore(
-    relayStore.subscribe,
-    () => relayStore.getState(),
-  );
-}
-
-/** Label of the current workspace (Personal or the org's name); null when signed out. */
-function useWorkspaceLabel(): string | null {
-  return useSyncExternalStore(settingsStore.subscribe, () => {
-    const { config } = settingsStore.getState();
-    const token = config.relay.authToken;
-    return workspaceStatusLabel(config.workspace, token ? extractUidFromToken(token) : null);
-  });
-}
 
 /** Current workspace (`flaio workspace use`), e.g. "◆ Acme |". Nothing when signed out. */
 export function WorkspaceBadge(): React.ReactElement | null {
@@ -171,11 +144,8 @@ export function StatusBar({
   const connectors = useConnectorBadges();
   const updateInfo = useUpdateCheck();
   const relay = useRelayState();
-  const notice = useSyncExternalStore(noticeStore.subscribe, () => noticeStore.getState().notice);
-  const showCost = useSyncExternalStore(
-    settingsStore.subscribe,
-    () => settingsStore.getState().config.ui.showCost,
-  );
+  const notice = useNotice();
+  const showCost = useShowCost();
 
   return (
     <Box height={1} paddingX={1} justifyContent="flex-end">
