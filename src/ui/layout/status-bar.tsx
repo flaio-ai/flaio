@@ -9,19 +9,7 @@ import { noticeStore } from "../../store/notice-store.js";
 import { useUpdateCheck } from "../hooks/use-update-check.js";
 import { extractUidFromToken } from "../../relay/relay-auth.js";
 import { workspaceStatusLabel } from "../../account/workspace-selection.js";
-import { useNeedsYou } from "../hooks/use-team.js";
-
-/** "! 2 need you · Alt+T": the Needs you list (yours, and teammates' questions). */
-export function NeedsYouBadge(): React.ReactElement | null {
-  const count = useNeedsYou().length;
-  if (count === 0) return null;
-  return (
-    <Text>
-      <Text color="#FFA500" bold>! {count} need{count === 1 ? "s" : ""} you</Text>
-      <Text dimColor> · Alt+T | </Text>
-    </Text>
-  );
-}
+import { NeedsYouBadge } from "../components/needs-you-badge.js";
 
 const CONNECTOR_ICONS: Record<string, string> = {
   slack: "#",
