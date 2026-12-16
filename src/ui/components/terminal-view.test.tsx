@@ -78,7 +78,10 @@ class FakeStdout extends EventEmitter {
   }
 }
 
+/** Let a render that should NOT happen get its chance (negative checks only). */
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
+/** Wait for a render that should happen: polled, so a loaded machine is not a failure. */
+const settle = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 5000, interval: 10 });
 
 function state(overrides: Partial<SessionState> = {}): SessionState {
   return { status: "idle", interactive: true, ...overrides } as SessionState;
@@ -94,7 +97,7 @@ describe("TerminalView cursor", () => {
       exitOnCtrlC: false,
       patchConsole: false,
     });
-    await tick();
+    await settle(() => expect(rendered.some((r) => r.text === "row 2")).toBe(true)); // first frame drawn
   }
 
   function view(sessionState: SessionState): React.ReactElement {
@@ -134,16 +137,16 @@ describe("TerminalView cursor", () => {
     rendered.length = 0;
 
     session.update({ x: 4, y: 1, visible: true });
-    await tick();
-    expect(rendered).toEqual([{ text: "row 1", cursorX: 4 }]);
+    await settle(() => expect(rendered).toEqual([{ text: "row 1", cursorX: 4 }]));
 
     rendered.length = 0;
     session.update({ x: 0, y: 2, visible: true });
-    await tick();
-    expect(rendered).toEqual([
-      { text: "row 1", cursorX: undefined },
-      { text: "row 2", cursorX: 0 },
-    ]);
+    await settle(() =>
+      expect(rendered).toEqual([
+        { text: "row 1", cursorX: undefined },
+        { text: "row 2", cursorX: 0 },
+      ]),
+    );
 
     rendered.length = 0;
     session.update({ x: 0, y: 2, visible: true });
@@ -155,8 +158,7 @@ describe("TerminalView cursor", () => {
     session.cursor = { x: 3, y: 1, visible: true };
     await mount();
     session.update({ x: 3, y: 1, visible: false });
-    await tick();
-    expect(cursorColumns()).toEqual([undefined, undefined, undefined]);
+    await settle(() => expect(cursorColumns()).toEqual([undefined, undefined, undefined]));
   });
 
   it("draws no cursor for an exited session", async () => {
@@ -171,11 +173,12 @@ describe("TerminalView cursor", () => {
     rendered.length = 0;
 
     session.select([undefined, [1, 4], [0, 20]]);
-    await tick();
-    expect(rendered).toEqual([
-      { text: "row 1", cursorX: undefined, selection: [1, 4] },
-      { text: "row 2", cursorX: undefined, selection: [0, 20] },
-    ]);
+    await settle(() =>
+      expect(rendered).toEqual([
+        { text: "row 1", cursorX: undefined, selection: [1, 4] },
+        { text: "row 2", cursorX: undefined, selection: [0, 20] },
+      ]),
+    );
 
     rendered.length = 0;
     session.select([undefined, [1, 4], [0, 20]]);
@@ -183,11 +186,12 @@ describe("TerminalView cursor", () => {
     expect(rendered).toEqual([]);
 
     session.select(null);
-    await tick();
-    expect(rendered).toEqual([
-      { text: "row 1", cursorX: undefined },
-      { text: "row 2", cursorX: undefined },
-    ]);
+    await settle(() =>
+      expect(rendered).toEqual([
+        { text: "row 1", cursorX: undefined },
+        { text: "row 2", cursorX: undefined },
+      ]),
+    );
   });
 
   it("draws no cursor for a non-interactive session", async () => {
