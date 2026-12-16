@@ -31,50 +31,28 @@ import type { SessionAttention } from "../contracts/live-sessions.js";
 import type { RelayToCliMsg } from "../relay/relay-protocol.js";
 import { payloadSessionId, payloadString, type HookPayload, type HookToDaemonMsg } from "./protocol.js";
 import type { HookConnection } from "./socket-server.js";
-import { answerSessionStart, releaseContextWaiters, TeamNotesCache } from "./observed-context.js";
-import {
-  CLAUDE_HOOKS,
-  defaultTimer,
-  MAX_OBSERVED_SESSIONS,
-  newObservedSession,
-  patchSession,
-  PIDLESS_IDLE_MS,
-  TRANSCRIPT_EVENTS,
-  type ObservedEnv,
-  type ObservedSession,
-  type ObservedSessionsDeps,
-  type SessionEndReason,
-  type Timer,
-} from "./observed-session-model.js";
-import { endedSession, registerMessage } from "./observed-messages.js";
-import { detectedRepo, repoDetectSessionId, sendGitInfo } from "./observed-relay.js";
-import { applyAnswer, cancelWaiter, clearItems, releaseAll, sendAttention, type AnswerMsg } from "./observed-attention.js";
+import { answerSessionStart, TeamNotesCache } from "./observed-context.js";
+import { endObservedSession, endReason, type ObservedEndContext } from "./observed-end.js";
+import { CLAUDE_HOOKS, defaultTimer, MAX_OBSERVED_SESSIONS, newObservedSession, patchSession, TRANSCRIPT_EVENTS } from "./observed-session-model.js";
+import type { ObservedEnv, ObservedSession, ObservedSessionsDeps, SessionEndReason, Timer } from "./observed-session-model.js";
+import { registerMessage } from "./observed-messages.js";
+import { handleObservedRelayMessage } from "./observed-relay.js";
+import { cancelWaiter, clearItems, sendAttention } from "./observed-attention.js";
 import { openPermissionRequest, sendStatus, settleAttention, updateStatus, waitForReply } from "./observed-hooks.js";
-import { flushTranscript, readLastTurns, scheduleTranscript, sendMetadata } from "./observed-transcript.js";
+import { flushTranscript, scheduleTranscript, sendMetadata } from "./observed-transcript.js";
 import { ObservedSessionIndex } from "./observed-index.js";
 import { leastRecentlyActive, sessionOfProcess } from "./observed-values.js";
 
-export {
-  MAX_CACHED_NOTE_DIRS,
-  MAX_OBSERVED_SESSIONS,
-  PIDLESS_IDLE_MS,
-  readSummariesEnabled,
-  SESSION_START_NOTES_WAIT_MS,
-  TRANSCRIPT_DEBOUNCE_MS,
-} from "./observed-session-model.js";
-export type {
-  EndedObservedSession,
-  GitRemoteInfo,
-  ObservedSessionsDeps,
-  RepoInfo,
-  SessionEndReason,
-} from "./observed-session-model.js";
+export { MAX_CACHED_NOTE_DIRS, MAX_OBSERVED_SESSIONS, PIDLESS_IDLE_MS, readSummariesEnabled } from "./observed-session-model.js";
+export { SESSION_START_NOTES_WAIT_MS, TRANSCRIPT_DEBOUNCE_MS } from "./observed-session-model.js";
+export type { EndedObservedSession, GitRemoteInfo, ObservedSessionsDeps, RepoInfo, SessionEndReason } from "./observed-session-model.js";
 
 export class ObservedSessions {
   private readonly sessions = new ObservedSessionIndex();
   private readonly notes = new TeamNotesCache();
   private readonly timer: Timer;
   private readonly env: ObservedEnv;
+  private readonly endContext: ObservedEndContext;
 
   constructor(private readonly deps: ObservedSessionsDeps) {
     this.timer = deps.setTimer ?? defaultTimer;
@@ -85,6 +63,7 @@ export class ObservedSessions {
       timer: this.timer,
       readTranscript: (filePath, offset) => deps.readTranscript(filePath, offset),
     };
+    this.endContext = { sessions: this.sessions, env: this.env, deps };
   }
 
   /**
@@ -264,57 +243,7 @@ export class ObservedSessions {
 
   /** Messages from the relay for observed sessions. Returns true when handled. */
   handleRelayMessage(msg: RelayToCliMsg): boolean {
-    switch (msg.type) {
-      case "relay_answer_attention":
-        this.onAnswer(msg);
-        return true;
-      case "relay_request_git_info":
-        return this.onGitInfoRequest(msg.requestId, msg.viewerId);
-      case "relay_repo_detected":
-        return this.onRepoDetected(msg);
-      case "relay_team_memory":
-        return this.onTeamMemory(msg);
-      default:
-        return false;
-    }
-  }
-
-  private onRepoDetected(msg: Extract<RelayToCliMsg, { type: "relay_repo_detected" }>): boolean {
-    const session = this.sessions.get(msg.sessionId);
-    if (!session) return false;
-    patchSession(session, { repo: detectedRepo(msg) });
-    return true;
-  }
-
-  private onTeamMemory(msg: Extract<RelayToCliMsg, { type: "relay_team_memory" }>): boolean {
-    const session = this.sessions.get(msg.sessionId);
-    if (!session) return false;
-    const notes = [...msg.entries];
-    patchSession(session, { notes });
-    this.notes.remember(session.cwd, notes, msg.repoFullName || null);
-    releaseContextWaiters(session);
-    return true;
-  }
-
-  private onAnswer(msg: AnswerMsg): void {
-    const session = this.sessions.get(msg.sessionId);
-    if (!session) {
-      this.deps.log?.(`answer for unknown session ${msg.sessionId}`);
-      return;
-    }
-    applyAnswer(this.env, session, msg);
-    // The relay drops the item from its copy when it routes an answer: always
-    // resend the real set, also when the answer could not be applied.
-    sendAttention(this.env, session);
-  }
-
-  /** Answer the relay's repo detection for our own sessions only. */
-  private onGitInfoRequest(requestId: string, viewerId: string): boolean {
-    const sessionId = repoDetectSessionId(requestId);
-    const session = sessionId === null ? undefined : this.sessions.get(sessionId);
-    if (!session || !session.cwd) return false;
-    sendGitInfo(this.deps, session.cwd, requestId, viewerId);
-    return true;
+    return handleObservedRelayMessage({ sessions: this.sessions, notes: this.notes, env: this.env, deps: this.deps }, msg);
   }
 
   /** After (re)connecting: register every session again and resend its state. */
@@ -344,38 +273,16 @@ export class ObservedSessions {
 
   // ---- Liveness and end ---------------------------------------------------------------------------------
 
-  /** Why a session should end now; null while it is alive. */
-  private endReason(session: ObservedSession): SessionEndReason | null {
-    if (session.claudePid > 0) return this.deps.isAlive(session.claudePid) ? null : "process_gone";
-    return this.deps.now() - session.lastEventAt > PIDLESS_IDLE_MS && !session.waiter ? "idle" : null;
-  }
-
   /** End sessions whose claude process is gone (SessionEnd does not fire on kill). */
   sweep(): void {
     this.sessions.all().forEach((session) => {
-      const reason = this.endReason(session);
+      const reason = endReason(this.endContext, session);
       if (reason) this.endSession(session, reason);
     });
   }
 
   private endSession(session: ObservedSession, reason: SessionEndReason): void {
-    if (!this.sessions.has(session.sessionId)) return;
-    this.sessions.remove(session);
-    session.transcriptTimer?.cancel();
-    patchSession(session, { transcriptTimer: null });
-    releaseAll(this.env, session);
-    releaseContextWaiters(session);
-
-    const endedAt = this.deps.now();
-    const finish = () => {
-      sendAttention(this.env, session);
-      // SessionEnd is unreliable (not sent on kill): say so explicitly before going away.
-      this.deps.send({ type: "cli_session_status", sessionId: session.sessionId, status: "ended" });
-      this.deps.send({ type: "cli_unregister_session", sessionId: session.sessionId });
-      this.deps.onSessionEnded?.(endedSession(session, endedAt, reason));
-    };
-    // Forward the last turns before the session goes away.
-    void readLastTurns(this.env, session).then(finish);
+    endObservedSession(this.endContext, session, reason);
   }
 
   /** Daemon shutdown: release every waiting hook and end every session. */
