@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
 // Team memory in the CLI (stream E)
 //
-// Team memory = knowledge entries a human approved on the Flaio platform,
+// Team memory = knowledge notes members and agents added on the Flaio platform,
 // delivered to agents so every teammate's agent, from any vendor, sees the
 // same notes. This class is the CLI side of it:
-//   - relay -> CLI: relay_team_memory (the approved entries for a session's
+//   - relay -> CLI: relay_team_memory (the active entries for a session's
 //     detected repository; each message replaces the session's previous set),
 //     relay_memory_search_result and relay_memory_propose_result;
 //   - CLI -> relay: cli_memory_search and cli_memory_propose, answered by
@@ -21,7 +21,13 @@
 // reaches it through search_team_memory, which reads the delivered set first.
 // ---------------------------------------------------------------------------
 
-import { TEAM_MEMORY_LIMITS, type TeamMemoryItem, type TeamMemoryScope } from "../contracts/supervisor.js";
+import {
+  TEAM_MEMORY_LIMITS,
+  type KnowledgeKind,
+  type KnowledgeVisibility,
+  type TeamMemoryItem,
+  type TeamMemoryScope,
+} from "../contracts/supervisor.js";
 import type {
   CliMemoryProposeMsg,
   CliMemorySearchMsg,
@@ -35,6 +41,7 @@ import { TeamMemoryStore } from "./memory-store.js";
 import { searchEntries } from "./memory-store.js";
 import { MemoryRequestError, PendingRequests } from "./pending-requests.js";
 import { MemoryUsageReporter, type UsageReporterDeps } from "./usage-reporter.js";
+import type { ContextTrackerStore } from "./context-tracker.js";
 
 const debugLog = makeDebugLog("memory");
 
@@ -65,6 +72,32 @@ export interface TeamMemoryDeps {
   newRequestId?: () => string;
   /** Timers and delay of the usage batches (tests). */
   usage?: Omit<UsageReporterDeps, "send" | "now">;
+  /** What each session loaded and used, for the TUI. */
+  tracker?: ContextTrackerStore;
+}
+
+/** What propose_memory added. */
+export interface ProposeOutcome {
+  proposalId: string;
+  /** `unknown`: the platform predates the status field. */
+  status: "active" | "pending" | "unknown";
+  /** One sentence for the agent. */
+  message: string;
+}
+
+export const PROPOSE_ACTIVE_MESSAGE =
+  "Added: the note is live, and the team's agents get it from now on (running sessions within seconds).";
+export const PROPOSE_PENDING_MESSAGE =
+  "Added as pending: this organisation requires approval, so agents get the note once a teammate approves it on the Flaio platform.";
+export const PROPOSE_UNKNOWN_MESSAGE =
+  "Added. The note is live at once, unless this organisation requires approval: then a teammate approves it first.";
+
+export interface ProposeInput {
+  title: string;
+  body: string;
+  scope: TeamMemoryScope;
+  kind?: KnowledgeKind;
+  visibility?: KnowledgeVisibility;
 }
 
 /** What cite_team_memory recorded. */
@@ -134,6 +167,7 @@ export class TeamMemory {
       },
       cwd,
     );
+    this.deps.tracker?.getState().addLoaded(msg.sessionId, msg.entries.slice(0, TEAM_MEMORY_LIMITS.syncMax));
     debugLog(`team memory for ${msg.sessionId}: ${msg.entries.length} entries (${msg.repoFullName})`);
   }
 
@@ -152,6 +186,7 @@ export class TeamMemory {
     this.usage.sessionClosed(sessionId);
     this.found.delete(sessionId);
     this.store.clearSession(sessionId);
+    this.deps.tracker?.getState().clearSession(sessionId);
   }
 
   /** The relay connection is up (again): send the usage that waited for it. */
@@ -170,6 +205,7 @@ export class TeamMemory {
     this.store.clear();
     this.usage.clear();
     this.found.clear();
+    this.deps.tracker?.getState().clear();
   }
 
   /** Stop the usage timer (shutdown, tests). */
@@ -233,19 +269,25 @@ export class TeamMemory {
     const recorded: string[] = [];
     const unknown: string[] = [];
     for (const id of new Set(ids)) (known.has(id) ? recorded : unknown).push(id);
-    if (recorded.length > 0) this.usage.record(caller.sessionId, recorded, "cited", why);
+    if (recorded.length > 0) {
+      this.usage.record(caller.sessionId, recorded, "cited", why);
+      this.deps.tracker?.getState().recordUse(caller.sessionId, recorded, "cited", { why });
+    }
     debugLog(`cite_team_memory ${caller.sessionId}: ${recorded.length} recorded, ${unknown.length} unknown`);
     return { recorded, unknown };
   }
 
-  /** propose_memory: send the proposal; it stays pending until a human approves it on the platform. */
-  async propose(caller: MemoryCaller, proposal: { title: string; body: string; scope: TeamMemoryScope }): Promise<string> {
+  /**
+   * propose_memory: add a note. The platform stores it as active (live at
+   * once) or, when the org requires approval, as pending; the outcome says which.
+   */
+  async propose(caller: MemoryCaller, proposal: ProposeInput): Promise<ProposeOutcome> {
     if (!this.deps.isEnabled()) throw new MemoryRequestError(MEMORY_DISABLED_MESSAGE);
     if (!this.canSend()) throw new MemoryRequestError(RELAY_NOT_CONNECTED_MESSAGE);
 
     const { requestId, promise } = this.proposals.open(
       this.timeoutMs,
-      `The Flaio platform did not confirm the memory proposal within ${Math.round(this.timeoutMs / 1000)} s; it may or may not have been recorded`,
+      `The Flaio platform did not confirm the note within ${Math.round(this.timeoutMs / 1000)} s; it may or may not have been added`,
     );
     this.send({
       type: "cli_memory_propose",
@@ -255,12 +297,16 @@ export class TeamMemory {
       title: proposal.title,
       body: proposal.body,
       scope: proposal.scope,
+      ...(proposal.kind ? { kind: proposal.kind } : {}),
+      ...(proposal.visibility ? { visibility: proposal.visibility } : {}),
     });
     const result = await promise;
     if (result.error !== null || result.proposalId === null) {
-      throw new MemoryRequestError(`The memory proposal was not accepted: ${result.error ?? "no proposal id returned"}`);
+      throw new MemoryRequestError(`The note was not added: ${result.error ?? "no id returned"}`);
     }
-    return result.proposalId;
+    if (result.status === "active") return { proposalId: result.proposalId, status: "active", message: PROPOSE_ACTIVE_MESSAGE };
+    if (result.status === "pending") return { proposalId: result.proposalId, status: "pending", message: PROPOSE_PENDING_MESSAGE };
+    return { proposalId: result.proposalId, status: "unknown", message: PROPOSE_UNKNOWN_MESSAGE };
   }
 
   private canSend(): boolean {
@@ -278,6 +324,7 @@ export class TeamMemory {
     }
     for (const id of ids) found.add(id);
     this.usage.record(caller.sessionId, ids, "search");
+    this.deps.tracker?.getState().recordUse(caller.sessionId, ids, "search", { items: entries });
     return entries;
   }
 

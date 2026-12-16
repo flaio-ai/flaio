@@ -7,9 +7,13 @@ import {
   MEMORY_DISABLED_MESSAGE,
   MEMORY_REQUEST_TIMEOUT_MS,
   RELAY_NOT_CONNECTED_MESSAGE,
+  PROPOSE_ACTIVE_MESSAGE,
+  PROPOSE_PENDING_MESSAGE,
+  PROPOSE_UNKNOWN_MESSAGE,
   TeamMemory,
 } from "./team-memory.js";
 import { USAGE_FLUSH_DELAY_MS } from "./usage-reporter.js";
+import { contextCounts, createContextTracker, type ContextTrackerStore } from "./context-tracker.js";
 
 function item(id: string, title: string, body = ""): TeamMemoryItem {
   return { id, title, body, scope: "repo", updatedAt: 1 };
@@ -19,7 +23,7 @@ function memoryMsg(sessionId: string, entries: TeamMemoryItem[], repoFullName = 
   return { type: "relay_team_memory", sessionId, orgId: "org1", repoFullName, entries };
 }
 
-function setup(opts: { enabled?: boolean; connected?: boolean; sender?: boolean } = {}) {
+function setup(opts: { enabled?: boolean; connected?: boolean; sender?: boolean; tracker?: ContextTrackerStore } = {}) {
   const state = { enabled: opts.enabled ?? true, connected: opts.connected ?? true };
   const sessions = new Map<string, string>([
     ["s1", "/work/api"],
@@ -35,6 +39,7 @@ function setup(opts: { enabled?: boolean; connected?: boolean; sender?: boolean 
     getDetectedRepo: (id) => detected.get(id),
     now: () => 42,
     newRequestId: () => `req${++n}`,
+    ...(opts.tracker ? { tracker: opts.tracker } : {}),
   });
   if (opts.sender !== false) memory.setSender((msg) => sent.push(msg));
   return { memory, state, sessions, detected, sent };
@@ -227,7 +232,27 @@ describe("propose", () => {
       },
     ]);
     memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p9", error: null });
-    await expect(pending).resolves.toBe("p9");
+    // An older relay does not say the status: the agent hears both possibilities.
+    await expect(pending).resolves.toEqual({ proposalId: "p9", status: "unknown", message: PROPOSE_UNKNOWN_MESSAGE });
+  });
+
+  it("sends kind and visibility, and tells the agent when its note is live", async () => {
+    const { memory, sent } = setup();
+    const pending = memory.propose({ sessionId: "s1" }, { title: "T", body: "B", scope: "repo", kind: "gotcha", visibility: "team" });
+    expect(sent[0]).toMatchObject({ type: "cli_memory_propose", kind: "gotcha", visibility: "team" });
+    memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p1", error: null, status: "active" });
+    await expect(pending).resolves.toEqual({ proposalId: "p1", status: "active", message: PROPOSE_ACTIVE_MESSAGE });
+  });
+
+  it("tells the agent when its note waits for approval", async () => {
+    const { memory, sent } = setup();
+    const pending = memory.propose({ sessionId: "s1" }, { title: "T", body: "B", scope: "org" });
+    expect(sent[0]).not.toHaveProperty("kind");
+    expect(sent[0]).not.toHaveProperty("visibility");
+    memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p2", error: null, status: "pending" });
+    const outcome = await pending;
+    expect(outcome).toEqual({ proposalId: "p2", status: "pending", message: PROPOSE_PENDING_MESSAGE });
+    expect(outcome.message).toContain("approves");
   });
 
   it("does not mix up search and propose answers that share an id", async () => {
@@ -237,7 +262,7 @@ describe("propose", () => {
     // Both are "req1"/"req2" from the same counter here; a propose result never settles a search.
     memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "wrong", error: null });
     memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req2", proposalId: "p1", error: null });
-    await expect(propose).resolves.toBe("p1");
+    await expect(propose).resolves.toMatchObject({ proposalId: "p1" });
     memory.handleSearchResult({ type: "relay_memory_search_result", requestId: "req1", entries: [], error: null });
     await expect(search).resolves.toEqual([]);
   });
@@ -245,12 +270,12 @@ describe("propose", () => {
   it("fails with the relay's error, or when no id comes back", async () => {
     const { memory } = setup();
     const refused = memory.propose({ sessionId: "s1" }, { title: "T", body: "B", scope: "org" });
-    const a = expect(refused).rejects.toThrow("The memory proposal was not accepted: not allowed");
+    const a = expect(refused).rejects.toThrow("The note was not added: not allowed");
     memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: null, error: "not allowed" });
     await a;
 
     const empty = memory.propose({ sessionId: "s1" }, { title: "T", body: "B", scope: "org" });
-    const b = expect(empty).rejects.toThrow("no proposal id returned");
+    const b = expect(empty).rejects.toThrow("no id returned");
     memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req2", proposalId: null, error: null });
     await b;
   });
@@ -264,7 +289,7 @@ describe("propose", () => {
   it("fails after the timeout and says the proposal may have been recorded", async () => {
     const { memory } = setup();
     const pending = memory.propose({ sessionId: "s1" }, { title: "T", body: "B", scope: "repo" });
-    const outcome = expect(pending).rejects.toThrow(/did not confirm the memory proposal within 15 s; it may or may not have been recorded/);
+    const outcome = expect(pending).rejects.toThrow(/did not confirm the note within 15 s; it may or may not have been added/);
     await vi.advanceTimersByTimeAsync(MEMORY_REQUEST_TIMEOUT_MS);
     await outcome;
   });
@@ -354,5 +379,41 @@ describe("usage tracking", () => {
     memory.cite({ sessionId: "s2" }, ["b"], "why");
     memory.forgetAll();
     expect(memory.pendingUsage()).toBe(0);
+  });
+});
+
+describe("session context for the TUI (K5)", () => {
+  it("counts delivered notes as loaded, and searches and citations as used, live", async () => {
+    const tracker = createContextTracker(() => 42);
+    const { memory } = setup({ tracker });
+    memory.handleTeamMemory(memoryMsg("s1", [item("a", "Deploy with the workflow", "deploy"), item("b", "Style")]));
+    expect(contextCounts(tracker.getState().sessions.s1)).toEqual({ loaded: 2, used: 0 });
+
+    await memory.search({ sessionId: "s1" }, "deploy", 5);
+    expect(tracker.getState().sessions.s1?.used.a).toMatchObject({ how: "search" });
+
+    memory.cite({ sessionId: "s1" }, ["b", "never-seen"], "kept the style");
+    const view = tracker.getState().sessions.s1;
+    expect(view?.used.b).toEqual({ how: "cited", at: 42, why: "kept the style" });
+    expect(view?.used["never-seen"]).toBeUndefined();
+    expect(contextCounts(view)).toEqual({ loaded: 2, used: 2 });
+  });
+
+  it("forgets a closed session, and everything on logout", () => {
+    const tracker = createContextTracker();
+    const { memory } = setup({ tracker });
+    memory.handleTeamMemory(memoryMsg("s1", [item("a", "A")]));
+    memory.handleTeamMemory(memoryMsg("s2", [item("b", "B")]));
+    memory.sessionClosed("s1");
+    expect(tracker.getState().sessions.s1).toBeUndefined();
+    memory.forgetAll();
+    expect(tracker.getState().sessions).toEqual({});
+  });
+
+  it("does not track a delivery for a session that is gone", () => {
+    const tracker = createContextTracker();
+    const { memory } = setup({ tracker });
+    memory.handleTeamMemory(memoryMsg("ghost", [item("a", "A")]));
+    expect(tracker.getState().sessions.ghost).toBeUndefined();
   });
 });

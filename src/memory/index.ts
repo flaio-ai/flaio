@@ -13,6 +13,7 @@ import { settingsStore } from "../store/settings-store.js";
 import { registerMemoryToolHandlers } from "./memory-tools.js";
 import { createMemorySpawnExtender, forgetMemoryDelivery } from "./session-spawn.js";
 import { TeamMemory } from "./team-memory.js";
+import { contextTracker } from "./context-tracker.js";
 
 /** config `memory.enabled` (default true; a settings object from before the key existed counts as on). */
 export function isTeamMemoryEnabled(): boolean {
@@ -28,6 +29,7 @@ export const teamMemory = new TeamMemory({
   isRelayConnected,
   getSessionCwd: (sessionId) => appStore.getState().sessions.find((s) => s.id === sessionId)?.cwd,
   getDetectedRepo: (sessionId) => getSessionOrgSettings(sessionId)?.repoFullName,
+  tracker: contextTracker,
 });
 
 let stop: (() => void) | null = null;
@@ -46,7 +48,7 @@ export function initTeamMemory(): () => void {
     isEnabled: isTeamMemoryEnabled,
   });
   setSessionSpawnExtender(
-    createMemorySpawnExtender({ store: teamMemory.store, isEnabled: isTeamMemoryEnabled, isRelayConnected }),
+    createMemorySpawnExtender({ store: teamMemory.store, isEnabled: isTeamMemoryEnabled, isRelayConnected, tracker: contextTracker }),
   );
 
   const unsubSessions = appStore.subscribe((state, prev) => {
@@ -86,3 +88,4 @@ export { TeamMemory, MEMORY_REQUEST_TIMEOUT_MS } from "./team-memory.js";
 export { TeamMemoryStore, searchEntries } from "./memory-store.js";
 export { buildMemoryPrompt } from "./memory-prompt.js";
 export { getMemoryDelivery, type MemoryDelivery } from "./session-spawn.js";
+export { contextTracker, contextCounts, type SessionContextView, type ContextNote } from "./context-tracker.js";
