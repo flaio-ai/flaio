@@ -43,15 +43,55 @@ const waiting = waitingSessions.length;
 - One function does one thing and its name says what. Split a function that mixes steps, takes a flag that switches it between two behaviours, or is long enough that its parts want names. Split it; don't add comments between the parts.
 - Files stay small and single-purpose. Caps: an Ink component file about 200 lines, any other module about 300 lines. Past the cap, split by responsibility. Existing large files (`src/app.tsx` and others) are debt: don't grow them, extract what you touch.
 
+### Async: prefer `.then()` / `.catch()` (a preference, not a lint rule)
+- For one async call, prefer a `.then()` / `.catch()` chain to `try { await … } catch`.
+- Never start a promise inside another promise's `.then()` and chain on it there (promise hell). Return the next promise so the chain stays flat, or, when calls depend on each other, use plain `async` / `await` in sequence with one `.catch()` where the function is called.
+- `await` without try/catch is fine when the caller handles the rejection with `.catch()`.
+- Synchronous APIs that throw (`JSON.parse`, `new URL`): wrap them once in a small named helper (`parseJson`, `toUrl`) that returns a result or `null`, and keep the try/catch inside it.
+
+```ts
+// preferred for a single call
+return createProduct(input)
+  .then((res) => {
+    notices.info("Created");
+    return res;
+  })
+  .catch((err: Error) => {
+    notices.error(`Couldn't create the product: ${err.message}`);
+    return null;
+  });
+
+// wrong: promise hell
+loadProduct(id).then((product) =>
+  loadRepos(product.repoIds).then((repos) =>
+    saveLinks(product, repos).then(() => notices.info("Linked")),
+  ),
+);
+
+// right: dependent calls read top to bottom; the caller adds one .catch()
+const linkProductRepos = async (id: string): Promise<void> => {
+  const product = await loadProduct(id);
+  const repos = await loadRepos(product.repoIds);
+  await saveLinks(product, repos);
+};
+```
+
 ### Names carry the meaning
 Names make the code readable without explanatory comments. Lint and type-check directives are fine.
 
 ### Types and errors
 - Strict types; no `any` and no loose assertions unless a third-party library forces it.
-- Every async operation, file read, socket and child process has explicit error handling. A failing hook, connector or relay call must never crash the TUI or slow the agent.
+- Every async operation, file read, socket and child process has explicit error handling (`.catch()` on the promise, an `error` listener on the stream or socket). A failing hook, connector or relay call must never crash the TUI or slow the agent.
 - No `TODO` placeholders or "rest of the code" stubs.
 
-## 3. Ink components only render
+## 3. Lint enforces these rules
+
+- `npm run lint` fails on new violations of the rules above: `let`, loops, mutation, reassigned parameters, file caps, and in components: async code, fetch, timers, direct store access, and file system, process or network modules.
+- Violations that already existed when the rules arrived are listed in `eslint-suppressions.json`. Never add to that file by hand and never run `--suppress-all` again. When you clean up old code, run `npm run lint:prune` so the file shrinks.
+- If a file you touch already has suppressed violations of a rule and you add one more, lint reports all of them. Fix the file rather than working around it.
+- An inline `eslint-disable-next-line` needs a reason after `--` and is only for code at the edge that must hold state (a PTY or screen buffer, an in-memory registry).
+
+## 4. Ink components only render
 
 - A component reads props and store values, renders, and calls store actions. Nothing else.
 - No file system, network, socket, child-process, timer or relay calls in a component or a component-level hook. Put them in a store action or a service, and have the component call that action.
@@ -59,32 +99,32 @@ Names make the code readable without explanatory comments. Lint and type-check d
 - Allowed: local `useState` for transient UI state, and terminal-only effects (input handling, measuring size).
 - One component, one job. Split when it has more than one responsibility, renders several distinct sections, repeats a block, or passes about 200 lines.
 
-## 4. State access
+## 5. State access
 
 - Components read stores only through custom hooks in their own files under `src/ui/hooks/` (`use-team.ts`, `use-session-context.ts`, …), built on `useSyncExternalStore` with a selector. No `useSyncExternalStore`, `store.getState()` or `store.subscribe()` directly in a component.
 - Store selectors are named after the value they return, with no `select` prefix.
 - Store actions are the only writers of store state.
 
-## 5. Before you write code
+## 6. Before you write code
 
 1. **Impact:** list the files, relay messages, hook payloads and config files the change touches, and their other callers.
 2. **Failure states:** name at least two (relay down, daemon not running, hook timeout, malformed payload) and how each is caught, logged and shown.
 3. **Tests:** plan unit and integration tests and the mocks they need. Anything that writes user config (`~/.claude/settings.json`, `~/.claude.json`, `~/.config/flaio/`) is tested against a temp HOME only.
 
-## 6. Done means
+## 7. Done means
 
 - Tests cover the change: the success path and the failure states. A test that would also pass on the old code does not test the change.
 - `npm run lint`, `npm run type-check` and `npm test` pass, and a changeset is added for user-facing changes.
-- The diff follows section 2. Before opening a PR, check your own diff for `let`, loops, mutation, oversized files and logic in components.
+- The diff follows section 2 and `npm run lint` has no errors. Before opening a PR, check your own diff for `let`, loops, mutation, oversized files and logic in components.
 
-## 7. Commands
+## 8. Commands
 
 ```bash
 npm run dev          # tsx src/cli.tsx; dev:local points at a localhost relay
 npm run build | test | lint | type-check
 ```
 
-## 8. Don't
+## 9. Don't
 
 - Don't modify a real user's `~/.claude/settings.json` or `~/.claude.json` from tests or scripts. Only the user runs `flaio setup --global`.
 - Be careful with long-running PTY and buffer code: it has a memory-pressure history (`--max-old-space-size`, `dev:debug-gc`, `dev:debug-heap`).
