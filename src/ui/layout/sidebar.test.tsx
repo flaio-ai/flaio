@@ -5,7 +5,8 @@ import { render } from "ink";
 import { orchestratorStore } from "../../orchestrator/orchestrator-store.js";
 import type { SessionState } from "../../store/app-store.js";
 import { stripAnsi } from "../../strip-ansi.js";
-import { Sidebar, planLineFor } from "./sidebar.js";
+import { Sidebar } from "./sidebar.js";
+import { planLineFor } from "../session-plan.js";
 import type { OrchestratorPlan } from "../../contracts/live-sessions.js";
 
 /** A stdout Ink can render into; keeps the last frame. */

@@ -4,9 +4,9 @@ import { SessionOverviewRow } from "../components/session-overview-row.js";
 import { OrchestratorFeed } from "../components/orchestrator-feed.js";
 import { StandaloneAgents } from "../components/standalone-agents.js";
 import { orderSessionRows } from "../session-rows.js";
-import { closedSteps, planSummaryShort, stepForSession, stepLine, STEP_COLORS, STEP_GLYPHS } from "../plan-view.js";
+import { STEP_COLORS, STEP_GLYPHS } from "../plan-view.js";
+import { closedStepsAfterRow, planLineFor, type SessionPlan } from "../session-plan.js";
 import { truncateToWidth } from "../../terminal/span-ansi.js";
-import type { OrchestratorPlan } from "../../contracts/live-sessions.js";
 import type { SessionState } from "../../store/app-store.js";
 import type { DetectedAgent } from "../../agents/agent-detector.js";
 
@@ -16,22 +16,7 @@ interface SidebarProps {
   width: number;
   detectedAgents: DetectedAgent[];
   /** The orchestrator's plan (◎ progress, ↳ steps, closed steps under it). */
-  plan?: { sessionId: string; plan: OrchestratorPlan } | null;
-}
-
-/** Second line of a row from the plan, or null to keep `agent · activity`. */
-export function planLineFor(
-  sessionId: string,
-  role: string,
-  plan: { sessionId: string; plan: OrchestratorPlan } | null | undefined,
-): string | null {
-  if (!plan || plan.plan.steps.length === 0) return null;
-  if (role === "orchestrator" && sessionId === plan.sessionId) return planSummaryShort(plan.plan);
-  if (role === "child") {
-    const step = stepForSession(plan.plan, sessionId);
-    return step ? stepLine(step) : null;
-  }
-  return null;
+  plan?: SessionPlan | null;
 }
 
 export function Sidebar({
@@ -66,10 +51,8 @@ export function Sidebar({
         </Box>
       ) : (
         rows.map(({ session, index, role }, i) => {
-          const next = rows[i + 1];
           // Steps whose session closed stay in the tree, after the last ↳ row.
-          const endsTree = plan && (role === "orchestrator" || role === "child") && (!next || next.role !== "child");
-          const closed = endsTree ? closedSteps(plan.plan) : [];
+          const closed = closedStepsAfterRow(rows, i, plan);
           return (
             <React.Fragment key={session.id}>
               <SessionOverviewRow
