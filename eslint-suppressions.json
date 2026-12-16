@@ -237,22 +237,6 @@
       "count": 1
     }
   },
-  "src/contracts/live-sessions.ts": {
-    "functional/immutable-data": {
-      "count": 15
-    },
-    "functional/no-loop-statements": {
-      "count": 5
-    }
-  },
-  "src/contracts/supervisor.ts": {
-    "functional/immutable-data": {
-      "count": 4
-    },
-    "functional/no-loop-statements": {
-      "count": 2
-    }
-  },
   "src/daemon/daemon.ts": {
     "functional/no-let": {
       "count": 2
@@ -382,13 +366,13 @@
   },
   "src/handoff/note-format.ts": {
     "functional/immutable-data": {
-      "count": 5
+      "count": 3
     },
     "functional/no-let": {
-      "count": 6
+      "count": 2
     },
     "functional/no-loop-statements": {
-      "count": 3
+      "count": 1
     }
   },
   "src/handoff/runtime.ts": {
@@ -466,7 +450,7 @@
   },
   "src/mcp/server.ts": {
     "functional/immutable-data": {
-      "count": 8
+      "count": 5
     },
     "functional/no-let": {
       "count": 1
@@ -499,28 +483,9 @@
       "count": 3
     }
   },
-  "src/memory/context-tracker.ts": {
-    "functional/immutable-data": {
-      "count": 5
-    },
-    "functional/no-loop-statements": {
-      "count": 2
-    }
-  },
   "src/memory/index.ts": {
     "functional/no-let": {
       "count": 2
-    },
-    "functional/no-loop-statements": {
-      "count": 1
-    }
-  },
-  "src/memory/memory-prompt.ts": {
-    "functional/immutable-data": {
-      "count": 1
-    },
-    "functional/no-let": {
-      "count": 3
     },
     "functional/no-loop-statements": {
       "count": 1
@@ -537,14 +502,6 @@
       "count": 2
     }
   },
-  "src/memory/memory-tools.ts": {
-    "functional/immutable-data": {
-      "count": 5
-    },
-    "functional/no-loop-statements": {
-      "count": 1
-    }
-  },
   "src/memory/pending-requests.ts": {
     "functional/immutable-data": {
       "count": 3
@@ -556,28 +513,6 @@
   "src/memory/session-spawn.ts": {
     "functional/immutable-data": {
       "count": 14
-    }
-  },
-  "src/memory/team-memory.ts": {
-    "functional/immutable-data": {
-      "count": 6
-    },
-    "functional/no-let": {
-      "count": 1
-    },
-    "functional/no-loop-statements": {
-      "count": 3
-    }
-  },
-  "src/memory/usage-reporter.ts": {
-    "functional/immutable-data": {
-      "count": 7
-    },
-    "functional/no-let": {
-      "count": 3
-    },
-    "functional/no-loop-statements": {
-      "count": 4
     }
   },
   "src/node-env.ts": {
@@ -626,14 +561,6 @@
   "src/orchestrator/paths.ts": {
     "functional/no-loop-statements": {
       "count": 1
-    }
-  },
-  "src/orchestrator/plan.ts": {
-    "functional/immutable-data": {
-      "count": 8
-    },
-    "functional/no-loop-statements": {
-      "count": 4
     }
   },
   "src/orchestrator/prompt.ts": {
@@ -1079,33 +1006,6 @@
   },
   "src/store/notice-store.ts": {
     "functional/no-let": {
-      "count": 1
-    }
-  },
-  "src/summaries/git-facts.ts": {
-    "functional/immutable-data": {
-      "count": 7
-    }
-  },
-  "src/summaries/summary-format.ts": {
-    "functional/immutable-data": {
-      "count": 1
-    },
-    "functional/no-let": {
-      "count": 1
-    },
-    "functional/no-loop-statements": {
-      "count": 1
-    }
-  },
-  "src/summaries/transcript-summary.ts": {
-    "functional/immutable-data": {
-      "count": 3
-    },
-    "functional/no-let": {
-      "count": 7
-    },
-    "functional/no-loop-statements": {
       "count": 1
     }
   },
