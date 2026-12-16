@@ -57,6 +57,19 @@ function NoteRow({ note, use, width }: { note: ContextNote; use: ContextUse | un
   );
 }
 
+/** The leading notes that fit in `rows` rows (a cited note with a reason takes two). */
+function fitRows(notes: readonly ContextNote[], rows: number, reasonOf: (note: ContextNote) => string | null): ContextNote[] {
+  const shown: ContextNote[] = [];
+  let left = rows;
+  for (const note of notes) {
+    const need = reasonOf(note) ? 2 : 1;
+    if (need > left) break;
+    left -= need;
+    shown.push(note);
+  }
+  return shown;
+}
+
 interface ContextPanelProps {
   view: SessionContextView | undefined;
   sessionName: string;
@@ -76,20 +89,11 @@ export function ContextPanel({ view, sessionName, width, maxRows, onClose }: Con
   const found = sortLayered(view?.found ?? []);
   const { loaded: nLoaded, used: nUsed } = contextCounts(view);
   // Header, blank, two section titles, blank, footer: what is left is for notes.
-  let room = Math.max(1, maxRows - 10);
-  // A cited note with a reason takes two rows.
-  const fit = (notes: ContextNote[]): ContextNote[] => {
-    const shown: ContextNote[] = [];
-    for (const note of notes) {
-      const rows = contextReasonText(view?.used[note.id], inner) ? 2 : 1;
-      if (rows > room) break;
-      room -= rows;
-      shown.push(note);
-    }
-    return shown;
-  };
-  const shownLoaded = fit(loaded);
-  const shownFound = fit(found);
+  const room = Math.max(1, maxRows - 10);
+  const reasonOf = (note: ContextNote) => contextReasonText(view?.used[note.id], inner);
+  const shownLoaded = fitRows(loaded, room, reasonOf);
+  const usedRows = shownLoaded.reduce((n, note) => n + (reasonOf(note) ? 2 : 1), 0);
+  const shownFound = fitRows(found, room - usedRows, reasonOf);
   const hidden = loaded.length + found.length - shownLoaded.length - shownFound.length;
 
   return (
