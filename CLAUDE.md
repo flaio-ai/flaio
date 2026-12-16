@@ -11,6 +11,8 @@ These rules are binding for all code you write or change here, and reviewers che
 
 ## 2. Coding standards (all code)
 
+**These rules shape how code is written, never what gets built.** If a rule seems to force dropping or weakening a feature, the rule is wrong for that case: keep the feature, write it as close to the rules as you can, and say so in the PR (and to the owner) so the rule can be fixed. Never remove behaviour to satisfy a rule or a lint check.
+
 Tests and test fixtures are exempt from the immutability and functional-style rules, not from the others.
 
 ### Immutable only
