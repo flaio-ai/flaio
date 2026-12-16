@@ -50,6 +50,32 @@ describe("buildLiveGroups", () => {
   });
 });
 
+describe("buildLiveGroups boundaries", () => {
+  it("returns only an empty You group with no sessions anywhere", () => {
+    const groups = buildLiveGroups({ local: [], localAttention: {}, localPlan: null, team: [], myUid: null });
+    expect(groups).toEqual([{ key: "you", name: "You", you: true, rows: [] }]);
+  });
+
+  it("groups owners without a uid by name and keeps orphaned children as plain rows", () => {
+    const groups = buildLiveGroups({
+      local: [],
+      localAttention: {},
+      localPlan: null,
+      team: [
+        teamSession("a", { ownerUid: null, ownerName: "Kim" }),
+        teamSession("b", { ownerUid: null, ownerName: "Kim", parentSessionId: "gone" }),
+        teamSession("c", { ownerUid: null, ownerName: "Al" }),
+      ],
+      myUid: null,
+    });
+    expect(groups.map((g) => `${g.key}:${g.rows.map((r) => `${r.role}:${r.sessionId}`).join(",")}`)).toEqual([
+      "you:",
+      "unknown:Al:plain:c",
+      "unknown:Kim:plain:a,plain:b",
+    ]);
+  });
+});
+
 describe("buildTeamView", () => {
   it("lists needs, who answered, and live rows with the plan, and tracks the selection", () => {
     const team = [teamSession("t1", { attention: [attention("q", { text: "Ship now?", options: ["Yes", "No"], createdAt: 0 })] })];
@@ -90,6 +116,24 @@ describe("buildTeamView", () => {
     const needs = buildNeedsYou({ local: [], team, myUid: null });
     const failed = buildTeamView({ needs, answered: [], pending: { [must(needs[0]).key]: { state: "failed", error: "the owner's CLI is offline" } }, groups: [], selected: 5, width: 80, now: 0 });
     expect(failed.lines.map((l) => stripAnsi(l.text)).join("\n")).toContain("the owner's CLI is offline");
+  });
+
+  it("keeps the first line in view when the selection is out of range", () => {
+    const model = buildTeamView({ needs: [], answered: [], pending: {}, groups: [], selected: 7, width: 40, now: 0 });
+    expect(model.selectedLine).toBe(0);
+    expect(model.selectables).toEqual([]);
+    expect(model.lines.every((l) => l.select === undefined)).toBe(true);
+  });
+
+  it("numbers session rows after the needs and skips empty teammates", () => {
+    const team = [teamSession("t1", { attention: [attention("q")] }), teamSession("t2", { ownerUid: "u-zed", ownerName: "Zed" })];
+    const needs = buildNeedsYou({ local: [], team, myUid: null });
+    const groups = [...buildLiveGroups({ local: [], localAttention: {}, localPlan: null, team, myUid: null }), { key: "nobody", name: "Nobody", you: false, rows: [] }];
+    const model = buildTeamView({ needs, answered: [], pending: {}, groups, selected: 2, width: 80, now: 0 });
+    const text = model.lines.map((l) => stripAnsi(l.text));
+    expect(model.lines.map((l) => l.select).filter((i) => i !== undefined)).toEqual([0, 1, 2]);
+    expect(stripAnsi(must(model.lines[model.selectedLine]).text)).toContain("›");
+    expect(text.join("\n")).not.toContain("Nobody");
   });
 
   it("windows long lists around the selection", () => {
