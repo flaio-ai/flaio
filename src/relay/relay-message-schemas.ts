@@ -1,8 +1,13 @@
 import { z } from "zod";
-import { KNOWLEDGE_KINDS, KNOWLEDGE_VISIBILITIES, PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LAYERS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
-import { RelayAnswerAttentionSchema, RelaySessionRegisterRefusedSchema } from "./relay-message-schemas-live.js";
+import { PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
+import {
+  RelayAnswerAttentionSchema,
+  RelayMemoryProposeResultSchema,
+  RelaySessionRegisterRefusedSchema,
+  TeamMemoryItemSchema,
+} from "./relay-message-schemas-live.js";
 
-export { AttentionAnswerSchema } from "./relay-message-schemas-live.js";
+export { AttentionAnswerSchema, TeamMemoryItemSchema } from "./relay-message-schemas-live.js";
 
 // ---------------------------------------------------------------------------
 // Zod schemas for runtime validation of Relay → CLI messages.
@@ -382,17 +387,6 @@ const RelayPlatformEventSchema = z.object({
   event: PlatformEventSchema,
 });
 
-export const TeamMemoryItemSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().max(TEAM_MEMORY_LIMITS.title),
-  body: z.string().max(TEAM_MEMORY_LIMITS.body),
-  scope: z.enum(["repo", "team", "org"]),
-  updatedAt: z.number(),
-  kind: z.enum(KNOWLEDGE_KINDS).optional(),
-  layer: z.enum(TEAM_MEMORY_LAYERS).optional(),
-  visibility: z.enum(KNOWLEDGE_VISIBILITIES).optional(),
-});
-
 const RelayTeamMemorySchema = z.object({
   type: z.literal("relay_team_memory"),
   sessionId: z.string(),
@@ -406,14 +400,6 @@ const RelayMemorySearchResultSchema = z.object({
   requestId: z.string(),
   entries: z.array(TeamMemoryItemSchema).max(TEAM_MEMORY_LIMITS.searchMax),
   error: z.string().nullable(),
-});
-
-const RelayMemoryProposeResultSchema = z.object({
-  type: z.literal("relay_memory_propose_result"),
-  requestId: z.string(),
-  proposalId: z.string().nullable(),
-  error: z.string().nullable(),
-  status: z.enum(["active", "pending"]).nullable().optional(),
 });
 
 export const RelayToCliMsgSchema = z.discriminatedUnion("type", [

@@ -34,116 +34,23 @@
 // Sessions still open when Flaio quits are summarised by
 // flushSessionSummaries() (called from RelayClient.stop on a clean shutdown).
 //
-// Round 3 (K3), summary text: when relay_repo_detected said the org turned
-// session summaries on, a session that is worth it (isSummaryWorthy: not
-// handed off, at least five minutes or a commit) gets a five-line text
-// written by its own agent from its local transcript (src/summaries), with a
-// timeout and a git-facts fallback. The message then leaves once the text is
-// ready instead of right away. Sessions flushed at shutdown get no text (no
-// time to ask). The transcript itself never leaves the machine.
+// Round 3 (K3), the agent-written summary text: see summary-text-queue.ts.
 // ---------------------------------------------------------------------------
 
-import path from "node:path";
-import type { SessionOutcome, SessionSummary } from "../contracts/supervisor.js";
-import type { AgentSessionInfo } from "../agents/agent-session.js";
-import { appStore, getSessionInstance, type AppState, type SessionState } from "../store/app-store.js";
+import type { SessionOutcome } from "../contracts/supervisor.js";
+import { appStore, type AppState, type SessionState } from "../store/app-store.js";
 import { settingsStore } from "../store/settings-store.js";
 import { makeDebugLog } from "../connectors/debug.js";
 import type { CliSessionSummaryMsg } from "./relay-protocol.js";
 import { relayStore, type RelayState } from "./relay-store.js";
 import { ticketTracker } from "./ticket-tracker.js";
-import {
-  countCommitsSince,
-  summarizeFromTranscript,
-  type SummaryTextResult,
-  type TranscriptSummaryInput,
-} from "../summaries/index.js";
-import { addSummaryText } from "./session-summary-text.js";
+import { buildSessionSummary } from "./session-summary-build.js";
+import { createSummaryTextQueue, type SummaryTextOverrides, type SummaryTextQueue } from "./summary-text-queue.js";
 import { mapWith, mapWithout } from "./readonly-map.js";
 
 const debugLog = makeDebugLog("relay");
 
-/** The fields of an ended session a summary is built from (a SessionState of the app store). */
-export type EndedSession = Pick<
-  SessionState,
-  | "id"
-  | "reportId"
-  | "driverName"
-  | "cwd"
-  | "modelId"
-  | "totalCostUsd"
-  | "totalLinesAdded"
-  | "totalLinesRemoved"
-  | "exitCode"
-  | "exitSignal"
-  | "startedBy"
-  | "startedAt"
->;
-
-/** What the store state of a session does not know. */
-export interface SessionSummaryFacts {
-  /** "owner/name" from repo detection; null when the repository was not detected. */
-  repoFullName: string | null;
-  ticketId?: string;
-  /** epoch ms; used when the session state has no start time. */
-  startedAt?: number;
-  /** epoch ms */
-  endedAt: number;
-  /** Outcome set by whoever ended the session (markSessionOutcome); otherwise derived from the exit. */
-  outcome?: SessionOutcome;
-}
-
-/**
- * How the session ended, from what the store recorded.
- *
- * The app store records an exit code only when the agent process exited by
- * itself. A session closed through closeSession() (the user closed the tab,
- * the web app or a job runner closed it) is killed without an exit event, so
- * it has neither a code nor a signal: `stopped`.
- */
-export function deriveExit(session: Pick<SessionState, "exitCode" | "exitSignal">): {
-  exitCode: number | null;
-  outcome: SessionOutcome;
-} {
-  if (session.exitSignal) return { exitCode: null, outcome: "failed" };
-  if (session.exitCode === undefined) return { exitCode: null, outcome: "stopped" };
-  return { exitCode: session.exitCode, outcome: session.exitCode === 0 ? "completed" : "failed" };
-}
-
-function finiteOrUndefined(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-/** Build the summary of an ended session. Pure: no stores, no clock. */
-export function buildSessionSummary(session: EndedSession, facts: SessionSummaryFacts): SessionSummary {
-  const exit = deriveExit(session);
-  const endedAt = facts.endedAt;
-  const startedAt = Math.min(session.startedAt ?? facts.startedAt ?? endedAt, endedAt);
-  const costUsd = finiteOrUndefined(session.totalCostUsd);
-  const linesAdded = finiteOrUndefined(session.totalLinesAdded);
-  const linesRemoved = finiteOrUndefined(session.totalLinesRemoved);
-
-  return {
-    // Globally unique (see the header). A state without one only exists in
-    // tests: the app store gives every session a reportId.
-    sessionId: session.reportId ?? session.id,
-    driver: session.driverName,
-    model: session.modelId ?? null,
-    repoFullName: facts.repoFullName,
-    // Last segment only: the full path can name the user and their directories.
-    cwdBasename: path.basename(session.cwd),
-    startedAt,
-    endedAt,
-    durationMs: endedAt - startedAt,
-    ...(costUsd !== undefined ? { costUsd } : {}),
-    ...(linesAdded !== undefined ? { linesAdded } : {}),
-    ...(linesRemoved !== undefined ? { linesRemoved } : {}),
-    ...(facts.ticketId ? { ticketId: facts.ticketId } : {}),
-    exitCode: exit.exitCode,
-    outcome: facts.outcome ?? exit.outcome,
-    startedBy: session.startedBy ?? "user",
-  };
-}
+export { buildSessionSummary, deriveExit, type EndedSession, type SessionSummaryFacts } from "./session-summary-build.js";
 
 // ---- Outcomes set by whoever ends a session --------------------------------
 
@@ -165,7 +72,7 @@ export function markSessionOutcome(sessionId: string, outcome: SessionOutcome | 
 
 type Subscribe<S> = (listener: (state: S, prevState: S) => void) => () => void;
 
-export interface SessionSummaryReporterDeps {
+export interface SessionSummaryReporterDeps extends SummaryTextOverrides {
   send: (msg: CliSessionSummaryMsg) => void;
   /** Defaults: the app store, the relay store, the settings and the ticket tracker of this process. */
   sessions?: { getState: () => Pick<AppState, "sessions">; subscribe: Subscribe<Pick<AppState, "sessions">> };
@@ -176,12 +83,6 @@ export interface SessionSummaryReporterDeps {
   isEnabled?: () => boolean;
   getTicketForSession?: (sessionId: string) => string | undefined;
   now?: () => number;
-  /** Agent CLI session id and transcript of a live session (default: the AgentSession instance). */
-  getAgentInfo?: (sessionId: string) => AgentSessionInfo | undefined;
-  /** K3: the agent's summary text (default: summarizeFromTranscript). */
-  summarize?: (input: TranscriptSummaryInput) => Promise<SummaryTextResult>;
-  /** K3: commits made in `cwd` since `sinceMs` (default: git log). */
-  countCommits?: (cwd: string, sinceMs: number) => Promise<number>;
 }
 
 export type SummarySkipReason = "disabled" | "relay_disconnected" | "no_org_repo";
@@ -193,18 +94,11 @@ export class SessionSummaryReporter {
   private readonly isEnabled: () => boolean;
   private readonly getTicketForSession: (sessionId: string) => string | undefined;
   private readonly now: () => number;
-  private readonly getAgentInfo: (sessionId: string) => AgentSessionInfo | undefined;
-  private readonly summarize: (input: TranscriptSummaryInput) => Promise<SummaryTextResult>;
-  private readonly countCommits: (cwd: string, sinceMs: number) => Promise<number>;
+  private readonly text: SummaryTextQueue;
 
   // Per-session registries: each is replaced, never changed in place.
   /** sessionId -> "owner/name", for sessions whose repository belongs to an organisation. */
   private repos: ReadonlyMap<string, string> = new Map();
-  /** Sessions whose org turned session summaries on (K3 text). */
-  private textEnabled: ReadonlySet<string> = new Set();
-  private agentInfo: ReadonlyMap<string, AgentSessionInfo> = new Map();
-  /** Summaries waiting for their text (tests await them through whenIdle). */
-  private pending: ReadonlySet<Promise<void>> = new Set();
   private tickets: ReadonlyMap<string, string> = new Map();
   private firstSeen: ReadonlyMap<string, number> = new Map();
   /** Sessions summarised while still open (flushOpenSessions): not reported again when they close. */
@@ -218,9 +112,11 @@ export class SessionSummaryReporter {
     this.isEnabled = deps.isEnabled ?? (() => settingsStore.getState().config.relay.sendSessionSummaries !== false);
     this.getTicketForSession = deps.getTicketForSession ?? ((id) => ticketTracker.getTicketForSession(id));
     this.now = deps.now ?? Date.now;
-    this.getAgentInfo = deps.getAgentInfo ?? ((id) => getSessionInstance(id)?.agentInfo);
-    this.summarize = deps.summarize ?? ((input) => summarizeFromTranscript(input));
-    this.countCommits = deps.countCommits ?? countCommitsSince;
+    this.text = createSummaryTextQueue(deps, {
+      isConnected: () => this.relay.getState().connectionStatus === "connected",
+      send: (msg) => this.send(msg),
+      log: debugLog,
+    });
   }
 
   setSend(send: SessionSummaryReporterDeps["send"]): void {
@@ -284,17 +180,13 @@ export class SessionSummaryReporter {
   private noteRepos(detected: RelayState["sessionOrgSettings"]): void {
     // Entries are only added here: connector-store clears the relay store's
     // copy when the session goes away, before sessionEnded() runs.
-    const entries = [...detected];
-    this.repos = new Map([...this.repos, ...entries.map(([sessionId, org]): [string, string] => [sessionId, org.repoFullName])]);
-    const withText = entries.filter(([, org]) => org.sessionSummariesEnabled === true).map(([sessionId]) => sessionId);
-    this.textEnabled = new Set([...this.textEnabled, ...withText]);
+    this.repos = new Map([...this.repos, ...[...detected].map(([sessionId, org]): [string, string] => [sessionId, org.repoFullName])]);
+    this.text.noteOrgs(detected);
   }
 
   /** Resolves when every summary waiting for its text has been sent or dropped. */
-  async whenIdle(): Promise<void> {
-    if (this.pending.size === 0) return;
-    await Promise.all([...this.pending]);
-    return this.whenIdle();
+  whenIdle(): Promise<void> {
+    return this.text.whenIdle();
   }
 
   private noteLiveSessions(sessions: readonly SessionState[]): void {
@@ -306,18 +198,7 @@ export class SessionSummaryReporter {
     // A job runner clears the ticket mapping before it closes the session.
     const ticketId = this.tickets.has(id) ? undefined : this.getTicketForSession(id);
     if (ticketId) this.tickets = mapWith(this.tickets, id, ticketId);
-    // The AgentSession instance is gone once the session ended: keep its agent identity.
-    const info = this.liveAgentInfo(id);
-    if (info?.transcriptPath) this.agentInfo = mapWith(this.agentInfo, id, { ...info });
-  }
-
-  /** The agent identity of a live session; undefined without an instance (tests, or a session being torn down). */
-  private liveAgentInfo(id: string): AgentSessionInfo | undefined {
-    try {
-      return this.getAgentInfo(id);
-    } catch {
-      return undefined;
-    }
+    this.text.noteLive(id);
   }
 
   /** Drop everything kept about a session (it ended, or was summarised). */
@@ -326,15 +207,12 @@ export class SessionSummaryReporter {
     this.tickets = mapWithout(this.tickets, id);
     this.firstSeen = mapWithout(this.firstSeen, id);
     markedOutcomes.delete(id);
-    this.textEnabled = new Set([...this.textEnabled].filter((sessionId) => sessionId !== id));
-    this.agentInfo = mapWithout(this.agentInfo, id);
   }
 
   /** Send the summary of an ended session. True when it was handed to `send`. */
   private sessionEnded(session: SessionState, opts: { allowText: boolean } = { allowText: true }): boolean {
     const id = session.id;
-    const wantsText = opts.allowText && this.textEnabled.has(id);
-    const agentInfo = this.agentInfo.get(id);
+    const text = this.text.take(id);
     const skip = this.skipReason(id);
     const repoFullName = this.repos.get(id) ?? null;
     const ticketId = this.tickets.get(id) ?? this.getTicketForSession(id);
@@ -348,48 +226,15 @@ export class SessionSummaryReporter {
     }
     try {
       const summary = buildSessionSummary(session, { repoFullName, ticketId, startedAt, endedAt: this.now(), outcome });
-      if (!wantsText || summary.outcome === "handed_off") {
+      if (!opts.allowText || !text.wantsText || summary.outcome === "handed_off") {
         this.send({ type: "cli_session_summary", summary });
         return true;
       }
-      this.track(this.sendWithText(session, summary, agentInfo));
+      this.text.enqueue(session, summary, text.agentInfo);
       return true;
     } catch (err) {
       debugLog(`relay: session summary for ${id} failed: ${err instanceof Error ? err.message : String(err)}`);
       return false;
-    }
-  }
-
-  /** Keep a summary waiting for its text in `pending` until it settles. */
-  private track(task: Promise<void>): void {
-    const settled = task.finally(() => {
-      this.pending = new Set([...this.pending].filter((p) => p !== settled));
-    });
-    this.pending = new Set([...this.pending, settled]);
-  }
-
-  /**
-   * K3: ask for the summary text when the session is worth it, then send.
-   * Never rejects: any failure sends the summary without text.
-   */
-  private async sendWithText(session: SessionState, summary: SessionSummary, agentInfo: AgentSessionInfo | undefined): Promise<void> {
-    const withText = await addSummaryText(session, summary, agentInfo, {
-      summarize: this.summarize,
-      countCommits: this.countCommits,
-      log: debugLog,
-    }).catch((err: unknown) => {
-      debugLog(`relay: summary text for ${session.id} failed: ${err instanceof Error ? err.message : String(err)}`);
-      return summary;
-    });
-    // Nothing is queued: the relay may have gone away while the agent wrote.
-    if (this.relay.getState().connectionStatus !== "connected") {
-      debugLog(`relay: no session summary for ${session.id} (relay_disconnected after summarising)`);
-      return;
-    }
-    try {
-      this.send({ type: "cli_session_summary", summary: withText });
-    } catch (err) {
-      debugLog(`relay: session summary for ${session.id} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 }

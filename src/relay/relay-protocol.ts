@@ -8,54 +8,10 @@ import type {
   TicketAgentSession,
   TicketEvent,
 } from "../contracts/agent-loop.js";
-import type {
-  KnowledgeKind,
-  KnowledgeVisibility,
-  PlatformEvent,
-  SessionSummary,
-  TeamMemoryItem,
-  TeamMemoryScope,
-} from "../contracts/supervisor.js";
-import type {
-  ObservedSessionInfo,
-  OrchestratorPlan,
-  SessionAttention,
-} from "../contracts/live-sessions.js";
+import type { PlatformEvent, SessionSummary, TeamMemoryItem } from "../contracts/supervisor.js";
 import type { SessionLineage } from "../contracts/session-lineage.js";
-import type {
-  CliSessionAttentionMsg,
-  CliOrchestratorPlanMsg,
-  CliObservedTranscriptMsg,
-  CliMemoryUsageMsg,
-  WebSubscribeWorkspaceMsg,
-  WebUnsubscribeWorkspaceMsg,
-  WebAnswerAttentionMsg,
-  WebWatchSessionReadonlyMsg,
-  RelayAnswerAttentionMsg,
-  RelaySessionRegisterRefusedMsg,
-  RelayWorkspaceSessionsMsg,
-  RelayWorkspaceSessionUpdateMsg,
-  RelayAnswerAttentionResultMsg,
-  RelaySessionTranscriptMsg,
-} from "./relay-protocol-live.js";
-
-// Round 3 live work messages live in relay-protocol-live.ts.
-export type {
-  CliSessionAttentionMsg,
-  CliOrchestratorPlanMsg,
-  CliObservedTranscriptMsg,
-  CliMemoryUsageMsg,
-  WebSubscribeWorkspaceMsg,
-  WebUnsubscribeWorkspaceMsg,
-  WebAnswerAttentionMsg,
-  WebWatchSessionReadonlyMsg,
-  RelayAnswerAttentionMsg,
-  RelaySessionRegisterRefusedMsg,
-  RelayWorkspaceSessionsMsg,
-  RelayWorkspaceSessionUpdateMsg,
-  RelayAnswerAttentionResultMsg,
-  RelaySessionTranscriptMsg,
-} from "./relay-protocol-live.js";
+import type * as Live from "./relay-protocol-live.js";
+export type * from "./relay-protocol-live.js";
 
 // ---------------------------------------------------------------------------
 // WebSocket protocol message types for CLI ↔ Relay ↔ Browser communication
@@ -67,7 +23,7 @@ export type {
 
 export type ShareMode = "read-only" | "read-write";
 
-export interface RelaySessionInfo extends SessionLineage {
+export interface RelaySessionInfo extends SessionLineage, Live.RelaySessionLiveFields {
   sessionId: string;
   driverName: string;
   displayName: string;
@@ -97,29 +53,6 @@ export interface RelaySessionInfo extends SessionLineage {
   totalLinesRemoved?: number;
   /** Whether cost display is enabled (CLI setting) */
   showCost?: boolean;
-  /** Org of the detected repository (set by the relay). */
-  orgId?: string;
-  orgName?: string;
-  repoFullName?: string;
-  /** Uid of the session's owner (set by the relay). */
-  ownerUid?: string;
-  /**
-   * Workspace the session belongs to (org repo match, else the CLI's current
-   * workspace). Set by the relay; absent from older relays.
-   */
-  workspaceId?: string;
-  /** Display name of the owner (from orgs/{o}/members). Set by the relay for workspace streams. */
-  ownerName?: string;
-  /** Open attention items (what the session needs from a person). Absent or empty: none. */
-  attention?: SessionAttention[];
-  /** Current plan of an orchestrator session. */
-  plan?: OrchestratorPlan;
-  /**
-   * Set for kind "observed" (sessions Flaio did not start). SessionEnd is not
-   * reliable for them (it does not fire when claude is killed), so the daemon
-   * also reports status "ended" from its liveness check.
-   */
-  observed?: ObservedSessionInfo;
 }
 
 // ---------------------------------------------------------------------------
@@ -132,7 +65,7 @@ export interface CliAuthMsg {
 }
 
 /** Lineage fields (kind, parentSessionId, jobId, ticketId, driver, agentLabel, runnerId) are optional; older relays ignore them. */
-export interface CliRegisterSessionMsg extends SessionLineage {
+export interface CliRegisterSessionMsg extends SessionLineage, Live.CliRegisterSessionLiveFields {
   type: "cli_register_session";
   sessionId: string;
   driverName: string;
@@ -147,14 +80,6 @@ export interface CliRegisterSessionMsg extends SessionLineage {
   interactive?: boolean;
   /** The CLI command string that was used to spawn this session */
   command?: string;
-  /** Sent by the flaio daemon for kind "observed" sessions. */
-  observed?: ObservedSessionInfo;
-  /**
-   * The CLI's current workspace (an org id; absent for the personal
-   * workspace, as on cli_runner_register). The relay uses it only after
-   * checking membership, and an org repo match for the session's cwd wins.
-   */
-  workspaceId?: string;
 }
 
 export interface CliUnregisterSessionMsg {
@@ -447,29 +372,6 @@ export interface CliMemorySearchMsg {
   limit?: number;
 }
 
-/**
- * Add a team memory entry (propose_memory tool). The relay stores it as
- * `active` (live at once), or `pending` when the org requires approval.
- * Answered by relay_memory_propose_result with the same requestId.
- */
-export interface CliMemoryProposeMsg {
-  type: "cli_memory_propose";
-  requestId: string;
-  /** Flaio session the proposal comes from (TeamMemoryEntry.sourceSessionId). */
-  sessionId: string | null;
-  /** "owner/name" of the session's repository, when the CLI knows it. */
-  repoFullName: string | null;
-  /** Agent-written: the platform shows it as a proposal, never as approved text. */
-  title: string;
-  /** Agent-written, see title. */
-  body: string;
-  scope: TeamMemoryScope;
-  /** Knowledge v2. Absent from older CLIs. */
-  kind?: KnowledgeKind;
-  /** Knowledge v2. Absent = workspace. */
-  visibility?: KnowledgeVisibility;
-}
-
 export type CliToRelayMsg =
   | CliAuthMsg
   | CliRegisterSessionMsg
@@ -500,11 +402,8 @@ export type CliToRelayMsg =
   | CliJobUsageMsg
   | CliSessionSummaryMsg
   | CliMemorySearchMsg
-  | CliMemoryProposeMsg
-  | CliSessionAttentionMsg
-  | CliOrchestratorPlanMsg
-  | CliObservedTranscriptMsg
-  | CliMemoryUsageMsg;
+  | Live.CliMemoryProposeMsg
+  | Live.CliToRelayLiveMsg;
 
 // ---------------------------------------------------------------------------
 // Browser → Relay messages
@@ -587,10 +486,7 @@ export type BrowserToRelayMsg =
   | WebViewerPublicKeyMsg
   | WebEncryptedInputMsg
   | WebBrowseDirMsg
-  | WebSubscribeWorkspaceMsg
-  | WebUnsubscribeWorkspaceMsg
-  | WebAnswerAttentionMsg
-  | WebWatchSessionReadonlyMsg;
+  | Live.BrowserToRelayLiveMsg;
 
 // ---------------------------------------------------------------------------
 // Relay → CLI messages
@@ -620,16 +516,10 @@ export interface RelayResizeMsg {
   rows: number;
 }
 
-export interface RelayViewerJoinedMsg {
+export interface RelayViewerJoinedMsg extends Live.ReadonlyViewerFlag {
   type: "relay_viewer_joined";
   sessionId: string;
   viewerId: string;
-  /**
-   * True for a teammate watching with web_watch_session_readonly. The relay
-   * drops all input from such a viewer; the CLI wraps the E2E key for it
-   * (output only) and refuses its input too. Absent: the owner's own viewer.
-   */
-  readonly?: boolean;
 }
 
 export interface RelayViewerLeftMsg {
@@ -648,14 +538,12 @@ export interface RelayPingMsg {
   type: "relay_ping";
 }
 
-export interface RelayViewerPublicKeyMsg {
+export interface RelayViewerPublicKeyMsg extends Live.ReadonlyViewerFlag {
   type: "relay_viewer_public_key";
   sessionId: string;
   viewerId: string;
   /** Base64-encoded ECDH P-256 public key from viewer */
   publicKey: string;
-  /** Same meaning as RelayViewerJoinedMsg.readonly. */
-  readonly?: boolean;
 }
 
 export interface RelayEncryptedInputMsg {
@@ -747,7 +635,7 @@ export interface RelayRequestGitInfoMsg {
   cwd: string;
 }
 
-export interface RelayRepoDetectedMsg {
+export interface RelayRepoDetectedMsg extends Live.SessionSummariesFlag {
   type: "relay_repo_detected";
   sessionId: string;
   orgId: string;
@@ -766,12 +654,6 @@ export interface RelayRepoDetectedMsg {
     model?: boolean;
     worktree?: boolean;
   };
-  /**
-   * Round 3 (K3): the org of this repository turned session summaries on, so
-   * the CLI asks the agent for a summary text when the session ends. Absent
-   * (older relays) means off.
-   */
-  sessionSummariesEnabled?: boolean;
 }
 
 export interface RelayUserSettingsMsg {
@@ -860,22 +742,8 @@ export interface RelayMemorySearchResultMsg {
   error: string | null;
 }
 
-/** Reply to cli_memory_propose. */
-export interface RelayMemoryProposeResultMsg {
-  type: "relay_memory_propose_result";
-  requestId: string;
-  /** Id of the new TeamMemoryEntry; null on error. */
-  proposalId: string | null;
-  error: string | null;
-  /**
-   * Status the entry was stored with: `active` (agents get it at once) or
-   * `pending` (the org requires approval). Null on error; absent from older relays.
-   */
-  status?: "active" | "pending" | null;
-}
-
 export type RelayToCliMsg =
-  | RelaySessionRegisterRefusedMsg
+  | Live.RelayToCliLiveMsg
   | RelayAuthOkMsg
   | RelayAuthFailMsg
   | RelayInputMsg
@@ -903,17 +771,14 @@ export type RelayToCliMsg =
   | RelayPlatformEventMsg
   | RelayTeamMemoryMsg
   | RelayMemorySearchResultMsg
-  | RelayMemoryProposeResultMsg
-  | RelayAnswerAttentionMsg;
+  | Live.RelayMemoryProposeResultMsg;
 
 // ---------------------------------------------------------------------------
 // Relay → Browser messages
 // ---------------------------------------------------------------------------
 
-export interface RelayWebAuthOkMsg {
+export interface RelayWebAuthOkMsg extends Live.WebAuthOkFields {
   type: "relay_web_auth_ok";
-  viewerId: string;
-  uid: string;
 }
 
 export interface RelayWebAuthFailMsg {
@@ -1021,10 +886,7 @@ export type RelayToBrowserMsg =
   | RelayWrappedKeyMsg
   | RelayEncryptedPtyDataMsg
   | RelayBrowseDirResultMsg
-  | RelayWorkspaceSessionsMsg
-  | RelayWorkspaceSessionUpdateMsg
-  | RelayAnswerAttentionResultMsg
-  | RelaySessionTranscriptMsg;
+  | Live.RelayToBrowserLiveMsg;
 
 // ---------------------------------------------------------------------------
 // Constants

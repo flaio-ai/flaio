@@ -19,58 +19,25 @@ import type { BrowserToRelayMsg } from "../relay-protocol.js";
 import type { NeedsYouItem } from "./needs-you.js";
 import { TeamAnswers } from "./team-answers.js";
 import type { RemoteScreen, TranscriptLog } from "./remote-view.js";
-import {
-  boundedText,
-  describeStreamError,
-  errorMessage,
-  isRecord,
-  parseRelayFrame,
-  reconnectDelay,
-} from "./team-messages.js";
+import { boundedText, describeStreamError, errorMessage, isRecord, parseRelayFrame } from "./team-messages.js";
+import { openSocket, Reconnector, type TeamClientDeps } from "./team-connection.js";
 import { sanitizeTeamSession, sanitizeTeamSessions, TEAM_SESSION_LIMIT, type TeamSession } from "./team-session.js";
 import { applyTeamUpdate, setTeamSessions, teamStore } from "./team-store.js";
 import { TeamWatcher } from "./team-watcher.js";
 
 export { describeAnswerError } from "./team-messages.js";
+export type { TeamClientDeps, TeamWorkspace } from "./team-connection.js";
 export { ANSWER_TIMEOUT_MS } from "./team-answers.js";
 export { DECRYPT_QUEUE_LIMIT, KEY_WAIT_CHUNK_LIMIT } from "./team-watch.js";
 
 const ID_MAX = 128;
 
-export interface TeamWorkspace {
-  id: string;
-  name: string;
-}
-
-export interface TeamClientDeps {
-  relayUrl: () => string;
-  /** A usable access token (renewed when about to expire), or null when signed out. */
-  getToken: () => Promise<string | null>;
-  /** Renew after the relay refused the token; null when that is not possible. */
-  refreshToken: () => Promise<string | null>;
-  /** The workspace to show (`flaio workspace current`), or null when signed out. */
-  workspace: () => TeamWorkspace | null;
-  log?: (line: string) => void;
-  now?: () => number;
-  reconnectBaseMs?: number;
-}
-
 type RelayMessage = Record<string, unknown> & { type: string };
-
-function openSocket(url: string): { ws: WebSocket } | { error: string } {
-  try {
-    return { ws: new WebSocket(url) };
-  } catch (err) {
-    return { error: errorMessage(err) };
-  }
-}
 
 export class TeamClient {
   private ws: WebSocket | null = null;
   private running = false;
   private viewerId: string | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private reconnectAttempt = 0;
   private refreshedOnce = false;
   private subscribedWorkspace: string | null = null;
   private readonly now: () => number;
@@ -78,10 +45,12 @@ export class TeamClient {
 
   private readonly watcher: TeamWatcher;
   private readonly answers: TeamAnswers;
+  private readonly reconnector: Reconnector;
 
   constructor(private readonly deps: TeamClientDeps) {
     this.now = deps.now ?? Date.now;
     this.log = deps.log ?? (() => {});
+    this.reconnector = new Reconnector(deps.reconnectBaseMs ?? 1000, () => void this.connect());
     this.watcher = new TeamWatcher({
       send: (msg) => this.send(msg),
       connected: () => this.connected,
@@ -103,7 +72,7 @@ export class TeamClient {
 
   stop(): void {
     this.running = false;
-    this.clearReconnect();
+    this.reconnector.cancel();
     this.endWatch();
     this.answers.clear();
     this.closeSocket();
@@ -202,18 +171,7 @@ export class TeamClient {
   }
 
   private scheduleReconnect(): void {
-    if (!this.running || this.reconnectTimer) return;
-    const delay = reconnectDelay(this.reconnectAttempt, this.deps.reconnectBaseMs ?? 1000);
-    this.reconnectAttempt += 1;
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      void this.connect();
-    }, delay);
-  }
-
-  private clearReconnect(): void {
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = null;
+    if (this.running) this.reconnector.schedule();
   }
 
   private closeSocket(): void {
@@ -278,7 +236,7 @@ export class TeamClient {
     const viewerId = boundedText(msg.viewerId, ID_MAX);
     if (!viewerId) return;
     this.viewerId = viewerId;
-    this.reconnectAttempt = 0;
+    this.reconnector.reset();
     this.refreshedOnce = false;
     teamStore.setState({ status: "live", error: null, myUid: boundedText(msg.uid, ID_MAX) });
     this.subscribe();

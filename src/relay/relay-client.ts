@@ -59,10 +59,9 @@ import {
 import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 import { RateLimiter } from "./rate-limiter.js";
-import { LiveWorkReporter } from "./live-work.js";
+import { createRelayLiveWork, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
 import { ViewerAccess } from "./viewer-access.js";
 import { applyWebAnswer } from "./web-answer.js";
-import { getOrchestratorSessionId } from "../orchestrator/orchestrator-store.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
 import { sessionMetadataStore } from "../agents/session-metadata.js";
@@ -263,12 +262,8 @@ export class RelayClient extends EventEmitter {
   private viewerAccess = new ViewerAccess();
 
   // Attention items, orchestrator plan and answers from the web
-  private liveWork = new LiveWorkReporter({
+  private liveWork = createRelayLiveWork({
     send: (msg) => this.send(msg),
-    getSession: (sessionId) => getSessionInstance(sessionId),
-    listSessions: () => appStore.getState().sessions,
-    getOrchestratorSessionId,
-    shareMode: () => settingsStore.getState().config.relay.defaultShareMode,
     allowAnswer: (sessionId) => this.answerLimiter.allow(sessionId),
     log: (line) => debugLog(line),
   });
@@ -715,12 +710,7 @@ export class RelayClient extends EventEmitter {
         break;
 
       case "relay_answer_attention":
-        void applyWebAnswer(msg, {
-          handleAnswer: (answer) => this.liveWork.handleAnswer(answer),
-          openAttention: (sessionId) => getSessionInstance(sessionId)?.openAttention,
-          findSession: (sessionId) => appStore.getState().sessions.find((s) => s.id === sessionId),
-          now: Date.now,
-        });
+        void applyWebAnswer(msg, webAnswerDeps(this.liveWork));
         break;
     }
   }
@@ -1704,12 +1694,6 @@ export class RelayClient extends EventEmitter {
     });
   }
 
-  /** The current workspace (`flaio workspace`), sent with each session; absent for personal. */
-  private workspaceClaim(): { workspaceId?: string } {
-    const workspaceId = registrationWorkspaceId(settingsStore.getState().config.workspace, getCurrentUid());
-    return workspaceId ? { workspaceId } : {};
-  }
-
   private registerAllSessions(): void {
     for (const s of appStore.getState().sessions) {
       this.registerSession(s.id);
@@ -1751,7 +1735,7 @@ export class RelayClient extends EventEmitter {
       interactive: sessionState.interactive,
       command: sessionState.command,
       ...lineage,
-      ...this.workspaceClaim(),
+      ...workspaceClaim(),
     });
     this.liveWork.afterRegister(sessionId);
 

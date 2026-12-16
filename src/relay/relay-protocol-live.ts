@@ -1,21 +1,126 @@
 // ---------------------------------------------------------------------------
-// Live work messages (round 3): attention, the orchestrator's plan, observed
+// Messages round 3 added or changed: team memory proposals, attention, the orchestrator's plan, observed
 // transcripts, memory usage, workspace streams, read-only watches and answers
 // from the web. Re-exported by relay-protocol.ts, which joins them into the
 // message unions.
 // ---------------------------------------------------------------------------
 
-import type { SessionContextUse } from "../contracts/supervisor.js";
+import type { KnowledgeKind, KnowledgeVisibility, SessionContextUse, TeamMemoryScope } from "../contracts/supervisor.js";
 import type {
   AttentionAnswer,
   AttentionResolution,
+  ObservedSessionInfo,
   ObservedTranscriptEvent,
   OrchestratorPlan,
   SessionAttention,
 } from "../contracts/live-sessions.js";
 import type { RelaySessionInfo } from "./relay-protocol.js";
 
+// Fields round 3 added to older messages (each older interface extends one)
+
+/** RelaySessionInfo: owner, workspace and live work of a session. */
+export interface RelaySessionLiveFields {
+  /** Org of the detected repository (set by the relay). */
+  orgId?: string;
+  orgName?: string;
+  repoFullName?: string;
+  /** Uid of the session's owner (set by the relay). */
+  ownerUid?: string;
+  /**
+   * Workspace the session belongs to (org repo match, else the CLI's current
+   * workspace). Set by the relay; absent from older relays.
+   */
+  workspaceId?: string;
+  /** Display name of the owner (from orgs/{o}/members). Set by the relay for workspace streams. */
+  ownerName?: string;
+  /** Open attention items (what the session needs from a person). Absent or empty: none. */
+  attention?: SessionAttention[];
+  /** Current plan of an orchestrator session. */
+  plan?: OrchestratorPlan;
+  /**
+   * Set for kind "observed" (sessions Flaio did not start). SessionEnd is not
+   * reliable for them (it does not fire when claude is killed), so the daemon
+   * also reports status "ended" from its liveness check.
+   */
+  observed?: ObservedSessionInfo;
+}
+
+/** CliRegisterSessionMsg. */
+export interface CliRegisterSessionLiveFields {
+  /** Sent by the flaio daemon for kind "observed" sessions. */
+  observed?: ObservedSessionInfo;
+  /**
+   * The CLI's current workspace (an org id; absent for the personal
+   * workspace, as on cli_runner_register). The relay uses it only after
+   * checking membership, and an org repo match for the session's cwd wins.
+   */
+  workspaceId?: string;
+}
+
+/** RelayViewerJoinedMsg and RelayViewerPublicKeyMsg. */
+export interface ReadonlyViewerFlag {
+  /**
+   * True for a teammate watching with web_watch_session_readonly. The relay
+   * drops all input from such a viewer; the CLI wraps the E2E key for it
+   * (output only) and refuses its input too. Absent: the owner's own viewer.
+   */
+  readonly?: boolean;
+}
+
+/** RelayRepoDetectedMsg. */
+export interface SessionSummariesFlag {
+  /**
+   * Round 3 (K3): the org of this repository turned session summaries on, so
+   * the CLI asks the agent for a summary text when the session ends. Absent
+   * (older relays) means off.
+   */
+  sessionSummariesEnabled?: boolean;
+}
+
+/** RelayWebAuthOkMsg: who the browser-like viewer is. */
+export interface WebAuthOkFields {
+  viewerId: string;
+  uid: string;
+}
+
+// The round 3 members of each message union in relay-protocol.ts
+export type CliToRelayLiveMsg = CliSessionAttentionMsg | CliOrchestratorPlanMsg | CliObservedTranscriptMsg | CliMemoryUsageMsg;
+export type BrowserToRelayLiveMsg =
+  | WebSubscribeWorkspaceMsg
+  | WebUnsubscribeWorkspaceMsg
+  | WebAnswerAttentionMsg
+  | WebWatchSessionReadonlyMsg;
+export type RelayToCliLiveMsg = RelaySessionRegisterRefusedMsg | RelayAnswerAttentionMsg;
+export type RelayToBrowserLiveMsg =
+  | RelayWorkspaceSessionsMsg
+  | RelayWorkspaceSessionUpdateMsg
+  | RelayAnswerAttentionResultMsg
+  | RelaySessionTranscriptMsg;
+
 // CLI / daemon -> Relay
+
+/**
+ * Add a team memory entry (propose_memory tool). The relay stores it as
+ * `active` (live at once), or `pending` when the org requires approval.
+ * Answered by relay_memory_propose_result with the same requestId.
+ */
+export interface CliMemoryProposeMsg {
+  type: "cli_memory_propose";
+  requestId: string;
+  /** Flaio session the proposal comes from (TeamMemoryEntry.sourceSessionId). */
+  sessionId: string | null;
+  /** "owner/name" of the session's repository, when the CLI knows it. */
+  repoFullName: string | null;
+  /** Agent-written: the platform shows it as a proposal, never as approved text. */
+  title: string;
+  /** Agent-written, see title. */
+  body: string;
+  scope: TeamMemoryScope;
+  /** Knowledge v2. Absent from older CLIs. */
+  kind?: KnowledgeKind;
+  /** Knowledge v2. Absent = workspace. */
+  visibility?: KnowledgeVisibility;
+}
 
 /**
  * The open attention set of a session. Each message replaces the previous set
@@ -99,6 +204,20 @@ export interface WebWatchSessionReadonlyMsg {
 }
 
 // Relay -> CLI
+
+/** Reply to cli_memory_propose. */
+export interface RelayMemoryProposeResultMsg {
+  type: "relay_memory_propose_result";
+  requestId: string;
+  /** Id of the new TeamMemoryEntry; null on error. */
+  proposalId: string | null;
+  error: string | null;
+  /**
+   * Status the entry was stored with: `active` (agents get it at once) or
+   * `pending` (the org requires approval). Null on error; absent from older relays.
+   */
+  status?: "active" | "pending" | null;
+}
 
 /** An answer to one of the session's attention items, from the web. */
 export interface RelayAnswerAttentionMsg {
