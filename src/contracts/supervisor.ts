@@ -202,8 +202,22 @@ export const sessionSummariesPath = (uid: string) => `users/${uid}/${SESSION_SUM
 
 // ---- Team memory -----------------------------------------------------------
 
-/** `pending` = proposed, waiting for a human; `approved` = delivered to agents; `archived` = retired. */
-export type TeamMemoryStatus = "pending" | "approved" | "archived";
+/**
+ * Knowledge v2 statuses: `active` = delivered to agents; `pending` = waiting
+ * for a human (only when the org sets `knowledgeApprovalRequired`);
+ * `archived` = retired.
+ */
+export const KNOWLEDGE_STATUSES = ["active", "pending", "archived"] as const;
+
+export type KnowledgeStatus = (typeof KNOWLEDGE_STATUSES)[number];
+
+/**
+ * Status as stored. `approved` is the legacy spelling of `active` (entries
+ * written before knowledge v2): every read path treats it as `active`
+ * (`normalizeTeamMemoryStatus`, `isActiveTeamMemoryStatus`). New writes use
+ * `active`.
+ */
+export type TeamMemoryStatus = KnowledgeStatus | "approved";
 
 /** Narrowest audience of an entry: one repository, one team, or the whole organisation. */
 export type TeamMemoryScope = "repo" | "team" | "org";
@@ -264,6 +278,8 @@ export interface TeamMemoryItem {
   scope: TeamMemoryScope;
   /** epoch ms */
   updatedAt: number;
+  /** Knowledge v2 kind, when the entry has one. Absent from older relays. */
+  kind?: KnowledgeKind;
 }
 
 /** Scope of an entry: repo when it names a repository, else team when it names a team, else org. */
@@ -271,4 +287,103 @@ export function teamMemoryScope(entry: Pick<TeamMemoryEntry, "teamId" | "repoFul
   if (entry.repoFullName) return "repo";
   if (entry.teamId) return "team";
   return "org";
+}
+
+// ---- Knowledge v2 (the subset the CLI uses) ------------------------------------
+
+/** `workspace`: every member of the org. `team`: members of `teamId` only (private team note). */
+export const KNOWLEDGE_VISIBILITIES = ["workspace", "team"] as const;
+export type KnowledgeVisibility = (typeof KNOWLEDGE_VISIBILITIES)[number];
+
+export const KNOWLEDGE_KINDS = ["convention", "gotcha", "decision", "summary"] as const;
+export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number];
+
+export function isKnowledgeStatus(value: unknown): value is KnowledgeStatus {
+  return typeof value === "string" && (KNOWLEDGE_STATUSES as readonly string[]).includes(value);
+}
+
+export function isKnowledgeVisibility(value: unknown): value is KnowledgeVisibility {
+  return typeof value === "string" && (KNOWLEDGE_VISIBILITIES as readonly string[]).includes(value);
+}
+
+export function isKnowledgeKind(value: unknown): value is KnowledgeKind {
+  return typeof value === "string" && (KNOWLEDGE_KINDS as readonly string[]).includes(value);
+}
+
+/** A stored status as a v2 status: legacy `approved` reads as `active`; anything unknown is null. */
+export function normalizeTeamMemoryStatus(value: unknown): KnowledgeStatus | null {
+  if (value === "approved") return "active";
+  return isKnowledgeStatus(value) ? value : null;
+}
+
+/** True for entries that are delivered to agents (`active`, or legacy `approved`). */
+export function isActiveTeamMemoryStatus(value: unknown): boolean {
+  return normalizeTeamMemoryStatus(value) === "active";
+}
+
+// ---- Session context (which notes a session loaded and used) ----------------
+
+export const SESSION_CONTEXT_USE_KINDS = ["cited", "search"] as const;
+/** `cited`: the agent called cite_team_memory. `search`: the note came back from search_team_memory. */
+export type SessionContextUseKind = (typeof SESSION_CONTEXT_USE_KINDS)[number];
+
+export const SESSION_CONTEXT_LIMITS = {
+  /** most delivered ids kept per record */
+  delivered: 200,
+  /** most use items kept per record */
+  used: 500,
+  /** longest `why` kept on a citation */
+  why: 500,
+  /** most ids in one citation / usage message */
+  idsPerMessage: 20,
+} as const;
+
+/** A note the session used (sent on cli_memory_usage). */
+export interface SessionContextUse {
+  id: string;
+  how: SessionContextUseKind;
+  /** epoch ms */
+  at: number;
+  /** Agent-written reason for a citation. Untrusted. */
+  why?: string;
+}
+
+/**
+ * Merge uses: one item per (id, how), the first one kept (so a re-sent
+ * report never counts twice), capped at SESSION_CONTEXT_LIMITS.used. Does not mutate.
+ */
+export function mergeSessionContextUses(
+  existing: readonly SessionContextUse[],
+  incoming: readonly SessionContextUse[],
+): SessionContextUse[] {
+  const out = [...existing];
+  const seen = new Set(existing.map((u) => `${u.how}\u0000${u.id}`));
+  for (const use of incoming) {
+    if (out.length >= SESSION_CONTEXT_LIMITS.used) break;
+    const key = `${use.how}\u0000${use.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(use);
+  }
+  return out;
+}
+
+/** Keep only well-formed uses from an untrusted list (bad items dropped, `why` capped). */
+export function sanitizeSessionContextUses(input: unknown): SessionContextUse[] {
+  if (!Array.isArray(input)) return [];
+  const out: SessionContextUse[] = [];
+  for (const raw of input.slice(0, SESSION_CONTEXT_LIMITS.idsPerMessage)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.id !== "string" || r.id.length === 0 || r.id.length > 128) continue;
+    if (r.how !== "cited" && r.how !== "search") continue;
+    if (typeof r.at !== "number" || !Number.isFinite(r.at) || r.at < 0) continue;
+    const use: SessionContextUse = { id: r.id, how: r.how, at: r.at };
+    if (typeof r.why === "string") {
+      const why = r.why.trim().slice(0, SESSION_CONTEXT_LIMITS.why);
+      if (why.length > 0) use.why = why;
+    }
+    out.push(use);
+  }
+  return out;
 }

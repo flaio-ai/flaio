@@ -8,7 +8,21 @@ import type {
   TicketAgentSession,
   TicketEvent,
 } from "../contracts/agent-loop.js";
-import type { PlatformEvent, SessionSummary, TeamMemoryItem, TeamMemoryScope } from "../contracts/supervisor.js";
+import type {
+  KnowledgeKind,
+  KnowledgeVisibility,
+  PlatformEvent,
+  SessionContextUse,
+  SessionSummary,
+  TeamMemoryItem,
+  TeamMemoryScope,
+} from "../contracts/supervisor.js";
+import type {
+  AttentionAnswer,
+  ObservedTranscriptEvent,
+  OrchestratorPlan,
+  SessionAttention,
+} from "../contracts/live-sessions.js";
 import type { SessionLineage } from "../contracts/session-lineage.js";
 
 // ---------------------------------------------------------------------------
@@ -51,6 +65,17 @@ export interface RelaySessionInfo {
   totalLinesRemoved?: number;
   /** Whether cost display is enabled (CLI setting) */
   showCost?: boolean;
+  /**
+   * Workspace the session belongs to (org repo match, else the CLI's current
+   * workspace). Set by the relay; absent from older relays.
+   */
+  workspaceId?: string;
+  /** Display name of the owner (from orgs/{o}/members). Set by the relay for workspace streams. */
+  ownerName?: string;
+  /** Open attention items (what the session needs from a person). Absent or empty: none. */
+  attention?: SessionAttention[];
+  /** Current plan of an orchestrator session. */
+  plan?: OrchestratorPlan;
 }
 
 // ---------------------------------------------------------------------------
@@ -387,6 +412,51 @@ export interface CliMemoryProposeMsg {
   /** Agent-written, see title. */
   body: string;
   scope: TeamMemoryScope;
+  /** Knowledge v2. Absent from older CLIs. */
+  kind?: KnowledgeKind;
+  /** Knowledge v2. Absent = workspace. */
+  visibility?: KnowledgeVisibility;
+}
+
+// Live work (round 3): CLI / daemon -> Relay
+
+/**
+ * The open attention set of a session. Each message replaces the previous set
+ * (send an empty list when nothing is pending any more).
+ */
+export interface CliSessionAttentionMsg {
+  type: "cli_session_attention";
+  sessionId: string;
+  attention: SessionAttention[];
+}
+
+/** An orchestrator's plan changed (work split, a step moved). Replaces the previous plan. */
+export interface CliOrchestratorPlanMsg {
+  type: "cli_orchestrator_plan";
+  sessionId: string;
+  plan: OrchestratorPlan;
+}
+
+/**
+ * Conversation excerpts of an observed session (kind "observed"), for the
+ * read-only view. Sent by the daemon in place of PTY output. Re-sends carry
+ * the same event ids.
+ */
+export interface CliObservedTranscriptMsg {
+  type: "cli_observed_transcript";
+  sessionId: string;
+  events: ObservedTranscriptEvent[];
+}
+
+/**
+ * Team memory notes a session used: citations (cite_team_memory) and search
+ * hits answered from the CLI's local set. The relay merges them into
+ * SessionContextRecord.used.
+ */
+export interface CliMemoryUsageMsg {
+  type: "cli_memory_usage";
+  sessionId: string;
+  uses: SessionContextUse[];
 }
 
 export type CliToRelayMsg =
@@ -419,7 +489,11 @@ export type CliToRelayMsg =
   | CliJobUsageMsg
   | CliSessionSummaryMsg
   | CliMemorySearchMsg
-  | CliMemoryProposeMsg;
+  | CliMemoryProposeMsg
+  | CliSessionAttentionMsg
+  | CliOrchestratorPlanMsg
+  | CliObservedTranscriptMsg
+  | CliMemoryUsageMsg;
 
 // ---------------------------------------------------------------------------
 // Browser → Relay messages
@@ -766,6 +840,18 @@ export interface RelayMemoryProposeResultMsg {
   error: string | null;
 }
 
+// Live work (round 3): Relay -> CLI
+
+/** An answer to one of the session's attention items, from the web. */
+export interface RelayAnswerAttentionMsg {
+  type: "relay_answer_attention";
+  sessionId: string;
+  requestId: string;
+  answer: AttentionAnswer;
+  /** Who answered (for the TUI and audit). */
+  answeredBy: { uid: string; name: string | null };
+}
+
 export type RelayToCliMsg =
   | RelayAuthOkMsg
   | RelayAuthFailMsg
@@ -794,7 +880,8 @@ export type RelayToCliMsg =
   | RelayPlatformEventMsg
   | RelayTeamMemoryMsg
   | RelayMemorySearchResultMsg
-  | RelayMemoryProposeResultMsg;
+  | RelayMemoryProposeResultMsg
+  | RelayAnswerAttentionMsg;
 
 // ---------------------------------------------------------------------------
 // Relay → Browser messages
