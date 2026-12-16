@@ -57,9 +57,9 @@ export function needsYouKey(sessionId: string, requestId: string): string {
 /** Last path segment of a cwd, or the repo name. */
 export function sessionLabelFor(session: Pick<TeamSession, "cwd" | "repoFullName" | "kind" | "displayName">): string {
   if (session.kind === "orchestrator") return "Orchestrator";
-  const base = session.cwd.split(/[\\/]/).filter(Boolean).pop();
+  const base = session.cwd.split(/[\\/]/).filter(Boolean).at(-1);
   if (base) return base;
-  if (session.repoFullName) return session.repoFullName.split("/").pop() ?? session.repoFullName;
+  if (session.repoFullName) return session.repoFullName.split("/").at(-1) ?? session.repoFullName;
   return session.displayName;
 }
 
@@ -93,55 +93,54 @@ export interface BuildNeedsYouInput {
   myUid: string | null;
 }
 
+/** The items of one of this process's sessions. */
+function localItems(source: LocalAttentionSource): NeedsYouItem[] {
+  return source.attention.map((attention) => ({
+    key: needsYouKey(source.sessionId, attention.requestId),
+    sessionId: source.sessionId,
+    requestId: attention.requestId,
+    attention,
+    mine: true,
+    owner: "you",
+    sessionLabel: source.label,
+    ...modeFor(attention, true),
+  }));
+}
+
+/** The listed items of a session from the workspace stream. */
+function streamedItems(session: TeamSession, isMine: boolean): NeedsYouItem[] {
+  // Same rule as the web home (web-app models/live/logic.ts): a teammate's
+  // permission prompt is the owner's alone, so it stays on their Live now
+  // row ("permission: Bash"). Their questions, CI failures and stuck
+  // agents are listed.
+  const listed = isMine ? session.attention : session.attention.filter((attention) => attention.kind !== "approval");
+  return listed.map((attention) => ({
+    key: needsYouKey(session.sessionId, attention.requestId),
+    sessionId: session.sessionId,
+    requestId: attention.requestId,
+    attention,
+    mine: isMine,
+    owner: isMine ? "you" : ownerLabel(session),
+    sessionLabel: sessionLabelFor(session),
+    ...modeFor(attention, isMine),
+  }));
+}
+
+/** Oldest first (a stable sort: items of the same age keep their order). */
+const oldestFirst = (items: readonly NeedsYouItem[]): NeedsYouItem[] =>
+  [...items].sort((a, b) => a.attention.createdAt - b.attention.createdAt);
+
 /** Your items first, then teammates', each oldest first. */
 export function buildNeedsYou({ local, team, myUid }: BuildNeedsYouInput): NeedsYouItem[] {
-  const mine: NeedsYouItem[] = [];
-  const localIds = new Set<string>();
-  for (const source of local) {
-    localIds.add(source.sessionId);
-    for (const attention of source.attention) {
-      mine.push({
-        key: needsYouKey(source.sessionId, attention.requestId),
-        sessionId: source.sessionId,
-        requestId: attention.requestId,
-        attention,
-        mine: true,
-        owner: "you",
-        sessionLabel: source.label,
-        ...modeFor(attention, true),
-      });
-    }
-  }
-
-  const theirs: NeedsYouItem[] = [];
-  for (const session of team) {
-    const isMine = myUid !== null && session.ownerUid === myUid;
-    // This process's own session, as the stream echoes it back.
-    if (isMine && localIds.has(session.sessionId)) continue;
-    for (const attention of session.attention) {
-      // Same rule as the web home (web-app models/live/logic.ts): a teammate's
-      // permission prompt is the owner's alone, so it stays on their Live now
-      // row ("permission: Bash"). Their questions, CI failures and stuck
-      // agents are listed.
-      if (!isMine && attention.kind === "approval") continue;
-      const { mode, note } = modeFor(attention, isMine);
-      theirs.push({
-        key: needsYouKey(session.sessionId, attention.requestId),
-        sessionId: session.sessionId,
-        requestId: attention.requestId,
-        attention,
-        mine: isMine,
-        owner: isMine ? "you" : ownerLabel(session),
-        sessionLabel: sessionLabelFor(session),
-        mode,
-        note,
-      });
-    }
-  }
-
-  const byAge = (a: NeedsYouItem, b: NeedsYouItem) => a.attention.createdAt - b.attention.createdAt;
-  mine.sort(byAge);
-  theirs.sort(byAge);
+  const localIds = new Set(local.map((source) => source.sessionId));
+  const mine = oldestFirst(local.flatMap(localItems));
+  const theirs = oldestFirst(
+    team.flatMap((session) => {
+      const isMine = myUid !== null && session.ownerUid === myUid;
+      // This process's own session, as the stream echoes it back.
+      return isMine && localIds.has(session.sessionId) ? [] : streamedItems(session, isMine);
+    }),
+  );
   // A session of yours seen only through the stream (another machine) is still yours.
   const remoteMine = theirs.filter((i) => i.mine);
   return [...mine, ...remoteMine, ...theirs.filter((i) => !i.mine)];

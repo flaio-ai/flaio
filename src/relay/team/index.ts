@@ -20,6 +20,7 @@ import { teamStore } from "./team-store.js";
 
 const debugLog = makeDebugLog("team");
 
+// eslint-disable-next-line functional/no-let -- module singleton: one TeamClient per process, replaced on start/stop
 let client: TeamClient | null = null;
 
 async function freshToken(): Promise<string | null> {
@@ -69,14 +70,10 @@ export function startLocalLiveTracking(): () => void {
     listSessions: () => appStore.getState().sessions,
     getSession: (id) => getSessionInstance(id),
     getOrchestratorSessionId,
-    subscribeSessions: (listener) => {
-      let previous = appStore.getState().sessions;
-      return appStore.subscribe((state) => {
-        if (state.sessions === previous) return;
-        previous = state.sessions;
-        listener();
-      });
-    },
+    subscribeSessions: (listener) =>
+      appStore.subscribe((state, previous) => {
+        if (state.sessions !== previous.sessions) listener();
+      }),
   });
 }
 

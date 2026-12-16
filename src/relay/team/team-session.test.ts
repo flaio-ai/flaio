@@ -43,3 +43,11 @@ describe("sanitizeTeamSession", () => {
     expect(sanitizeTeamSessions("nope")).toEqual([]);
   });
 });
+
+describe("sanitizeTeamSessions boundaries", () => {
+  it("drops unparseable entries and keeps the first of each id in order", () => {
+    const kept = sanitizeTeamSessions([{ sessionId: "a", status: "one" }, null, { nope: 1 }, { sessionId: "b" }, { sessionId: "a", status: "two" }]);
+    expect(kept.map((s) => `${s.sessionId}:${s.status}`)).toEqual(["a:one", "b:unknown"]);
+    expect(sanitizeTeamSessions([])).toEqual([]);
+  });
+});

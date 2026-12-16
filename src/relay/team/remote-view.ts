@@ -62,6 +62,12 @@ export class RemoteScreen {
     return true;
   }
 
+  /** Count a chunk dropped outside the screen (it arrived before the key, or the queue was full). */
+  countDropped(): number {
+    this.dropped += 1;
+    return this.dropped;
+  }
+
   /** The owner resized their terminal. */
   resize(cols: number, rows: number): void {
     if (this.disposed) return;
@@ -90,11 +96,47 @@ export const TRANSCRIPT_EVENT_LIMIT = 200;
 /** Text bytes kept for it. */
 export const TRANSCRIPT_BYTES_LIMIT = 256 * 1024;
 
+/** Text bytes of a list of events. */
+export function transcriptBytes(events: readonly ObservedTranscriptEvent[]): number {
+  return events.reduce((total, event) => total + event.text.length, 0);
+}
+
+/** `events` with each of `batch` replacing the event of the same id, or appended. */
+export function upsertEvents(
+  events: readonly ObservedTranscriptEvent[],
+  batch: readonly ObservedTranscriptEvent[],
+): ObservedTranscriptEvent[] {
+  return batch.reduce<ObservedTranscriptEvent[]>((list, event) => {
+    const index = list.findIndex((e) => e.id === event.id);
+    return index >= 0 ? list.map((e, i) => (i === index ? event : e)) : [...list, event];
+  }, [...events]);
+}
+
+/** How many of the oldest events go so the rest fit the caps (the newest always stays). */
+function oldestToDrop(events: readonly ObservedTranscriptEvent[], bytes: number, maxEvents: number, maxBytes: number, dropped = 0): number {
+  const remaining = events.length - dropped;
+  const overCap = remaining > maxEvents || (bytes > maxBytes && remaining > 1);
+  if (!overCap) return dropped;
+  return oldestToDrop(events, bytes - (events[dropped]?.text.length ?? 0), maxEvents, maxBytes, dropped + 1);
+}
+
+/** Events in time order, the oldest dropped past `maxEvents` events or `maxBytes` bytes. */
+export function capTranscript(
+  events: readonly ObservedTranscriptEvent[],
+  maxEvents: number,
+  maxBytes: number,
+): ObservedTranscriptEvent[] {
+  const ordered = [...events].sort((a, b) => a.at - b.at);
+  return ordered.slice(oldestToDrop(ordered, transcriptBytes(ordered), maxEvents, maxBytes));
+}
+
+type TranscriptListener = (events: readonly ObservedTranscriptEvent[]) => void;
+
 /** An observed session's conversation: upserted by event id, oldest dropped past the caps. */
 export class TranscriptLog {
-  private events: ObservedTranscriptEvent[] = [];
+  private events: readonly ObservedTranscriptEvent[] = [];
   private bytes = 0;
-  private readonly listeners = new Set<(events: readonly ObservedTranscriptEvent[]) => void>();
+  private listeners: ReadonlySet<TranscriptListener> = new Set();
 
   constructor(
     private readonly maxEvents = TRANSCRIPT_EVENT_LIMIT,
@@ -103,22 +145,9 @@ export class TranscriptLog {
 
   add(batch: readonly ObservedTranscriptEvent[]): void {
     if (batch.length === 0) return;
-    for (const event of batch) {
-      const index = this.events.findIndex((e) => e.id === event.id);
-      if (index >= 0) {
-        this.bytes -= this.events[index]?.text.length ?? 0;
-        this.events[index] = event;
-      } else {
-        this.events.push(event);
-      }
-      this.bytes += event.text.length;
-    }
-    this.events.sort((a, b) => a.at - b.at);
-    while (this.events.length > this.maxEvents || (this.bytes > this.maxBytes && this.events.length > 1)) {
-      const oldest = this.events.shift();
-      this.bytes -= oldest?.text.length ?? 0;
-    }
-    for (const listener of this.listeners) listener(this.events);
+    this.events = capTranscript(upsertEvents(this.events, batch), this.maxEvents, this.maxBytes);
+    this.bytes = transcriptBytes(this.events);
+    this.listeners.forEach((listener) => listener(this.events));
   }
 
   list(): readonly ObservedTranscriptEvent[] {
@@ -133,14 +162,16 @@ export class TranscriptLog {
     return this.bytes;
   }
 
-  onChange(listener: (events: readonly ObservedTranscriptEvent[]) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+  onChange(listener: TranscriptListener): () => void {
+    this.listeners = new Set([...this.listeners, listener]);
+    return () => {
+      this.listeners = new Set([...this.listeners].filter((l) => l !== listener));
+    };
   }
 
   clear(): void {
     this.events = [];
     this.bytes = 0;
-    this.listeners.clear();
+    this.listeners = new Set();
   }
 }

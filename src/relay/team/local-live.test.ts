@@ -4,7 +4,7 @@ import { must } from "./team-fixtures.js";
 import type { SessionAttention } from "../../contracts/live-sessions.js";
 import type { AnswerResult } from "../../agents/attention/tracker.js";
 import { _clearPlanStepTitles, recordPlanStepTitle, type PlanSession } from "../../orchestrator/plan.js";
-import { answerLocally, localLiveStore, startLocalLive } from "./local-live.js";
+import { answerLocally, localLiveStore, startLocalLive, withSessionAttention } from "./local-live.js";
 import { buildNeedsYou } from "./needs-you.js";
 import { resetTeamStore, teamStore } from "./team-store.js";
 
@@ -96,5 +96,30 @@ describe("answerLocally", () => {
     await answerLocally(must(item), { type: "text", text: "x" }, session);
     expect(Object.values(teamStore.getState().pending)[0]).toEqual({ state: "failed", error: "the prompt is no longer on screen" });
     expect(await answerLocally(must(item), { type: "text", text: "x" }, null)).toEqual({ ok: false, error: "session_gone" });
+  });
+});
+
+describe("withSessionAttention", () => {
+  it("sets a session's open list on a copy", () => {
+    const before = { s1: [q("r1")] };
+    expect(withSessionAttention(before, "s2", [q("r2")])).toEqual({ s1: [q("r1")], s2: [q("r2")] });
+    expect(before).toEqual({ s1: [q("r1")] });
+  });
+
+  it("drops a session whose list is empty, and ignores an unknown one", () => {
+    expect(withSessionAttention({ s1: [q("r1")] }, "s1", [])).toEqual({});
+    expect(withSessionAttention({}, "s9", [])).toEqual({});
+  });
+});
+
+describe("answerLocally failures", () => {
+  it("reports write_failed when the session throws while answering", async () => {
+    const throwing = new FakeSession();
+    throwing.answerAttention = () => {
+      throw new Error("pty closed");
+    };
+    const item = must(buildNeedsYou({ local: [{ sessionId: "s1", label: "app", attention: [q("r1")] }], team: [], myUid: null })[0]);
+    expect(await answerLocally(item, { type: "option", option: "Postgres" }, throwing)).toEqual({ ok: false, error: "write_failed" });
+    expect(teamStore.getState().pending[item.key]).toEqual({ state: "failed", error: "could not type into the session" });
   });
 });

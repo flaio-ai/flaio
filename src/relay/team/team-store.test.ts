@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ANSWERED_LIMIT, applyTeamUpdate, recordAnswered, resetTeamStore, setTeamSessions, teamStore } from "./team-store.js";
+import { ANSWERED_LIMIT, applyTeamUpdate, recordAnswered, resetTeamStore, resolvedRecords, setTeamSessions, teamStore, updatedSessions, withPending } from "./team-store.js";
 import { needsYouKey } from "./needs-you.js";
 import { attention, teamSession } from "./team-fixtures.js";
 
@@ -54,5 +54,40 @@ describe("team store", () => {
     setTeamSessions([teamSession("t1", { attention: [attention("r1")] })]);
     applyTeamUpdate({ op: "remove", sessionId: "t1" }, [{ requestId: "r1", reason: "session_ended", at: 1 }], 10);
     expect(teamStore.getState().answered).toEqual([]);
+  });
+});
+
+describe("team store helpers", () => {
+  it("sets and removes a pending answer on a copy", () => {
+    const pending = { a: { state: "sending" as const } };
+    expect(withPending(pending, "b", { state: "failed", error: "x" })).toEqual({ a: { state: "sending" }, b: { state: "failed", error: "x" } });
+    expect(withPending(pending, "a", null)).toEqual({});
+    expect(withPending({}, "missing", null)).toEqual({});
+    expect(pending).toEqual({ a: { state: "sending" } });
+  });
+
+  it("upserts and removes sessions, refusing a new one past the limit", () => {
+    const list = [teamSession("a"), teamSession("b")];
+    expect(updatedSessions(list, { op: "upsert", session: teamSession("c") }, 2)).toBeNull();
+    expect(updatedSessions(list, { op: "upsert", session: teamSession("a", { status: "x" }) }, 2)?.map((s) => s.status)).toEqual(["x", list[1]?.status]);
+    expect(updatedSessions(list, { op: "remove", sessionId: "a" }, 2)?.map((s) => s.sessionId)).toEqual(["b"]);
+    expect(updatedSessions([], { op: "remove", sessionId: "a" }, 2)).toEqual([]);
+  });
+
+  it("turns resolutions into answered records, skipping recorded, unknown and unattributed ones", () => {
+    const before = teamSession("t1", { attention: [attention("r1", { text: "Ship?" }), attention("r2"), attention("r3")] });
+    const records = resolvedRecords(
+      { answered: [{ key: needsYouKey("t1", "r2"), sessionLabel: "x", owner: "x", question: "x", answer: null, by: "you", at: 1 }], myUid: null },
+      before,
+      [
+        { requestId: "r1", reason: "answered_remote", at: 0 },
+        { requestId: "r2", reason: "answered_remote", at: 5 },
+        { requestId: "r9", reason: "answered_remote", at: 5 },
+        { requestId: "r3", reason: "superseded", at: 5 },
+      ],
+      99,
+    );
+    expect(records).toEqual([expect.objectContaining({ key: needsYouKey("t1", "r1"), question: "Ship?", by: "a teammate", at: 99 })]);
+    expect(resolvedRecords({ answered: [], myUid: null }, before, [], 1)).toEqual([]);
   });
 });

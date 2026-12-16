@@ -12,6 +12,7 @@ import type { AttentionListener, AttentionSource } from "../live-work.js";
 import type { AnswerResult } from "../../agents/attention/tracker.js";
 import { describeAnswer, needsYouKey, type NeedsYouItem } from "./needs-you.js";
 import { recordAnswered, setPendingAnswer } from "./team-store.js";
+import { mapWith, mapWithout } from "../readonly-map.js";
 
 export interface LocalLiveState {
   /** Open attention per local session id (only sessions with something open). */
@@ -30,12 +31,58 @@ export interface LocalLiveDeps {
   subscribeSessions: (listener: () => void) => () => void;
 }
 
+/** The open attention per session with `sessionId` set to `list`, or removed when it is empty. */
+export function withSessionAttention(
+  attention: Readonly<Record<string, SessionAttention[]>>,
+  sessionId: string,
+  list: SessionAttention[],
+): Record<string, SessionAttention[]> {
+  const others = Object.fromEntries(Object.entries(attention).filter(([id]) => id !== sessionId));
+  return list.length > 0 ? { ...others, [sessionId]: list } : others;
+}
+
+interface Attachment {
+  source: AttentionSource;
+  listener: AttentionListener;
+}
+
+/** The attention listeners startLocalLive keeps on local sessions (edge state: it owns the listeners). */
+class AttentionAttachments {
+  private attached: ReadonlyMap<string, Attachment> = new Map();
+
+  has(sessionId: string): boolean {
+    return this.attached.has(sessionId);
+  }
+
+  attach(sessionId: string, source: AttentionSource, listener: AttentionListener): void {
+    source.on("attention", listener);
+    this.attached = mapWith(this.attached, sessionId, { source, listener });
+  }
+
+  /** Detach the sessions that are not in `liveIds`; returns their ids. */
+  detachMissing(liveIds: ReadonlySet<string>): string[] {
+    const gone = [...this.attached.keys()].filter((id) => !liveIds.has(id));
+    gone.forEach((id) => this.detach(id));
+    return gone;
+  }
+
+  detachAll(): void {
+    [...this.attached.keys()].forEach((id) => this.detach(id));
+  }
+
+  private detach(sessionId: string): void {
+    const entry = this.attached.get(sessionId);
+    entry?.source.removeListener("attention", entry.listener);
+    this.attached = mapWithout(this.attached, sessionId);
+  }
+}
+
 /**
  * Start following local sessions. Returns the stop function. Listeners are
  * attached once per session and removed when it leaves the list.
  */
 export function startLocalLive(deps: LocalLiveDeps): () => void {
-  const attached = new Map<string, { source: AttentionSource; listener: AttentionListener }>();
+  const attachments = new AttentionAttachments();
   const plan = new PlanTracker({
     getOrchestratorSessionId: deps.getOrchestratorSessionId,
     listSessions: deps.listSessions,
@@ -44,35 +91,24 @@ export function startLocalLive(deps: LocalLiveDeps): () => void {
   });
 
   const setAttention = (sessionId: string, list: SessionAttention[]) => {
-    localLiveStore.setState((s) => {
-      const next = { ...s.attention };
-      if (list.length > 0) next[sessionId] = list;
-      else delete next[sessionId];
-      return { attention: next };
+    localLiveStore.setState((s) => ({ attention: withSessionAttention(s.attention, sessionId, list) }));
+  };
+
+  const follow = (sessionId: string) => {
+    if (attachments.has(sessionId)) return;
+    const source = deps.getSession(sessionId);
+    if (!source) return;
+    attachments.attach(sessionId, source, (list) => {
+      setAttention(sessionId, list);
+      plan.update();
     });
+    setAttention(sessionId, source.openAttention);
   };
 
   const sync = () => {
     const sessions = deps.listSessions();
-    const ids = new Set(sessions.map((s) => s.id));
-    for (const session of sessions) {
-      if (attached.has(session.id)) continue;
-      const source = deps.getSession(session.id);
-      if (!source) continue;
-      const listener: AttentionListener = (list) => {
-        setAttention(session.id, list);
-        plan.update();
-      };
-      source.on("attention", listener);
-      attached.set(session.id, { source, listener });
-      setAttention(session.id, source.openAttention);
-    }
-    for (const [id, entry] of attached) {
-      if (ids.has(id)) continue;
-      entry.source.removeListener("attention", entry.listener);
-      attached.delete(id);
-      setAttention(id, []);
-    }
+    sessions.forEach((session) => follow(session.id));
+    attachments.detachMissing(new Set(sessions.map((s) => s.id))).forEach((id) => setAttention(id, []));
     plan.update();
     if (!deps.getOrchestratorSessionId() && localLiveStore.getState().plan) localLiveStore.setState({ plan: null });
   };
@@ -81,8 +117,7 @@ export function startLocalLive(deps: LocalLiveDeps): () => void {
   const unsubscribe = deps.subscribeSessions(sync);
   return () => {
     unsubscribe();
-    for (const entry of attached.values()) entry.source.removeListener("attention", entry.listener);
-    attached.clear();
+    attachments.detachAll();
     localLiveStore.setState({ attention: {}, plan: null });
   };
 }
@@ -103,12 +138,9 @@ export async function answerLocally(
     return { ok: false, error: "session_gone" };
   }
   setPendingAnswer(key, { state: "sending" });
-  let result: AnswerResult;
-  try {
-    result = await source.answerAttention(item.requestId, answer);
-  } catch {
-    result = { ok: false, error: "write_failed" };
-  }
+  const result = await Promise.resolve()
+    .then(() => source.answerAttention(item.requestId, answer))
+    .catch((): AnswerResult => ({ ok: false, error: "write_failed" }));
   if (result.ok) {
     setPendingAnswer(key, null);
     recordAnswered({
