@@ -4,6 +4,9 @@ import { Shell } from "./ui/layout/shell.js";
 import { NewSessionDialog } from "./ui/components/new-session-dialog.js";
 import { SettingsPanel } from "./ui/components/settings-panel.js";
 import { HelpModal } from "./ui/components/help-modal.js";
+import { ContextPanel } from "./ui/components/context-panel.js";
+import { useContextDetailOpen, useSessionContext } from "./ui/hooks/use-session-context.js";
+import { contextTracker } from "./memory/context-tracker.js";
 import { AdoptAgentDialog } from "./ui/components/adopt-agent-dialog.js";
 import { TeamView } from "./ui/components/team-view.js";
 import { startLocalLiveTracking, startTeam, stopTeam } from "./relay/team/index.js";
@@ -71,6 +74,9 @@ export function App(): React.ReactElement {
     : null;
 
   const portalConnected = usePortalConnected(activeSessionId);
+  const contextOpen = useContextDetailOpen() && activeSessionId !== null;
+  const activeContext = useSessionContext(activeSessionId);
+  const activeName = sessions.find((s) => s.id === activeSessionId)?.displayName ?? "";
 
   const toggleHelp = useCallback(() => setShowHelp((v) => !v), []);
   const closeHandoff = useCallback(() => setHandoffSourceId(null), []);
@@ -111,7 +117,7 @@ export function App(): React.ReactElement {
 
   useRawInput(
     activeInstance,
-    !showNewSession && !showSettings && !showHelp && !showAdoptDialog && !handoffSourceId && !showTeam,
+    !showNewSession && !showSettings && !showHelp && !showAdoptDialog && !handoffSourceId && !showTeam && !contextOpen,
     paneWidth,
     paneRows,
     paneLeft,
@@ -162,6 +168,14 @@ export function App(): React.ReactElement {
     <Box flexDirection="column" width={columns} height={rows} overflow="hidden">
       {showHelp ? (
         <HelpModal onClose={() => setShowHelp(false)} />
+      ) : contextOpen ? (
+        <ContextPanel
+          view={activeContext}
+          sessionName={activeName}
+          width={Math.min(100, columns - 4)}
+          maxRows={rows}
+          onClose={() => contextTracker.getState().closeDetail()}
+        />
       ) : showAdoptDialog ? (
         <AdoptAgentDialog
           agents={detectedAgents}
