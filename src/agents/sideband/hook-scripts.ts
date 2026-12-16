@@ -5,30 +5,81 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { RELAY_HOOK_RPC_MJS } from "./relay-hook-rpc-script.js";
 
 const HOOK_DIR = path.join(os.homedir(), ".config", "flaio", "hooks");
+
+/** Directory the hook scripts are installed in (~/.config/flaio/hooks). */
+export function hookScriptDir(): string {
+  return HOOK_DIR;
+}
 
 // ---------------------------------------------------------------------------
 // Hook script content
 // ---------------------------------------------------------------------------
 
+/** Default unix socket of the observed-sessions daemon (`flaio daemon`). */
+export function defaultDaemonSocketPath(): string {
+  return path.join(os.homedir(), ".config", "flaio", "run", "daemon.sock");
+}
+
 /**
- * Shell script that appends hook JSON from stdin to the sideband events file.
- * Accepts the hook event name as $1 and injects it into the JSON.
- * No-op when FLAIO_SIDEBAND_DIR is not set (safe for normal CLI usage).
+ * relay-hook.sh <Event>: the hook every Claude Code event runs. It never
+ * blocks Claude and never fails it (always exit 0).
+ *
+ * Managed (a session a Flaio tab started): FLAIO_SIDEBAND_DIR is set AND
+ * `$dir/owner.pid` is missing or names this claude ($CLAUDE_PID). The first
+ * SessionStart in a fresh sideband dir claims it. A claude started by hand
+ * inside a Flaio tab (or by Claude itself) inherits FLAIO_SIDEBAND_DIR but has
+ * another pid, so it no longer writes into the tab's events.jsonl.
+ *
+ * Anything else goes to the observed-sessions daemon over its unix socket,
+ * when one is listening (`-S` check first, so nothing starts without one).
+ * Summary runs (FLAIO_SUMMARY_RUN=1, K3) are dropped so they never become
+ * observed sessions.
  */
 /* eslint-disable no-useless-escape -- \$ prevents template literal interpolation in shell scripts */
-const RELAY_HOOK_SH = `#!/bin/sh
-# Support both new and legacy env var names
-dir="\${FLAIO_SIDEBAND_DIR:-\$CODE_RELAY_SIDEBAND_DIR}"
-[ -z "$dir" ] && exit 0
+export const RELAY_HOOK_SH = `#!/bin/sh
+# relay-hook.sh <Event> (Flaio). Never blocks or fails Claude: always exits 0.
 hook="\$1"
 [ -z "$hook" ] && exit 0
-input=$(cat)
+[ "$FLAIO_SUMMARY_RUN" = "1" ] && exit 0
+# Support both new and legacy env var names
+dir="\${FLAIO_SIDEBAND_DIR:-\$CODE_RELAY_SIDEBAND_DIR}"
+if [ -n "$dir" ] && [ -d "$dir" ]; then
+  owner=""
+  [ -f "$dir/owner.pid" ] && owner=$(cat "$dir/owner.pid" 2>/dev/null)
+  if [ -z "$owner" ] && [ "$hook" = "SessionStart" ] && [ -n "$CLAUDE_PID" ]; then
+    printf '%s\\n' "$CLAUDE_PID" > "$dir/owner.pid"
+    owner="$CLAUDE_PID"
+  fi
+  if [ -z "$owner" ] || [ "$owner" = "$CLAUDE_PID" ]; then
+    input=$(cat)
+    [ -z "$input" ] && exit 0
+    # Inject the hook event name at the start of the JSON object.
+    # Uses printf instead of sed to avoid shell injection via $hook.
+    printf '{"hook":"%s",%s\\n' "$hook" "\${input#\\{}" >> "$dir/events.jsonl"
+    exit 0
+  fi
+fi
+# Not this Flaio tab's own agent: hand the event to the observer daemon, if one is listening.
+sock="\${FLAIO_DAEMON_SOCKET:-\$HOME/.config/flaio/run/daemon.sock}"
+[ -S "$sock" ] || exit 0
+input=$(cat | tr -d '\\r\\n')
 [ -z "$input" ] && exit 0
-# Inject the hook event name at the start of the JSON object.
-# Uses printf instead of sed to avoid shell injection via $hook.
-printf '{"hook":"%s",%s\\n' "$hook" "\${input#\\{}" >> "$dir/events.jsonl"
+pid=$(printf '%s' "$CLAUDE_PID" | tr -cd '0-9')
+[ -z "$pid" ] && pid=0
+hk=$(printf '%s' "$hook" | tr -cd 'A-Za-z0-9_')
+entry=$(printf '%s' "$CLAUDE_CODE_ENTRYPOINT" | tr -cd 'A-Za-z0-9._-')
+parent=$(printf '%s' "$FLAIO_SESSION_ID" | tr -cd 'A-Za-z0-9._-')
+line=$(printf '{"v":1,"type":"event","hook":"%s","claudePid":%s,"entrypoint":"%s","flaioParentSessionId":"%s","payload":%s}' "$hk" "$pid" "$entry" "$parent" "$input")
+if command -v nc >/dev/null 2>&1; then
+  printf '%s\\n' "$line" | nc -U -w 1 "$sock" >/dev/null 2>&1
+else
+  rpc="$(dirname "$0")/relay-hook-rpc.mjs"
+  [ -f "$rpc" ] && printf '%s\\n' "$line" | node "$rpc" forward >/dev/null 2>&1
+fi
+exit 0
 `;
 /* eslint-enable no-useless-escape */
 
@@ -48,16 +99,27 @@ printf '%s' "$input" > "$dir/metadata.json"
 // Install scripts to disk
 // ---------------------------------------------------------------------------
 
-export async function installHookScripts(): Promise<{ hookPath: string; statusLinePath: string }> {
-  await fs.mkdir(HOOK_DIR, { recursive: true });
+export interface InstalledHookScripts {
+  hookPath: string;
+  statusLinePath: string;
+  /** Node helper for the events that wait for an answer (SessionStart, PermissionRequest, Stop). */
+  rpcPath: string;
+}
 
-  const hookPath = path.join(HOOK_DIR, "relay-hook.sh");
-  const statusLinePath = path.join(HOOK_DIR, "relay-statusline.sh");
+export async function installHookScripts(dir: string = HOOK_DIR): Promise<InstalledHookScripts> {
+  await fs.mkdir(dir, { recursive: true });
+
+  const hookPath = path.join(dir, "relay-hook.sh");
+  const statusLinePath = path.join(dir, "relay-statusline.sh");
+  const rpcPath = path.join(dir, "relay-hook-rpc.mjs");
 
   await fs.writeFile(hookPath, RELAY_HOOK_SH, { mode: 0o755 });
   await fs.writeFile(statusLinePath, RELAY_STATUSLINE_SH, { mode: 0o755 });
+  await fs.writeFile(rpcPath, RELAY_HOOK_RPC_MJS, { mode: 0o755 });
+  // writeFile's mode applies only on creation: refresh it on upgrades too.
+  await Promise.all([fs.chmod(hookPath, 0o755), fs.chmod(statusLinePath, 0o755), fs.chmod(rpcPath, 0o755)]);
 
-  return { hookPath, statusLinePath };
+  return { hookPath, statusLinePath, rpcPath };
 }
 
 // ---------------------------------------------------------------------------
