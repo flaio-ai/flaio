@@ -34,6 +34,7 @@ const RelayViewerJoinedSchema = z.object({
   type: z.literal("relay_viewer_joined"),
   sessionId: z.string(),
   viewerId: z.string(),
+  readonly: z.boolean().optional(),
 });
 
 const RelayViewerLeftSchema = z.object({
@@ -57,6 +58,7 @@ const RelayViewerPublicKeySchema = z.object({
   sessionId: z.string(),
   viewerId: z.string(),
   publicKey: z.string(),
+  readonly: z.boolean().optional(),
 });
 
 const RelayEncryptedInputSchema = z.object({

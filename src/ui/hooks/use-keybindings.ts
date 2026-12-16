@@ -17,6 +17,10 @@ interface KeybindingActions {
   onToggleHelp: () => void;
   onAdoptAgent: () => void;
   onHandoff?: () => void;
+  /** Alt+T: the Team view (needs you, everyone's live sessions). */
+  onToggleTeam?: () => void;
+  /** A view that reads plain keys (the Team view) is open: "?" is not help then. */
+  plainKeysTaken?: boolean;
 }
 
 export function useKeybindings(actions: KeybindingActions): void {
@@ -89,7 +93,7 @@ export function useKeybindings(actions: KeybindingActions): void {
     }
 
     // Ctrl+G or ? (when no session): Toggle help
-    if ((key.ctrl && input === "g") || (input === "?" && !store.activeSessionId)) {
+    if ((key.ctrl && input === "g") || (input === "?" && !store.activeSessionId && !actions.plainKeysTaken)) {
       actions.onToggleHelp();
       return;
     }
@@ -103,6 +107,12 @@ export function useKeybindings(actions: KeybindingActions): void {
     // Alt+H: Hand off the active session to another agent (ESC prefix or macOS Option+H = ˙)
     if ((key.meta && input === "h") || input === "˙") {
       actions.onHandoff?.();
+      return;
+    }
+
+    // Alt+T: Team view (ESC prefix or macOS Option+T = †)
+    if ((key.meta && input === "t") || input === "†") {
+      actions.onToggleTeam?.();
       return;
     }
 

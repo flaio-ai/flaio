@@ -88,6 +88,11 @@ interface SessionOverviewRowProps {
   width: number;
   /** Orchestrator, a session it started, a job worker or a plain session (default). */
   role?: SessionRowRole;
+  /**
+   * Second line from the orchestrator's plan, replacing `agent · activity`:
+   * progress on the ◎ row ("▰▰▱▱ 2/4 done"), the step on a ↳ row ("▸ Add login").
+   */
+  planLine?: string | null;
 }
 
 const MARKER_COLORS: Record<SessionRowRole, string | undefined> = {
@@ -98,7 +103,7 @@ const MARKER_COLORS: Record<SessionRowRole, string | undefined> = {
   plain: undefined,
 };
 
-function SessionOverviewRowInner({ session, index, isActive, width, role = session.isOrchestrator ? "orchestrator" : "plain" }: SessionOverviewRowProps): React.ReactElement {
+function SessionOverviewRowInner({ session, index, isActive, width, role = session.isOrchestrator ? "orchestrator" : "plain", planLine = null }: SessionOverviewRowProps): React.ReactElement {
   const indicator =
     session.status === "exited"
       ? session.exitCode === 0
@@ -116,7 +121,9 @@ function SessionOverviewRowInner({ session, index, isActive, width, role = sessi
   const maxName = Math.max(4, innerWidth - indent - label.length - marker.length - 2);
   const rawName = session.isOrchestrator ? "Orchestrator" : path.basename(session.cwd) || session.cwd;
   const name = truncateToWidth(rawName, maxName);
-  const detail = chalk.dim(overviewDetailLine(session, innerWidth - indent, role));
+  const detail = planLine
+    ? (role === "orchestrator" ? chalk.magenta : chalk.dim)(truncateToWidth(planLine, Math.max(0, innerWidth - indent)))
+    : chalk.dim(overviewDetailLine(session, innerWidth - indent, role));
   const borderColor = isActive ? "cyan" : session.isOrchestrator ? "magenta" : "gray";
 
   return (
