@@ -86,6 +86,21 @@ describe("LiveWorkReporter", () => {
     expect(s.answerAttention).not.toHaveBeenCalled();
   });
 
+  it("re-sends the open set when an answer is not applied, so the relay's copy stays right", async () => {
+    const { reporter, sessions, sent } = setup();
+    const s = new FakeSession();
+    s.openAttention = [question];
+    s.answerAttention.mockResolvedValueOnce({ ok: false, error: "stale" });
+    sessions.set("s1", s);
+    expect(await reporter.handleAnswer(answerMsg())).toEqual({ ok: false, error: "stale" });
+    expect(sent).toEqual([{ type: "cli_session_attention", sessionId: "s1", attention: [question] }]);
+
+    const ro = setup({ shareMode: "read-only" });
+    ro.sessions.set("s1", s);
+    await ro.reporter.handleAnswer(answerMsg());
+    expect(ro.sent).toEqual([{ type: "cli_session_attention", sessionId: "s1", attention: [question] }]);
+  });
+
   it("never throws when the session's answer fails", async () => {
     const { reporter, sessions } = setup();
     const s = new FakeSession();

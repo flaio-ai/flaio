@@ -75,6 +75,13 @@ export class LiveWorkReporter {
     if (sessionId === this.deps.getOrchestratorSessionId()) this.plan.resend();
   }
 
+  /** Send the session's current open set (it is the source of truth; the relay mirrors it). */
+  private resendAttention(sessionId: string, session?: AttentionSource | null): void {
+    const source = session ?? this.deps.getSession(sessionId);
+    if (!source) return;
+    this.deps.send({ type: "cli_session_attention", sessionId, attention: source.openAttention });
+  }
+
   /** Sessions changed (added, removed, status): recompute the plan. */
   sessionsChanged(): void {
     this.plan.update();
@@ -86,16 +93,22 @@ export class LiveWorkReporter {
     const who = msg.answeredBy.name ?? msg.answeredBy.uid;
     if (this.deps.shareMode() === "read-only") {
       log(`relay: ignoring answer from ${who} for ${msg.sessionId} (read-only mode)`);
+      this.resendAttention(msg.sessionId);
       return { ok: false, error: "read_only" };
     }
     if (!this.deps.allowAnswer(msg.sessionId)) {
       log(`relay: rate limited answer for ${msg.sessionId}`);
+      this.resendAttention(msg.sessionId);
       return { ok: false, error: "rate_limited" };
     }
     const session = this.deps.getSession(msg.sessionId);
     if (!session) return { ok: false, error: "session_gone" };
     try {
       const result = await session.answerAttention(msg.requestId, msg.answer);
+      // The relay drops the item from its copy when it routes an answer. On
+      // success the tracker's change event already sent the new set; on a
+      // refusal, send the set again so a still-open item reappears.
+      if (!result.ok) this.resendAttention(msg.sessionId, session);
       log(
         result.ok
           ? `relay: ${who} answered ${msg.requestId} on ${msg.sessionId} (${msg.answer.type})`
@@ -103,6 +116,7 @@ export class LiveWorkReporter {
       );
       return result;
     } catch (err) {
+      this.resendAttention(msg.sessionId, session);
       log(`relay: answer for ${msg.sessionId} failed: ${err instanceof Error ? err.message : String(err)}`);
       return { ok: false, error: "write_failed" };
     }
