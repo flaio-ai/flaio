@@ -167,11 +167,8 @@
     }
   },
   "src/app.tsx": {
-    "max-lines": {
-      "count": 1
-    },
     "no-restricted-syntax": {
-      "count": 7
+      "count": 6
     }
   },
   "src/cli-utils.ts": {
@@ -458,7 +455,7 @@
       "count": 1
     },
     "no-restricted-syntax": {
-      "count": 43
+      "count": 40
     }
   },
   "src/mcp/server.ts": {
@@ -1275,12 +1272,6 @@
   "src/ui/layout/status-bar.tsx": {
     "max-lines": {
       "count": 1
-    },
-    "no-restricted-imports": {
-      "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 5
     }
   },
   "src/ui/session-rows.ts": {
