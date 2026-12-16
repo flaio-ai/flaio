@@ -18,6 +18,8 @@ import {
   type HookEvent,
 } from "./sideband/status-resolver.js";
 import { sessionMetadataStore, type SessionMetadata } from "./session-metadata.js";
+import { AttentionTracker, type AnswerResult } from "./attention/tracker.js";
+import type { SessionAttention } from "../contracts/live-sessions.js";
 import { trackCliEvent, startSpanAsync, startTransaction } from "../analytics/index.js";
 
 const HOOK_RESOLVERS: Record<string, (event: HookEvent) => ResolvedStatus> = {
@@ -131,6 +133,13 @@ export class AgentSession extends EventEmitter {
   private sessionSpan: Sentry.Span | null = null;
   private sessionStartTime: number | null = null;
 
+  /**
+   * What the session needs from a person (questions, approvals). Claude Code
+   * sessions are read from their hooks; other drivers from status changes and
+   * the screen. Emits "attention" with the open set.
+   */
+  private readonly attention: AttentionTracker;
+
   /** Cleanup of the spawn extras (see setSessionSpawnExtender). */
   private disposeSpawnExtras: (() => void) | null = null;
 
@@ -150,6 +159,8 @@ export class AgentSession extends EventEmitter {
     this.xterm = new XtermBridge(cols, rows, options.scrollback);
     this.screenBuffer = new ScreenBuffer(30);
     this.sideband = new SidebandReceiver(this.id);
+    this.attention = new AttentionTracker({ driverName: driver.name });
+    this.attention.on("change", (list: SessionAttention[]) => this.emit("attention", list));
 
     // Wire PTY output → xterm → screen buffer + OSC parsing
     this.pty.on("data", (data) => {
@@ -191,6 +202,7 @@ export class AgentSession extends EventEmitter {
       });
 
       this.setStatus("exited");
+      this.attention.clear();
       this._detailedStatus = { state: "exited" };
       this._currentTool = undefined;
       this.emit("detailed_status", this._detailedStatus, undefined);
@@ -210,6 +222,7 @@ export class AgentSession extends EventEmitter {
       const resolver = HOOK_RESOLVERS[this.driverName] ?? resolveFromClaudeHook;
       const resolved = resolver(event);
       this.applyResolvedStatus(resolved);
+      if (this.driverName === "claude") this.attention.onHook(event);
 
       if (resolved.agentStatus !== prevStatus) {
         trackCliEvent("cli_status_transition", {
@@ -240,6 +253,16 @@ export class AgentSession extends EventEmitter {
 
   get currentTool(): string | undefined {
     return this._currentTool;
+  }
+
+  /** Open attention items (questions, approvals), oldest first. */
+  get openAttention(): SessionAttention[] {
+    return this.attention.list();
+  }
+
+  /** Answer an open attention item (from the web): typed into the agent's terminal. */
+  answerAttention(requestId: string, answer: unknown): Promise<AnswerResult> {
+    return this.attention.answer(requestId, answer, this);
   }
 
   /** Agent CLI session id / transcript path as last reported by the agent. */
@@ -279,6 +302,10 @@ export class AgentSession extends EventEmitter {
     if (this._status === status) return;
     this._status = status;
     this.lastStatusChangeTime = Date.now();
+    // Claude Code describes its prompts in hooks; everything else is read off the screen.
+    if (this.driverName !== "claude" || !this.sidebandActive) {
+      this.attention.onStatus(status, () => this.xterm.extractPlainText(200));
+    }
     this.emit("status", status);
   }
 
