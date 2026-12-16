@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSummaryRequest, parseSummaryAnswer, summaryMarkers } from "./summary-format.js";
+import { buildSummaryRequest, firstPrUrl, parseSummaryAnswer, summaryMarkers } from "./summary-format.js";
 
 const NONCE = "ab12cd34";
 const { begin, end } = summaryMarkers(NONCE);
@@ -51,5 +51,17 @@ describe("parseSummaryAnswer", () => {
   it("does not accept another nonce's markers", () => {
     const { begin: b2, end: e2 } = summaryMarkers("ffffffff");
     expect(parseSummaryAnswer(`${b2}\nx\n${e2}`, NONCE)).toEqual({ ok: false, reason: "no_markers" });
+  });
+});
+
+describe("firstPrUrl", () => {
+  it("takes the first PR line that is a pull request url of the repository", () => {
+    const lines = ["did things", "PR: https://example.com/x", "**PR**: https://github.com/o/r/pull/7).", "PR: https://github.com/o/r/pull/8"];
+    expect(firstPrUrl(lines, "o/r")).toBe("https://github.com/o/r/pull/7");
+  });
+
+  it("is null without PR lines, and for a PR of another repository", () => {
+    expect(firstPrUrl([], undefined)).toBeNull();
+    expect(firstPrUrl(["PR: https://github.com/a/b/pull/1"], "o/r")).toBeNull();
   });
 });

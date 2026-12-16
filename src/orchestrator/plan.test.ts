@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { OrchestratorPlan } from "../contracts/live-sessions.js";
-import { PlanTracker, _clearPlanStepTitles, recordPlanStepTitle, stepStatusFor, stepTitleFrom, type PlanSession } from "./plan.js";
+import type { OrchestratorPlan, OrchestratorPlanStep } from "../contracts/live-sessions.js";
+import {
+  PlanTracker,
+  _clearPlanStepTitles,
+  closedStep,
+  mergePlanSteps,
+  recordPlanStepTitle,
+  stepStatusFor,
+  stepTitleFrom,
+  trimPlanSteps,
+  type PlanSession,
+} from "./plan.js";
 
 function child(id: string, patch: Partial<PlanSession> = {}): PlanSession {
   return { id, status: "running", driverName: "claude", displayName: "Claude Code", parentSessionId: "orch", ...patch };
@@ -105,5 +115,33 @@ describe("step helpers", () => {
     expect(stepTitleFrom("x".repeat(500))!.length).toBe(200);
     expect(stepTitleFrom("  \n ")).toBeNull();
     expect(stepTitleFrom(undefined)).toBeNull();
+  });
+});
+
+describe("plan step helpers", () => {
+  const step = (id: string, status: OrchestratorPlanStep["status"], child = true): OrchestratorPlanStep => ({
+    id,
+    title: id,
+    status,
+    ...(child ? { childSessionId: id } : {}),
+  });
+
+  it("closedStep keeps a finished outcome, makes a running step done, and drops the session", () => {
+    expect(closedStep(step("a", "failed"))).toEqual(step("a", "failed", false));
+    expect(closedStep(step("a", "running"))).toEqual(step("a", "done", false));
+    expect(closedStep(step("a", "blocked", false))).toEqual(step("a", "done", false));
+  });
+
+  it("mergePlanSteps keeps known steps in place, updates or closes them, and appends new ones", () => {
+    const merged = mergePlanSteps([step("a", "running"), step("b", "running")], [step("c", "running"), step("a", "blocked")]);
+    expect(merged).toEqual([step("a", "blocked"), step("b", "done", false), step("c", "running")]);
+    expect(mergePlanSteps([], [])).toEqual([]);
+  });
+
+  it("trimPlanSteps drops the oldest finished steps first, then the oldest of the rest", () => {
+    const steps = [step("r1", "running"), step("d1", "done"), step("r2", "running"), step("f1", "failed"), step("r3", "running")];
+    expect(trimPlanSteps(steps, 4).map((s) => s.id)).toEqual(["r1", "r2", "f1", "r3"]);
+    expect(trimPlanSteps(steps, 2).map((s) => s.id)).toEqual(["r2", "r3"]);
+    expect(trimPlanSteps(steps, 10)).toEqual(steps);
   });
 });

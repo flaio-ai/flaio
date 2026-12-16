@@ -89,20 +89,36 @@ export function toContextNote(item: TeamMemoryItem): ContextNote {
 }
 
 /** Merge `items` into `notes` by id (a newer copy replaces the old one in place). */
-function mergeNotes(notes: readonly ContextNote[], items: readonly TeamMemoryItem[], skip?: ReadonlySet<string>): ContextNote[] {
-  const out = [...notes];
-  const index = new Map(out.map((n, i) => [n.id, i]));
-  for (const item of items) {
-    if (skip?.has(item.id)) continue;
-    const note = toContextNote(item);
-    const at = index.get(note.id);
-    if (at !== undefined) out[at] = note;
-    else if (out.length < CONTEXT_NOTES_MAX) {
-      index.set(note.id, out.length);
-      out.push(note);
-    }
-  }
-  return out;
+export function mergeNotes(notes: readonly ContextNote[], items: readonly TeamMemoryItem[], skip?: ReadonlySet<string>): ContextNote[] {
+  return items
+    .filter((item) => !skip?.has(item.id))
+    .map(toContextNote)
+    .reduce(mergeNote, [...notes]);
+}
+
+/** Replace the note with the same id in place, else append it while there is room. */
+function mergeNote(notes: ContextNote[], note: ContextNote): ContextNote[] {
+  const at = notes.findIndex((n) => n.id === note.id);
+  if (at !== -1) return notes.map((n, i) => (i === at ? note : n));
+  return notes.length < CONTEXT_NOTES_MAX ? [...notes, note] : notes;
+}
+
+/**
+ * Record `how` uses of `ids`. A citation outranks a search hit; the first use
+ * of a kind is kept. Only a citation carries `why`.
+ */
+export function recordUses(
+  used: Readonly<Record<string, ContextUse>>,
+  ids: readonly string[],
+  how: SessionContextUseKind,
+  at: number,
+  why: string | undefined,
+): Record<string, ContextUse> {
+  return ids.reduce<Record<string, ContextUse>>((acc, id) => {
+    const prev = acc[id];
+    if (prev && (prev.how === "cited" || how === "search")) return acc;
+    return { ...acc, [id]: { how, at, ...(how === "cited" && why ? { why } : {}) } };
+  }, { ...used });
 }
 
 export function createContextTracker(now: () => number = Date.now) {
@@ -129,15 +145,8 @@ export function createContextTracker(now: () => number = Date.now) {
       recordUse(sessionId, ids, how, opts = {}) {
         if (ids.length === 0) return;
         update(sessionId, (view) => {
-          const used = { ...view.used };
-          const at = opts.at ?? now();
           const why = opts.why?.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 300);
-          for (const id of ids) {
-            const prev = used[id];
-            // A citation outranks a search hit; the first use of a kind is kept.
-            if (prev && (prev.how === "cited" || how === "search")) continue;
-            used[id] = { how, at, ...(how === "cited" && why ? { why } : {}) };
-          }
+          const used = recordUses(view.used, ids, how, opts.at ?? now(), why);
           const loadedIds = new Set(view.loaded.map((n) => n.id));
           const found = opts.items ? mergeNotes(view.found, opts.items, loadedIds) : view.found;
           return { ...view, used, found };
@@ -147,8 +156,7 @@ export function createContextTracker(now: () => number = Date.now) {
       clearSession(sessionId) {
         set((state) => {
           if (!state.sessions[sessionId]) return state;
-          const sessions = { ...state.sessions };
-          delete sessions[sessionId];
+          const { [sessionId]: _cleared, ...sessions } = state.sessions;
           return { sessions };
         });
       },

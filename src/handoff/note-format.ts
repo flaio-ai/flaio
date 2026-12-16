@@ -100,32 +100,24 @@ export type MarkedBlockResult = { ok: true; lines: string[] } | { ok: false; rea
  */
 export function extractMarkedBlock(text: string, begin: string, end: string): MarkedBlockResult {
   const lines = stripAnsi(text).split(/\r?\n|\r/).map(cleanLine);
-
-  let beginIdx = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (lines[i].includes(begin)) {
-      beginIdx = i;
-      break;
-    }
-  }
+  const beginIdx = lines.map((line) => line.includes(begin)).lastIndexOf(true);
   if (beginIdx < 0) return { ok: false, reason: "no_markers" };
-  let endIdx = -1;
-  for (let i = beginIdx; i < lines.length; i++) {
+  const endOffset = lines.slice(beginIdx).findIndex((line, offset) => {
     // Same line as the begin marker only when it comes after it (unwrapped raw output).
-    const from = i === beginIdx ? lines[i].indexOf(begin) + begin.length : 0;
-    if (lines[i].indexOf(end, from) >= 0) {
-      endIdx = i;
-      break;
-    }
-  }
-  if (endIdx < 0) return { ok: false, reason: "incomplete" };
+    const from = offset === 0 ? line.indexOf(begin) + begin.length : 0;
+    return line.indexOf(end, from) >= 0;
+  });
+  if (endOffset < 0) return { ok: false, reason: "incomplete" };
+  return { ok: true, lines: stripMarkers(lines.slice(beginIdx, beginIdx + endOffset + 1), begin, end) };
+}
 
-  const body = lines.slice(beginIdx, endIdx + 1);
-  body[0] = body[0].slice(body[0].indexOf(begin) + begin.length);
-  const last = body.length - 1;
-  const endAt = body[last].indexOf(end);
-  if (endAt >= 0) body[last] = body[last].slice(0, endAt);
-  return { ok: true, lines: body };
+/** The block's lines without the text up to the begin marker (first line) and from the end marker on (last line). */
+function stripMarkers(block: readonly string[], begin: string, end: string): string[] {
+  const [first = "", ...rest] = block;
+  const afterBegin = [first.slice(first.indexOf(begin) + begin.length), ...rest];
+  const last = afterBegin[afterBegin.length - 1] ?? "";
+  const endAt = last.indexOf(end);
+  return endAt >= 0 ? [...afterBegin.slice(0, -1), last.slice(0, endAt)] : afterBegin;
 }
 
 /**

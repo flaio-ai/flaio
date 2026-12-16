@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { TeamMemoryItem } from "../contracts/supervisor.js";
-import { CONTEXT_NOTES_MAX, CONTEXT_TITLE_MAX, contextCounts, createContextTracker, toContextNote } from "./context-tracker.js";
+import {
+  CONTEXT_NOTES_MAX,
+  CONTEXT_TITLE_MAX,
+  contextCounts,
+  createContextTracker,
+  mergeNotes,
+  recordUses,
+  toContextNote,
+} from "./context-tracker.js";
 
 const note = (id: string, extra: Partial<TeamMemoryItem> = {}): TeamMemoryItem => ({
   id,
@@ -87,5 +95,43 @@ describe("context tracker", () => {
     const tracker = createContextTracker();
     tracker.getState().addLoaded("s1", Array.from({ length: CONTEXT_NOTES_MAX + 20 }, (_, i) => note(`n${i}`)));
     expect(tracker.getState().sessions.s1?.loaded).toHaveLength(CONTEXT_NOTES_MAX);
+  });
+});
+
+describe("mergeNotes", () => {
+  it("replaces a known note in place, keeps the last copy of a repeated id, and appends new ones", () => {
+    const merged = mergeNotes([toContextNote(note("a")), toContextNote(note("b"))], [note("b", { title: "B1" }), note("c"), note("b", { title: "B2" })]);
+    expect(merged.map((n) => [n.id, n.title])).toEqual([
+      ["a", "Note a"],
+      ["b", "B2"],
+      ["c", "Note c"],
+    ]);
+  });
+
+  it("skips ids in `skip`, stops appending at the cap but still replaces, and handles no items", () => {
+    const full = Array.from({ length: CONTEXT_NOTES_MAX }, (_, i) => toContextNote(note(`n${i}`)));
+    const merged = mergeNotes(full, [note("new"), note("n0", { title: "fresh" }), note("n1", { title: "skipped" })], new Set(["n1"]));
+    expect(merged).toHaveLength(CONTEXT_NOTES_MAX);
+    expect(merged[0]?.title).toBe("fresh");
+    expect(merged[1]?.title).toBe("Note n1");
+    expect(mergeNotes([], [])).toEqual([]);
+  });
+});
+
+describe("recordUses", () => {
+  it("lets a citation replace a search hit but keeps the first citation", () => {
+    const searched = recordUses({}, ["a", "b"], "search", 1, "ignored");
+    expect(searched).toEqual({ a: { how: "search", at: 1 }, b: { how: "search", at: 1 } });
+    const cited = recordUses(searched, ["a"], "cited", 2, "shaped it");
+    expect(cited.a).toEqual({ how: "cited", at: 2, why: "shaped it" });
+    expect(recordUses(cited, ["a"], "cited", 3, "later").a).toEqual({ how: "cited", at: 2, why: "shaped it" });
+    expect(recordUses(cited, ["a"], "search", 4, undefined).a?.how).toBe("cited");
+  });
+
+  it("returns an equal copy for no ids and does not mutate the input", () => {
+    const used = { a: { how: "search" as const, at: 1 } };
+    expect(recordUses(used, [], "cited", 2, undefined)).toEqual(used);
+    recordUses(used, ["b"], "cited", 2, "x");
+    expect(used).toEqual({ a: { how: "search", at: 1 } });
   });
 });

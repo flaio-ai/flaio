@@ -6,6 +6,7 @@ import {
   isActiveTeamMemoryStatus,
   mergeSessionContextUses,
   normalizeTeamMemoryStatus,
+  SESSION_CONTEXT_LIMITS,
   sanitizeSessionContextUses,
 } from "./supervisor.js";
 
@@ -55,5 +56,18 @@ describe("round 3 CLI contract mirror", () => {
     const uses = sanitizeSessionContextUses([{ id: "m1", how: "cited", at: 1, why: "  shaped it " }, { id: "", how: "cited", at: 1 }, { id: "m2", how: "guess", at: 1 }]);
     expect(uses).toEqual([{ id: "m1", how: "cited", at: 1, why: "shaped it" }]);
     expect(mergeSessionContextUses(uses, [{ id: "m1", how: "cited", at: 5 }, { id: "m1", how: "search", at: 5 }])).toHaveLength(2);
+  });
+
+  it("merges only unseen uses, the first per (id, how), and stops at the cap", () => {
+    const incoming = [
+      { id: "a", how: "search" as const, at: 1 },
+      { id: "a", how: "search" as const, at: 2 },
+      { id: "b", how: "cited" as const, at: 3 },
+    ];
+    expect(mergeSessionContextUses([], incoming)).toEqual([incoming[0], incoming[2]]);
+    const full = Array.from({ length: SESSION_CONTEXT_LIMITS.used }, (_, i) => ({ id: `n${i}`, how: "cited" as const, at: i }));
+    expect(mergeSessionContextUses(full, incoming)).toEqual(full);
+    expect(mergeSessionContextUses(full.slice(1), incoming)).toEqual([...full.slice(1), incoming[0]]);
+    expect(sanitizeSessionContextUses("nope")).toEqual([]);
   });
 });
