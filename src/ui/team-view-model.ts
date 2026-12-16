@@ -143,8 +143,7 @@ export function buildTeamView({ needs, answered, pending, groups, selected, widt
   };
 
   // ---- Needs you
-  const answerable = needs.filter((n) => n.mode !== "none").length;
-  push([seg(" NEEDS YOU", sectionStyle), seg(needs.length > 0 ? ` ${answerable}` : "", chalk.hex("#FFA500").bold)]);
+  push([seg(" NEEDS YOU", sectionStyle), seg(needs.length > 0 ? ` ${needs.length}` : "", chalk.hex("#FFA500").bold)]);
   if (needs.length === 0) push([seg("   Nothing needs you right now.", dim)]);
   for (const item of needs) {
     const index = selectables.length;

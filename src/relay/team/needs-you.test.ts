@@ -22,7 +22,7 @@ describe("buildNeedsYou", () => {
     expect(items.map((i) => `${i.owner}:${i.requestId}`)).toEqual(["you:r1", "Ana Ruiz:r9"]);
   });
 
-  it("only the owner can answer a permission prompt; teammates answer questions", () => {
+  it("lists your approvals and teammates' questions, never a teammate's approval or CI notice", () => {
     const items = buildNeedsYou({
       local: [{ sessionId: "s1", label: "flaio", attention: [attention("mine", { kind: "approval", toolName: "Bash" })] }],
       team: [
@@ -33,9 +33,9 @@ describe("buildNeedsYou", () => {
     });
     const byId = Object.fromEntries(items.map((i) => [i.requestId, i]));
     expect(byId.mine?.mode).toBe("approval");
-    expect(byId.theirs).toMatchObject({ mode: "none", note: "only the owner can approve" });
     expect(byId.q?.mode).toBe("options");
-    expect(byId.ci).toMatchObject({ mode: "none", owner: "a teammate" });
+    // A teammate's approval and CI notice stay off the list (they show on their Live now row).
+    expect(items.map((i) => i.requestId)).toEqual(["mine", "q"]);
   });
 
   it("your session on another machine counts as yours (and its approval is yours to answer)", () => {
