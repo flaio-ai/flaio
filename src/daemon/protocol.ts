@@ -75,16 +75,20 @@ function str(value: unknown, max = 256): string {
   return typeof value === "string" ? value.slice(0, max) : "";
 }
 
+/** The JSON value of one line; undefined when it does not parse. */
+export function parseJsonLine(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+}
+
 const ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 /** Parse one line from a hook. Null for anything malformed or from another protocol version. */
 export function parseHookMessage(line: string): HookToDaemonMsg | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(line);
-  } catch {
-    return null;
-  }
+  const raw = parseJsonLine(line);
   if (!isRecord(raw) || raw.v !== DAEMON_PROTOCOL_VERSION || !isRecord(raw.payload)) return null;
   const pid = typeof raw.claudePid === "number" && Number.isInteger(raw.claudePid) && raw.claudePid > 0 ? raw.claudePid : 0;
   const parent = str(raw.flaioParentSessionId, 128);
@@ -166,12 +170,7 @@ export type DaemonToMcpMsg =
 
 /** Parse one line from `flaio mcp`. Null for anything that is not an MCP request of this protocol version. */
 export function parseMcpMessage(line: string): McpToDaemonMsg | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(line);
-  } catch {
-    return null;
-  }
+  const raw = parseJsonLine(line);
   if (!isRecord(raw) || raw.v !== DAEMON_PROTOCOL_VERSION) return null;
   if (raw.type === "mcp_hello") return { type: "mcp_hello" };
   if (raw.type !== "mcp_tool_call") return null;
