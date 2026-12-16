@@ -1,20 +1,16 @@
 import net from "node:net";
 import fs from "node:fs";
-import path from "node:path";
 import { EventEmitter } from "node:events";
 import { makeDebugLog } from "../connectors/debug.js";
 import {
-  HOOK_SOCKET_NAME,
   defaultHookSocketPath,
-  ensurePrivateSocketDir,
   exportHookSocketEnv,
-  fallbackHookSocketDir,
   getHookSocketPath,
   inodeOf,
   isSocketLive,
-  linkSocketAside,
   perProcessSocketPath,
 } from "./hook-socket.js";
+import { listenOnSocket, prepareSocketDir, releaseSocketServer, startHealTimer } from "./hook-socket-lifecycle.js";
 
 export {
   HOOK_SOCKET_PATH,
@@ -97,23 +93,7 @@ export class HookServer extends EventEmitter {
   }
 
   async start(): Promise<void> {
-    // Ensure socket directory exists (owner-only). A caller-supplied path's
-    // directory is the caller's responsibility (it may be e.g. /tmp itself).
-    if (this.usesDefaultDir) {
-      try {
-        ensurePrivateSocketDir(path.dirname(this.path));
-      } catch (err) {
-        // Default dir unusable (e.g. owned by another user): use a dir under
-        // our own config dir instead of failing startup. Clients find it via
-        // FLAIO_HOOK_SOCKET, exported below.
-        const fallback = fallbackHookSocketDir();
-        ensurePrivateSocketDir(fallback);
-        this.path = path.join(fallback, HOOK_SOCKET_NAME);
-        debugLog(`hooks: ${err instanceof Error ? err.message : String(err)} Using ${this.path} instead.`);
-      }
-    } else {
-      fs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 });
-    }
+    this.path = prepareSocketDir(this.path, this.usesDefaultDir);
     // Another Flaio process (a second TUI, a daemon) may already serve this
     // path. Unlinking its socket would silently cut its agents off (their MCP
     // calls would reach us and fail with an unknown token), so take a path of
@@ -126,14 +106,7 @@ export class HookServer extends EventEmitter {
     if (this.exportEnv) exportHookSocketEnv(this.path);
     await this.bind(this.path);
 
-    if (this.healIntervalMs > 0) {
-      this.healTimer = setInterval(() => {
-        void this.checkSocket().catch((err: unknown) => {
-          debugLog(`hooks: socket check failed: ${err instanceof Error ? err.message : String(err)}`);
-        });
-      }, this.healIntervalMs);
-      this.healTimer.unref();
-    }
+    this.healTimer = startHealTimer(this.healIntervalMs, () => this.checkSocket());
   }
 
   /**
@@ -169,7 +142,7 @@ export class HookServer extends EventEmitter {
     // Stop listening on the orphaned handle (connections in flight, such as a
     // pending permission request, finish on it) without touching a file that
     // is not ours, then listen again.
-    this.releaseServer(server, lost, false);
+    void releaseSocketServer(server, lost, false);
     this.server = null;
     this.boundInode = null;
     this.path = target;
@@ -181,58 +154,14 @@ export class HookServer extends EventEmitter {
 
   /** Listen on `socketPath` (removing a stale file there first). */
   private bind(socketPath: string): Promise<void> {
-    // Remove a stale socket file (no live server: checked by the caller, or a
-    // per-process path left by a crashed process with our pid).
-    try {
-      fs.unlinkSync(socketPath);
-    } catch {
-      // Doesn't exist — fine
-    }
-
-    return new Promise((resolve, reject) => {
-      const server = net.createServer((conn) => {
-        this.handleConnection(conn);
-      });
-
-      server.once("error", reject);
-
-      // Set restrictive umask before listen so the socket is created
-      // with owner-only permissions (no race window)
-      const oldUmask = process.umask(0o077);
-      server.listen(socketPath, () => {
-        process.umask(oldUmask);
-        server.off("error", reject);
-        server.on("error", (err) => debugLog(`hooks: server error: ${err.message}`));
+    return listenOnSocket(
+      socketPath,
+      (conn) => this.handleConnection(conn),
+      (server) => {
         this.server = server;
         this.boundInode = inodeOf(socketPath);
-        resolve();
-      });
-    });
-  }
-
-  /**
-   * Close `server`. Closing a unix socket server makes libuv unlink its path
-   * by name, so a file there that is not ours (another process bound its own
-   * socket after ours was removed) is hard-linked aside first and put back.
-   * Returns a promise that settles when every connection has ended.
-   */
-  private releaseServer(server: net.Server, socketPath: string, ours: boolean): Promise<void> {
-    const kept = ours ? null : linkSocketAside(socketPath);
-    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-    if (kept) {
-      try {
-        fs.renameSync(kept, socketPath);
-      } catch {
-        // Best effort: the other process can still be reached by its pid path.
-      }
-    } else if (ours) {
-      try {
-        fs.unlinkSync(socketPath);
-      } catch {
-        // Already removed by close()
-      }
-    }
-    return closed;
+      },
+    );
   }
 
   async stop(): Promise<void> {
@@ -245,7 +174,7 @@ export class HookServer extends EventEmitter {
     this.server = null;
     const ours = this.boundInode !== null && inodeOf(this.path) === this.boundInode;
     this.boundInode = null;
-    await this.releaseServer(server, this.path, ours);
+    await releaseSocketServer(server, this.path, ours);
   }
 
   private safeWrite(conn: net.Socket, data: string): void {
