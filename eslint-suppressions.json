@@ -450,7 +450,7 @@
   },
   "src/mcp/server.ts": {
     "functional/immutable-data": {
-      "count": 5
+      "count": 1
     },
     "functional/no-let": {
       "count": 1
