@@ -7,8 +7,9 @@
 //     propose_memory), when the relay is connected: drivers with
 //     ticketCapabilities.mcpConfig that also honour an MCP config in
 //     buildSpawnArgs (sessionSpawnCapabilities.mcpConfig);
-//   - the active entries as appended system prompt, layered narrowest first,, each one delimited as
-//     reference material and inside a size budget: drivers with
+//   - the active entries as appended system prompt, layered narrowest
+//     first, each one delimited as reference material and inside a size
+//     budget: drivers with
 //     appendSystemPrompt in both capability sets.
 // A driver that supports neither gets nothing, and the reason is recorded
 // (getMemoryDelivery, debug log).
