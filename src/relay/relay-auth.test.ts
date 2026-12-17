@@ -263,7 +263,7 @@ describe("login", () => {
   });
 
   it("refuses to start when the token URL has no /cli-token endpoint, sending nothing", async () => {
-    vi.stubEnv("CLI_TOKEN_URL", "https://example.test/token");
+    vi.stubEnv("FLAIO_TOKEN_URL", "https://example.test/token");
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     const { auth } = await freshProcess();
