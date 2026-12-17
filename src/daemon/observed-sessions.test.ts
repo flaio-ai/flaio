@@ -1,3 +1,4 @@
+import { MAX_SESSION_REKEYS } from "../relay/relay-session-ids.js";
 import { describe, expect, it, vi } from "vitest";
 import type { DaemonToHookMsg, HookToDaemonMsg } from "./protocol.js";
 import type { HookConnection } from "./socket-server.js";
@@ -228,6 +229,21 @@ describe("ObservedSessions: team notes stay in their context (K5)", () => {
     expect(contextOf(second)).not.toContain("Team secret plan");
   });
 
+  it("injects the relay's prompt as is, and never reuses one that rendered a private note", () => {
+    const relayPrompt = '<team-note author="Ana" kind="decision" title="Team secret plan">\nTeam only.\n</team-note>';
+    const { sessions } = setup();
+    const first = new FakeConn();
+    sessions.handleHook({ ...env, type: "session_start", payload: base }, first);
+    sessions.handleRelayMessage({ type: "relay_team_memory", sessionId: "obs-1", orgId: "o", repoFullName: "acme/app", entries: notes, prompt: relayPrompt });
+    expect(contextOf(first)).toContain(relayPrompt);
+    expect(contextOf(first)).toContain("Note ids, in the order of the blocks above: pub (repo); priv (team, private to your team).");
+
+    const second = new FakeConn();
+    sessions.handleHook({ ...env, claudePid: 99, type: "session_start", payload: { ...base, session_id: "c-9" } }, second);
+    expect(contextOf(second)).not.toContain("Team secret plan");
+    expect(contextOf(second)).toContain('<team-note id="pub" layer="repo"');
+  });
+
   it("forgets the directory cache when the relay connection is (re)established", () => {
     const { sessions, timers } = setup();
     const first = new FakeConn();
@@ -239,6 +255,35 @@ describe("ObservedSessions: team notes stay in their context (K5)", () => {
     // Nothing cached: it waits for its own delivery instead of reusing the old login's notes.
     expect(second.replies).toEqual([]);
     expect(timers.at(-1)?.ms).toBe(SESSION_START_NOTES_WAIT_MS);
+  });
+});
+
+describe("ObservedSessions: a refused session id", () => {
+  it("re-registers under a fresh id, keeps the claude mapping, and resends its state", () => {
+    const { sessions, sent } = setup();
+    sessions.handleHook(ev("SessionStart"), null);
+    expect(sessions.sessionIds()).toEqual(["obs-1"]);
+    sent.length = 0;
+    expect(sessions.handleRelayMessage({ type: "relay_session_register_refused", sessionId: "obs-1", reason: "session_id_in_use" })).toBe(true);
+    expect(sessions.sessionIds()).toEqual(["obs-2"]);
+    expect(sessions.flaioIdFor("c-1")).toBe("obs-2");
+    expect(sessions.findSession(4242, "/work/app")).toBe("obs-2");
+    expect(ofType(sent, "cli_register_session")[0]).toMatchObject({ sessionId: "obs-2", observed: { claudeSessionId: "c-1" } });
+    expect(ofType(sent, "cli_session_status")[0]).toMatchObject({ sessionId: "obs-2" });
+    // Later hooks of the same claude process land on the same session.
+    sessions.handleHook(ev("UserPromptSubmit"), null);
+    expect(sessions.sessionIds()).toEqual(["obs-2"]);
+  });
+
+  it("stays local after repeated refusals, and ignores unknown ids", () => {
+    const { sessions, sent } = setup();
+    sessions.handleHook(ev("SessionStart"), null);
+    Array.from({ length: MAX_SESSION_REKEYS + 2 }).forEach(() => {
+      const id = sessions.sessionIds()[0] ?? "";
+      sessions.handleRelayMessage({ type: "relay_session_register_refused", sessionId: id, reason: "session_id_in_use" });
+    });
+    expect(ofType(sent, "cli_register_session")).toHaveLength(1 + MAX_SESSION_REKEYS);
+    expect(sessions.handleRelayMessage({ type: "relay_session_register_refused", sessionId: "nope", reason: "session_id_in_use" })).toBe(false);
   });
 });
 

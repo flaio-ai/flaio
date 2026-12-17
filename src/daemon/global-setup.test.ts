@@ -182,6 +182,32 @@ describe("flaio setup --global / --uninstall (temp HOME + CLAUDE_CONFIG_DIR)", (
     expect(claudePaths({ HOME: home }).settingsPath).toBe(path.join(home, ".claude", "settings.json"));
   });
 
+  it("removes the same legacy hooks as the TUI start: renamed Flaio clones (package.json) and missing scripts", async () => {
+    const clone = path.join(home, "my-fork");
+    fs.mkdirSync(path.join(clone, "src", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(clone, "package.json"), JSON.stringify({ name: "flaio-cli" }));
+    fs.writeFileSync(path.join(clone, "src", "hooks", "hook.ts"), "");
+    const project = path.join(home, "project");
+    fs.mkdirSync(path.join(project, "src", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "project" }));
+    fs.writeFileSync(path.join(project, "src", "hooks", "hook.ts"), "");
+    const inClone = `npx tsx ${path.join(clone, "src", "hooks", "hook.ts")}`;
+    const missing = "npx tsx /Users/u/old-tools/src/hooks/post-tool-hook.ts";
+    const users = `npx tsx ${path.join(project, "src", "hooks", "hook.ts")}`;
+    const settingsPath = path.join(configDir, "settings.json");
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify({ hooks: { PreToolUse: [inClone, missing, users].map((command) => ({ matcher: "", hooks: [{ type: "command", command }] })) } }),
+    );
+
+    await runGlobalSetup({ yes: true, mcp: false, service: false }, deps());
+    const commands = JSON.stringify(JSON.parse(fs.readFileSync(settingsPath, "utf-8")));
+    expect(commands).not.toContain(inClone);
+    expect(commands).not.toContain(missing);
+    expect(commands).toContain(users);
+  });
+
   it("asks first, and changes nothing when the answer is no", async () => {
     const settingsPath = path.join(configDir, "settings.json");
     fs.mkdirSync(configDir, { recursive: true });

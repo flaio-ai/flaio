@@ -18,7 +18,11 @@ const LEGACY_PERMISSION = "npx tsx /usr/local/lib/node_modules/flaio-cli/dist/ho
 const LEGACY_POST_TOOL = "npx tsx /usr/local/lib/node_modules/flaio-cli/dist/hooks/post-tool-hook.ts";
 const LEGACY_NOTIFICATION = "npx tsx /Users/u/GitHub/code-relay/src/hooks/notification-hook.ts";
 const CURRENT_FLAIO = "/Users/u/.config/flaio/hooks/relay-hook.sh PermissionRequest";
-const USER_NPX = "npx tsx /Users/u/other/src/hooks/hook.ts";
+/** A user's own hook in the legacy format whose script exists (outside any Flaio package): kept. */
+const USER_SCRIPT = path.join(os.tmpdir(), "legacy-user-hook-test", "other", "src", "hooks", "hook.ts");
+const USER_NPX = `npx tsx ${USER_SCRIPT}`;
+fs.mkdirSync(path.dirname(USER_SCRIPT), { recursive: true });
+fs.writeFileSync(USER_SCRIPT, "// the user's own hook\n");
 
 function settingsWithLegacyHooks(): Record<string, unknown> {
   return {
@@ -95,8 +99,9 @@ describe("removeLegacyHooks", () => {
       `npx tsx ${path.join(clone, "src", "hooks", "hook.ts")}`,
       "node /Users/u/code-relay/src/hook.js",
     ];
+    fs.writeFileSync(path.join(project, "src", "hooks", "hook.ts"), "// notes hook\n");
     const users = [
-      "npx tsx /Users/u/other/src/hooks/hook.ts",
+      USER_NPX,
       `npx tsx ${path.join(project, "src", "hooks", "hook.ts")}`,
       "node /Users/u/flaio-notes/x/hooks/hook.js",
       "npx tsx /Users/u/flaio/src/hooks/hook.ts --extra",
@@ -109,5 +114,21 @@ describe("removeLegacyHooks", () => {
     expect(result.removed, result.removed.join("\n")).toHaveLength(ours.length);
     const left = JSON.parse(fs.readFileSync(settingsPath, "utf-8")) as { hooks: { PostToolUse: { hooks: { command: string }[] }[] } };
     expect(left.hooks.PostToolUse.map((e) => e.hooks[0]?.command)).toEqual(users);
+  });
+
+  it("removes a legacy-format hook whose script is gone, whatever its path says (npx would run the project's tsx)", async () => {
+    const gone = [
+      "npx tsx /Users/u/old-tools/src/hooks/hook.ts",
+      "npx tsx /Users/u/renamed/dist/hooks/post-tool-hook.ts",
+      `npx tsx ${path.join(dir, "deleted", "src", "hooks", "notification-hook.ts")}`,
+    ];
+    const kept = [USER_NPX, "npx tsx ./src/hooks/hook.ts", "npx tsx /Users/u/old-tools/src/hooks/hook.ts --flag", "npx tsx /Users/u/old-tools/src/hooks/other.ts"];
+    const entries = [...gone, ...kept].map((command) => ({ hooks: [{ type: "command", command }] }));
+    fs.writeFileSync(settingsPath, JSON.stringify({ hooks: { PostToolUse: entries } }));
+
+    const result = await removeLegacyHooks(settingsPath);
+    expect(result.removed, result.removed.join("\n")).toHaveLength(gone.length);
+    const left = JSON.parse(fs.readFileSync(settingsPath, "utf-8")) as { hooks: { PostToolUse: { hooks: { command: string }[] }[] } };
+    expect(left.hooks.PostToolUse.map((e) => e.hooks[0]?.command)).toEqual(kept);
   });
 });

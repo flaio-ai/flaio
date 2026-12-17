@@ -94,8 +94,11 @@ describe("relay requests", () => {
 describe("TeamNotesCache", () => {
   it("keeps workspace notes per directory and never private team notes", () => {
     const cache = new TeamNotesCache();
-    cache.remember("/w", [note("a"), note("b", "team")], "acme/app");
-    expect(cache.get("/w")).toEqual({ notes: [note("a")], repoFullName: "acme/app" });
+    cache.remember("/w", [note("a"), note("b", "team")], "acme/app", "<relay prompt with the private note>");
+    // The relay's prompt rendered the private note too: it is not kept.
+    expect(cache.get("/w")).toEqual({ notes: [note("a")], repoFullName: "acme/app", prompt: null });
+    cache.remember("/x", [note("a")], "acme/app", "<relay prompt>");
+    expect(cache.get("/x")?.prompt).toBe("<relay prompt>");
     cache.clear();
     expect(cache.has("/w")).toBe(false);
   });

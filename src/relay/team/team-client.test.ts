@@ -289,6 +289,8 @@ describe("TeamClient", () => {
     await until(() => teamStore.getState().sessions.length === 1);
     const { transcript } = c.startWatch({ ...must(teamStore.getState().sessions[0]), sessionId: "obs", kind: "observed" });
     await until(() => (transcript?.size ?? 0) === 1);
-    expect(transcript?.list()[0]).toMatchObject({ toolName: "Bash", text: "line one\nline two" });
+    expect(transcript?.list()[0]).toMatchObject({ text: "line one\nline two" });
+    // A tool name with control characters is refused, not cleaned (as the relay does).
+    expect(transcript?.list()[0]?.toolName).toBeUndefined();
   });
 });

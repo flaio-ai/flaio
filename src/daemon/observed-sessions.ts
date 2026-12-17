@@ -26,14 +26,13 @@
 // (agents/attention/extract.ts); the answer mapping is hook-decision.ts.
 // ---------------------------------------------------------------------------
 
-import { randomUUID } from "node:crypto";
 import type { SessionAttention } from "../contracts/live-sessions.js";
 import type { RelayToCliMsg } from "../relay/relay-protocol.js";
 import { payloadSessionId, payloadString, type HookPayload, type HookToDaemonMsg } from "./protocol.js";
 import type { HookConnection } from "./socket-server.js";
 import { answerSessionStart, TeamNotesCache } from "./observed-context.js";
 import { endObservedSession, endReason, type ObservedEndContext } from "./observed-end.js";
-import { CLAUDE_HOOKS, defaultTimer, MAX_OBSERVED_SESSIONS, newObservedSession, patchSession, TRANSCRIPT_EVENTS } from "./observed-session-model.js";
+import { CLAUDE_HOOKS, defaultTimer, MAX_OBSERVED_SESSIONS, newObservedSession, newObservedSessionId, patchSession, TRANSCRIPT_EVENTS } from "./observed-session-model.js";
 import type { ObservedEnv, ObservedSession, ObservedSessionsDeps, SessionEndReason, Timer } from "./observed-session-model.js";
 import { registerMessage } from "./observed-messages.js";
 import { handleObservedRelayMessage } from "./observed-relay.js";
@@ -42,6 +41,7 @@ import { openPermissionRequest, sendStatus, settleAttention, updateStatus, waitF
 import { flushTranscript, scheduleTranscript, sendMetadata } from "./observed-transcript.js";
 import { ObservedSessionIndex } from "./observed-index.js";
 import { leastRecentlyActive, sessionOfProcess } from "./observed-values.js";
+import { MAX_SESSION_REKEYS } from "../relay/relay-session-ids.js";
 
 export { MAX_CACHED_NOTE_DIRS, MAX_OBSERVED_SESSIONS, PIDLESS_IDLE_MS, readSummariesEnabled } from "./observed-session-model.js";
 export { SESSION_START_NOTES_WAIT_MS, TRANSCRIPT_DEBOUNCE_MS } from "./observed-session-model.js";
@@ -146,7 +146,7 @@ export class ObservedSessions {
     }
 
     const created = newObservedSession({
-      sessionId: this.deps.newSessionId?.() ?? `obs-${randomUUID()}`,
+      sessionId: this.deps.newSessionId?.() ?? newObservedSessionId(),
       claudeSessionId,
       claudePid: msg.claudePid,
       cwd,
@@ -244,6 +244,7 @@ export class ObservedSessions {
 
   /** Messages from the relay for observed sessions. Returns true when handled. */
   handleRelayMessage(msg: RelayToCliMsg): boolean {
+    if (msg.type === "relay_session_register_refused") return this.onRegisterRefused(msg.sessionId);
     return handleObservedRelayMessage({ sessions: this.sessions, notes: this.notes, env: this.env, deps: this.deps }, msg);
   }
 
@@ -257,6 +258,30 @@ export class ObservedSessions {
       sendMetadata(this.env, session);
       sendAttention(this.env, session);
     });
+  }
+
+  /**
+   * Another user holds this session's id on the relay (it refuses, never
+   * evicts). The session gets a fresh random id, keeps its claude process and
+   * conversation mapping, and is registered again with its state. After
+   * MAX_SESSION_REKEYS refusals it stays local.
+   */
+  private onRegisterRefused(sessionId: string): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    if (session.idRefusals >= MAX_SESSION_REKEYS) {
+      this.deps.log?.(`session ${sessionId}: id refused again by the relay, it stays local`);
+      return true;
+    }
+    const fresh = this.deps.newSessionId?.() ?? newObservedSessionId();
+    this.sessions.rekey(session, fresh);
+    patchSession(session, { idRefusals: session.idRefusals + 1 });
+    this.deps.log?.(`session ${sessionId}: id in use by another user on the relay, registered again as ${fresh}`);
+    this.register(session);
+    sendStatus(this.env, session);
+    sendMetadata(this.env, session);
+    sendAttention(this.env, session);
+    return true;
   }
 
   private register(session: ObservedSession): void {

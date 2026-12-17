@@ -3,6 +3,7 @@
 // session key, and the dependencies of the registry (./observed-sessions.ts).
 // ---------------------------------------------------------------------------
 
+import { newSessionIdSuffix } from "../relay/relay-session-ids.js";
 import type { AttentionResolution, SessionAttention } from "../contracts/live-sessions.js";
 import type { TeamMemoryItem } from "../contracts/supervisor.js";
 import type { HookAttentionContext } from "../agents/attention/hook-decision.js";
@@ -152,6 +153,10 @@ export interface ObservedSession {
   readonly metadata: TranscriptMetadata;
   readonly repo: RepoInfo | null;
   readonly notes: TeamMemoryItem[] | null;
+  /** How often the relay refused this session's id (another user holds it); it gets a fresh one each time. */
+  readonly idRefusals: number;
+  /** The relay's prompt text of `notes` (relay_team_memory `prompt`); null from older relays. */
+  readonly notesPrompt: string | null;
   /** session_start hooks waiting for the notes. */
   readonly contextWaiters: ReadonlyArray<() => void>;
   /** Items that left the set since the last cli_session_attention. */
@@ -162,6 +167,11 @@ export interface ObservedSession {
  * Update a session record in place. Hook connections and timers hold on to
  * the record, so it keeps its identity; this is the only place that writes it.
  */
+/** A new Flaio id for an observed session: "obs-" and 128 random bits (the relay refuses ids others hold). */
+export function newObservedSessionId(): string {
+  return `obs-${newSessionIdSuffix()}`;
+}
+
 export function patchSession(session: ObservedSession, patch: Partial<ObservedSession>): void {
   // eslint-disable-next-line functional/immutable-data -- edge state: the live session record in the daemon's registry
   Object.assign(session, patch);
@@ -201,6 +211,8 @@ export function newObservedSession(fields: NewSessionFields): ObservedSession {
     metadata: {},
     repo: null,
     notes: null,
+    idRefusals: 0,
+    notesPrompt: null,
     contextWaiters: [],
     resolved: [],
   };

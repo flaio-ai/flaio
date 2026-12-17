@@ -15,6 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { createStore } from "zustand/vanilla";
+import { displayLine } from "../contracts/display-text.js";
 import {
   isPrivateTeamMemoryItem,
   teamMemoryItemLayer,
@@ -26,6 +27,8 @@ import {
 
 /** Longest title kept for display. */
 export const CONTEXT_TITLE_MAX = 120;
+/** Longest author or editor name kept for display. */
+export const CONTEXT_NAME_MAX = 60;
 /** Most notes kept per list of one session (loaded, found). */
 export const CONTEXT_NOTES_MAX = 100;
 
@@ -36,6 +39,10 @@ export interface ContextNote {
   kind?: KnowledgeKind;
   /** A private team note. */
   private: boolean;
+  /** Who wrote it (name, else uid), when the relay says. One line, capped. */
+  author?: string;
+  /** Who last edited it when that is not the author (name, else uid). One line, capped. */
+  editedBy?: string;
 }
 
 export interface ContextUse {
@@ -78,13 +85,17 @@ const EMPTY: SessionContextView = { loaded: [], found: [], used: {} };
 
 /** Display form of an item: one-line, capped title. */
 export function toContextNote(item: TeamMemoryItem): ContextNote {
-  const title = item.title.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, CONTEXT_TITLE_MAX) || "(untitled)";
+  const title = displayLine(item.title, CONTEXT_TITLE_MAX) ?? "(untitled)";
+  const author = displayLine(item.authorName ?? item.authorUid, CONTEXT_NAME_MAX);
+  const editedBy = displayLine(item.editedByName ?? item.editedByUid, CONTEXT_NAME_MAX);
   return {
     id: item.id,
     title,
     layer: teamMemoryItemLayer(item),
     ...(item.kind ? { kind: item.kind } : {}),
     private: isPrivateTeamMemoryItem(item),
+    ...(author ? { author } : {}),
+    ...(editedBy ? { editedBy } : {}),
   };
 }
 

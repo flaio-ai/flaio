@@ -158,6 +158,7 @@ export function createMemorySpawnExtender(deps: MemorySpawnDeps): SessionSpawnEx
       const prompt = buildMemoryPrompt(remembered?.entries ?? [], {
         repoFullName: remembered?.repoFullName ?? null,
         toolsAvailable: delivery.mcp,
+        relayPrompt: remembered?.prompt ?? null,
       });
       if (prompt) {
         extras.appendSystemPrompt = prompt.text;

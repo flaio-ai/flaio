@@ -121,8 +121,8 @@ export function sameJson(a: unknown, b: unknown): boolean {
 }
 
 /** What `flaio setup --uninstall` will do: remove every Flaio hook, keep everything else. */
-export function planGlobalUninstall(settings: ClaudeSettings): SettingsPlan {
-  return planHookRemoval(settings, isFlaioHookCommand);
+export function planGlobalUninstall(settings: ClaudeSettings, isLegacy: HookCommandFilter = isLegacyFlaioHookCommand): SettingsPlan {
+  return planHookRemoval(settings, (c) => isFlaioHookCommand(c) || isLegacy(c));
 }
 
 /**

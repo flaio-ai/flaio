@@ -89,7 +89,7 @@ describe("context tracker", () => {
 
   it("keeps note text display-safe and bounded", () => {
     expect(toContextNote(note("a", { title: "x\u001b[31m\nred" + "y".repeat(500) })).title).toHaveLength(CONTEXT_TITLE_MAX);
-    expect(toContextNote(note("a", { title: "x\u001b[31m\nred" })).title).toBe("x [31m red");
+    expect(toContextNote(note("a", { title: "x\u001b[31m\nred" })).title).toBe("x red");
     expect(toContextNote(note("a", { title: "  " })).title).toBe("(untitled)");
     expect(toContextNote(note("p", { scope: "team", visibility: "team" }))).toMatchObject({ layer: "team", private: true });
     const tracker = createContextTracker();

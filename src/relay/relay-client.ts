@@ -59,6 +59,7 @@ import {
 
 import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
+import { RelaySessionIds, toLocalSessionIds, toRelaySessionIds } from "./relay-session-ids.js";
 import { RateLimiter } from "./rate-limiter.js";
 import { createRelayLiveWork, teamSharingClaim, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
 import { mayShareKeyWith, ViewerAccess } from "./viewer-access.js";
@@ -213,6 +214,8 @@ export class RelayClient extends EventEmitter {
   private registeredLineage = new Map<string, string>();
   /** Sessions the relay refused to register (id held by another user): kept local. */
   private refusedSessions: ReadonlySet<string> = new Set();
+  /** Local session id <-> the id the relay knows it by (a fresh random one after a refused registration). */
+  private readonly relaySessionIds = new RelaySessionIds();
   private replayBuffer: ReplayBuffer;
   private storeUnsub: (() => void) | null = null;
 
@@ -486,7 +489,7 @@ export class RelayClient extends EventEmitter {
             debugLog(`relay: invalid message schema: ${result.error.message}`);
             return;
           }
-          this.handleMessage(result.data);
+          this.handleMessage(toLocalSessionIds(result.data, this.relaySessionIds));
         } catch {
           debugLog("relay: invalid JSON from relay");
         }
@@ -1542,6 +1545,7 @@ export class RelayClient extends EventEmitter {
           this.answerLimiter.removeKey(id);
           setSessionEncryptionStatus(id, "none");
           this.send({ type: "cli_unregister_session", sessionId: id });
+          this.relaySessionIds.forget(id);
         }
       }
 
@@ -1698,15 +1702,22 @@ export class RelayClient extends EventEmitter {
   }
 
   /**
-   * The relay holds another user's session under this id. It refuses rather
-   * than replacing it, so this session stays local: it is not re-registered
-   * on reconnect or lineage changes, which would only be refused again.
+   * The relay holds another user's session under this id and refuses rather
+   * than replacing it. The session is registered again under a fresh random
+   * id (locally it keeps its id). After MAX_SESSION_REKEYS refusals it stays
+   * local: it is not re-registered on reconnect or lineage changes.
    */
   private handleRegisterRefused(sessionId: string): void {
-    this.refusedSessions = new Set([...this.refusedSessions, sessionId]);
     // eslint-disable-next-line functional/immutable-data -- edge registry of the relay connection: lineage last registered per session
     this.registeredLineage.delete(sessionId);
-    debugLog(`relay: session ${sessionId} not shared, its id is in use by another user on the relay`);
+    const fresh = this.relaySessionIds.reassign(sessionId);
+    if (fresh === null) {
+      this.refusedSessions = new Set([...this.refusedSessions, sessionId]);
+      debugLog(`relay: session ${sessionId} not shared, its ids keep being refused by the relay`);
+      return;
+    }
+    debugLog(`relay: session ${sessionId} id in use by another user, registering it under a fresh id`);
+    this.registerSession(sessionId);
   }
 
   private registerSession(sessionId: string): void {
@@ -1926,7 +1937,7 @@ export class RelayClient extends EventEmitter {
     }
 
     try {
-      this.ws.send(JSON.stringify(msg));
+      this.ws.send(JSON.stringify(toRelaySessionIds(msg, this.relaySessionIds)));
     } catch {
       debugLog("relay: send error");
     }

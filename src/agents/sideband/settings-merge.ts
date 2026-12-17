@@ -23,10 +23,24 @@ export function extractCommand(entry: Record<string, unknown>): string | null {
   return typeof entry.command === "string" ? entry.command : null;
 }
 
+/**
+ * A command as the shell would split it, quotes taken off: `"/a b/x.sh" ev`
+ * and the unquoted `/a b/x.sh ev` an older Flaio wrote compare equal, so the
+ * quoted entry replaces the old one instead of sitting next to it.
+ */
+export function unquotedCommand(command: string): string {
+  return command.replace(/"((?:[^"\\]|\\.)*)"/g, (_match, inner: string) => inner.replace(/\\(["\\$`])/g, "$1"));
+}
+
 /** An event's list with `hook` appended, after removing any entry (old or new format) with the same command. */
 function withHookEntry(existing: unknown[], hook: unknown): unknown[] {
   const cmd = isObj(hook) ? extractCommand(hook) : null;
-  const kept = cmd === null ? existing : existing.filter((e) => !isObj(e) || extractCommand(e) !== cmd);
+  if (cmd === null) return [...existing, hook];
+  const same = unquotedCommand(cmd);
+  const kept = existing.filter((e) => {
+    const other = isObj(e) ? extractCommand(e) : null;
+    return other === null || unquotedCommand(other) !== same;
+  });
   return [...kept, hook];
 }
 

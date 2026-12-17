@@ -29,6 +29,14 @@ function usageLabel(use: ContextUse | undefined): string {
   return use.how === "cited" ? "cited" : "found by search";
 }
 
+/** " · by Ana, edited by Sam"; "" when the relay sent no author (older relays). */
+export function attributionText(note: Pick<ContextNote, "author" | "editedBy">): string {
+  const author = note.author ? `by ${note.author}` : "";
+  const editor = note.editedBy ? `edited by ${note.editedBy}` : "";
+  const parts = [author, editor].filter((part) => part !== "");
+  return parts.length > 0 ? ` · ${parts.join(", ")}` : "";
+}
+
 /** One note row as plain text, at most `width` columns. */
 export function contextRowText(note: ContextNote, use: ContextUse | undefined, width: number): string {
   const mark = use ? "●" : "○";
@@ -36,7 +44,7 @@ export function contextRowText(note: ContextNote, use: ContextUse | undefined, w
   const kind = (note.kind ?? "").padEnd(11);
   const priv = note.private ? "private · " : "";
   const tail = use ? `  (${usageLabel(use)})` : "";
-  return truncateToWidth(`${mark} ${layer}${kind}${priv}${note.title}${tail}`, width);
+  return truncateToWidth(`${mark} ${layer}${kind}${priv}${note.title}${attributionText(note)}${tail}`, width);
 }
 
 /** The agent's reason for a citation, on the line under the note. */

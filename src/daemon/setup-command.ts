@@ -25,6 +25,7 @@ import {
   type SettingsPlan,
 } from "./global-setup.js";
 import { installService, uninstallService, type ServicePlatform } from "./service.js";
+import { legacyHookFilter } from "../hooks/legacy-hook-lookup.js";
 
 export interface SetupOptions {
   /** Apply without asking. */
@@ -164,7 +165,7 @@ export async function runGlobalSetup(opts: SetupOptions, deps: SetupDeps): Promi
     nodePath: deps.nodePath,
   };
   const settings = await readSettingsFile(settingsPath);
-  const plan = planGlobalSetup(settings, scripts);
+  const plan = planGlobalSetup(settings, scripts, await legacyHookFilter(settings));
 
   deps.out(`Claude Code settings: ${settingsPath}`);
   printChanges(deps.out, plan.changes, "  Hooks are already set up; nothing to change.");
@@ -195,7 +196,7 @@ export async function runGlobalUninstall(opts: SetupOptions, deps: SetupDeps): P
   const home = homeOf(deps.env);
   const { settingsPath } = claudePaths(deps.env);
   const settings = await readSettingsFile(settingsPath);
-  const plan = planGlobalUninstall(settings);
+  const plan = planGlobalUninstall(settings, await legacyHookFilter(settings));
 
   deps.out(`Claude Code settings: ${settingsPath}`);
   printChanges(deps.out, plan.changes, "  No Flaio hooks found.");

@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { deepMergeHooks, mergeSettingsFile, unparseableBackupPath } from "./settings-merge.js";
+import { deepMergeHooks, mergeSettingsFile, unparseableBackupPath, unquotedCommand } from "./settings-merge.js";
+import { getCopilotHooksConfig, getGeminiHooksConfig } from "./hook-scripts.js";
 
 let dir: string;
 let file: string;
@@ -84,5 +85,27 @@ describe("getClaudeHooksConfig quoting", () => {
       hooks: Record<string, { hooks: { command: string }[] }[]>;
     };
     expect(config.hooks.Stop?.[0]?.hooks[0]?.command).toBe('"/Users/a b/.config/flaio/hooks/relay-hook.sh" Stop');
+  });
+});
+
+describe("hook paths with spaces (Gemini and Copilot, as for Claude)", () => {
+  const spaced = "/Users/Jane Doe/.config/flaio/hooks/relay-hook.sh";
+
+  it("quotes the hook path, so a space cannot split it into another command", () => {
+    const gemini = getGeminiHooksConfig(spaced) as { hooks: Record<string, Array<{ command: string }>> };
+    const copilot = getCopilotHooksConfig(spaced) as { hooks: Record<string, Array<{ command: string }>> };
+    expect(gemini.hooks.SessionStart?.[0]?.command).toBe(`"${spaced}"`);
+    expect(copilot.hooks.sessionStart?.[0]?.command).toBe(`"${spaced}" sessionStart`);
+    // Plain paths stay bare.
+    expect((getGeminiHooksConfig("/h/relay-hook.sh") as { hooks: Record<string, Array<{ command: string }>> }).hooks.SessionStart?.[0]?.command).toBe(
+      "/h/relay-hook.sh",
+    );
+  });
+
+  it("the quoted entry replaces the unquoted one an older Flaio wrote", () => {
+    const old = { hooks: { sessionStart: [{ type: "command", command: `${spaced} sessionStart` }, { type: "command", command: "mine.sh" }] } };
+    const merged = deepMergeHooks(old, getCopilotHooksConfig(spaced)) as { hooks: Record<string, Array<{ command: string }>> };
+    expect(merged.hooks.sessionStart?.map((h) => h.command)).toEqual(["mine.sh", `"${spaced}" sessionStart`]);
+    expect(unquotedCommand(`"/a \\"b\\"/x.sh" ev`)).toBe('/a "b"/x.sh ev');
   });
 });

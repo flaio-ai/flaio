@@ -97,6 +97,16 @@ export interface TeamMemoryItem {
   layer?: TeamMemoryLayer;
   /** `team` = a private team note, only for that team's members. Absent from older relays (= workspace). */
   visibility?: KnowledgeVisibility;
+  /** uid of the member who wrote it. Absent from older relays. */
+  authorUid?: string;
+  /** Display name of that member, when the relay knows it. */
+  authorName?: string;
+  /** uid of the last member who edited it, when that is not the author. */
+  editedByUid?: string;
+  /** Display name of that member, when the relay knows it. */
+  editedByName?: string;
+  /** Someone other than the author edited it (marked on session summaries). */
+  editedByOthers?: boolean;
 }
 
 /** Scope of an entry: repo when it names a repository, else team when it names a team, else org. */

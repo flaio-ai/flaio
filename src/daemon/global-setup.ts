@@ -24,7 +24,8 @@
 // ---------------------------------------------------------------------------
 
 import type { ClaudeSettings } from "./global-setup-io.js";
-import { commandOf, isRecord, sameJson, summarize, withoutFlaioHooks, type SettingsPlan } from "./hook-removal.js";
+import { commandOf, isRecord, sameJson, summarize, withoutFlaioHooks, type HookCommandFilter, type SettingsPlan } from "./hook-removal.js";
+import { isFlaioHookCommand, isLegacyFlaioHookCommand } from "./flaio-hook-commands.js";
 
 export {
   allHookCommands,
@@ -173,9 +174,16 @@ export function desiredHooks(scripts: SetupScripts): Record<string, HookEntry[]>
 
 // ---- Planning: hook removal lives in hook-removal.ts -------------------------------------------
 
-/** What `flaio setup --global` will do to these settings. */
-export function planGlobalSetup(settings: ClaudeSettings, scripts: SetupScripts): SettingsPlan {
-  const { next: cleaned, removed } = withoutFlaioHooks(settings);
+/**
+ * What `flaio setup --global` will do to these settings. `isLegacy` adds the
+ * legacy hooks found on disk (hooks/legacy-hook-lookup.ts), like the TUI start.
+ */
+export function planGlobalSetup(
+  settings: ClaudeSettings,
+  scripts: SetupScripts,
+  isLegacy: HookCommandFilter = isLegacyFlaioHookCommand,
+): SettingsPlan {
+  const { next: cleaned, removed } = withoutFlaioHooks(settings, (c) => isFlaioHookCommand(c) || isLegacy(c));
   const wanted = desiredHooks(scripts);
   const hooks: Record<string, unknown> = isRecord(cleaned.hooks) ? cleaned.hooks : {};
   const added = Object.entries(wanted).map(([event, entries]): [string, unknown[]] => {

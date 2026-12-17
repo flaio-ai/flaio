@@ -7,6 +7,7 @@ import path from "node:path";
 import os from "node:os";
 import { RELAY_HOOK_RPC_MJS } from "./relay-hook-rpc-script.js";
 import { tightenPrivateDir } from "../../config/private-dir.js";
+import { quote } from "../../daemon/global-setup.js";
 
 const HOOK_DIR = path.join(os.homedir(), ".config", "flaio", "hooks");
 
@@ -176,16 +177,8 @@ const GEMINI_HOOK_EVENTS = [
  * Returns hooks config to merge into ~/.gemini/settings.json.
  */
 export function getGeminiHooksConfig(hookPath: string): Record<string, unknown> {
-  const hooks: Record<string, unknown[]> = {};
-  for (const event of GEMINI_HOOK_EVENTS) {
-    hooks[event] = [
-      {
-        type: "command",
-        command: hookPath,
-      },
-    ];
-  }
-  return { hooks };
+  const command = quote(hookPath);
+  return { hooks: Object.fromEntries(GEMINI_HOOK_EVENTS.map((event) => [event, [{ type: "command", command }]])) };
 }
 
 // Settings file merger: see settings-merge.ts (never replaces an unparseable file).
@@ -213,16 +206,11 @@ const COPILOT_HOOK_EVENTS = [
  * Returns hooks config to merge into ~/.copilot/settings.json.
  */
 export function getCopilotHooksConfig(hookPath: string): Record<string, unknown> {
-  const hooks: Record<string, unknown[]> = {};
-  for (const event of COPILOT_HOOK_EVENTS) {
-    hooks[event] = [
-      {
-        type: "command",
-        command: `${hookPath} ${event}`,
-      },
-    ];
-  }
-  return { hooks };
+  return {
+    hooks: Object.fromEntries(
+      COPILOT_HOOK_EVENTS.map((event) => [event, [{ type: "command", command: `${quote(hookPath)} ${event}` }]]),
+    ),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -271,8 +259,9 @@ export async function areCopilotHooksConfigured(): Promise<boolean> {
     if (!Array.isArray(sessionStartHooks)) return false;
 
     const hookPath = path.join(HOOK_DIR, "relay-hook.sh");
+    const commands = new Set([`${quote(hookPath)} sessionStart`, `${hookPath} sessionStart`]);
     return sessionStartHooks.some(
-      (h: unknown) => isObj(h) && (h as Record<string, unknown>).command === `${hookPath} sessionStart`,
+      (h: unknown) => isObj(h) && commands.has(String((h as Record<string, unknown>).command)),
     );
   } catch {
     return false;
@@ -291,8 +280,9 @@ export async function areGeminiHooksConfigured(): Promise<boolean> {
     if (!Array.isArray(sessionStartHooks)) return false;
 
     const hookPath = path.join(HOOK_DIR, "relay-hook.sh");
+    const commands = new Set([quote(hookPath), hookPath]);
     return sessionStartHooks.some(
-      (h: unknown) => isObj(h) && (h as Record<string, unknown>).command === hookPath,
+      (h: unknown) => isObj(h) && commands.has(String((h as Record<string, unknown>).command)),
     );
   } catch {
     return false;

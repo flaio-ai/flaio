@@ -5,6 +5,7 @@ import {
   RelayMemoryProposeResultSchema,
   RelaySessionRegisterRefusedSchema,
   TeamMemoryItemSchema,
+  TeamMemoryPromptSchema,
 } from "./relay-message-schemas-live.js";
 
 export { AttentionAnswerSchema, TeamMemoryItemSchema } from "./relay-message-schemas-live.js";
@@ -393,6 +394,7 @@ const RelayTeamMemorySchema = z.object({
   orgId: z.string(),
   repoFullName: z.string().max(200),
   entries: z.array(TeamMemoryItemSchema).max(TEAM_MEMORY_LIMITS.syncMax),
+  prompt: TeamMemoryPromptSchema,
 });
 
 const RelayMemorySearchResultSchema = z.object({

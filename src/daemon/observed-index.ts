@@ -63,6 +63,16 @@ export class ObservedSessionIndex {
     this.byClaudeId = mapWith(this.byClaudeId, session.claudeSessionId, session.sessionId);
   }
 
+  /** The session is known to the relay by a new Flaio id; its process and conversation mapping stay. */
+  rekey(session: ObservedSession, sessionId: string): void {
+    this.sessions = mapWith(mapWithout(this.sessions, session.sessionId), sessionId, session);
+    if (this.byKey.get(session.key) === session.sessionId) this.byKey = mapWith(this.byKey, session.key, sessionId);
+    if (this.byClaudeId.get(session.claudeSessionId) === session.sessionId) {
+      this.byClaudeId = mapWith(this.byClaudeId, session.claudeSessionId, sessionId);
+    }
+    patchSession(session, { sessionId });
+  }
+
   /** The session now runs another conversation; the old one counts as ended. */
   switchConversation(session: ObservedSession, claudeSessionId: string): void {
     this.byClaudeId = mapWithout(this.byClaudeId, session.claudeSessionId);

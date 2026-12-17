@@ -23,10 +23,17 @@ export interface DeliveredMemory {
   entries: readonly TeamMemoryItem[];
   /** epoch ms the set arrived */
   receivedAt: number;
+  /** The relay's prompt text of exactly these entries; absent from older relays. */
+  prompt?: string;
 }
 
 /** Working directories whose last set is remembered. */
 export const MEMORY_CWD_CACHE_MAX = 10;
+
+function withoutPrompt(memory: DeliveredMemory): DeliveredMemory {
+  const { prompt: _prompt, ...rest } = memory;
+  return rest;
+}
 
 export class TeamMemoryStore {
   private readonly bySession = new Map<string, DeliveredMemory>();
@@ -59,7 +66,8 @@ export class TeamMemoryStore {
   getForCwd(cwd: string): DeliveredMemory | undefined {
     const memory = this.byCwd.get(path.resolve(cwd));
     if (!memory || !memory.entries.some(isPrivateTeamMemoryItem)) return memory;
-    return { ...memory, entries: memory.entries.filter((e) => !isPrivateTeamMemoryItem(e)) };
+    // The relay's prompt holds the private notes too: the set is rendered locally instead.
+    return { ...withoutPrompt(memory), entries: memory.entries.filter((e) => !isPrivateTeamMemoryItem(e)) };
   }
 
   /** Drop the set of a closed session. The working directory's set stays for the next session there. */
