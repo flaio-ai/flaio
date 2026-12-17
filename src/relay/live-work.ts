@@ -12,6 +12,7 @@ import type { AttentionResolution, SessionAttention } from "../contracts/live-se
 import type { AnswerResult } from "../agents/attention/tracker.js";
 import { PlanTracker, type PlanSession } from "../orchestrator/plan.js";
 import type { CliToRelayMsg, RelayAnswerAttentionMsg, ShareMode } from "./relay-protocol.js";
+import { remoteAnswerVerdict, type TeammateAnswerError, type TeammateAnswerPolicy } from "./teammate-answers.js";
 
 /** "attention" event of an AgentSession: the open set, and the items that just left it. */
 export type AttentionListener = (list: SessionAttention[], resolved?: AttentionResolution[]) => void;
@@ -26,7 +27,7 @@ export interface AttentionSource {
 
 export type LiveAnswerOutcome =
   | AnswerResult
-  | { ok: false; error: "read_only" | "rate_limited" | "session_gone" };
+  | { ok: false; error: "read_only" | "rate_limited" | "session_gone" | TeammateAnswerError };
 
 export interface LiveWorkDeps {
   send: (msg: CliToRelayMsg) => void;
@@ -37,6 +38,8 @@ export interface LiveWorkDeps {
   shareMode: () => ShareMode;
   /** Rate limit per session; false drops the answer. */
   allowAnswer: (sessionId: string) => boolean;
+  /** Who this CLI is, and what the owner lets teammates answer. */
+  answerPolicy: () => TeammateAnswerPolicy;
   log?: (line: string) => void;
   now?: () => number;
 }
@@ -111,8 +114,15 @@ export class LiveWorkReporter {
     }
     const session = this.deps.getSession(msg.sessionId);
     if (!session) return { ok: false, error: "session_gone" };
+    const item = session.openAttention.find((a) => a.requestId === msg.requestId);
+    const verdict = remoteAnswerVerdict(msg.answer, msg.answeredBy.uid, item, this.deps.answerPolicy());
+    if (!verdict.ok) {
+      log(`relay: answer from ${who} for ${msg.requestId} on ${msg.sessionId} refused: ${verdict.error}`);
+      this.resendAttention(msg.sessionId, session);
+      return verdict;
+    }
     try {
-      const result = await session.answerAttention(msg.requestId, msg.answer);
+      const result = await session.answerAttention(msg.requestId, verdict.answer);
       // The relay drops the item from its copy when it routes an answer. On
       // success the tracker's change event already sent the new set; on a
       // refusal, send the set again so a still-open item reappears.

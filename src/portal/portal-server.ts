@@ -5,9 +5,10 @@ import { getAllDrivers } from "../agents/agent-registry.js";
 import { portalStore } from "../store/portal-store.js";
 import type { AgentSession } from "../agents/agent-session.js";
 import type { ScreenContent } from "../terminal/screen-buffer.js";
+import { ensurePrivateDir } from "../config/private-dir.js";
+import { listenOnSocket } from "../hooks/hook-socket-lifecycle.js";
+import { portalSocketDir, portalSocketPath } from "./portal-socket.js";
 import {
-  PORTAL_SOCKET_DIR,
-  PORTAL_SOCKET_PATH,
   type PortalClientMsg,
   type PortalServerMsg,
   type PortalSessionInfo,
@@ -42,28 +43,17 @@ export class PortalServer {
   private clients = new Map<net.Socket, PortalClient>();
   private storeUnsub: (() => void) | null = null;
 
+  /** Listen on the portal socket in the owner-only run dir (refuses a dir that isn't ours), with an owner-only umask. */
   async start(): Promise<void> {
-    fs.mkdirSync(PORTAL_SOCKET_DIR, { recursive: true });
-
-    // Remove stale socket file
-    try {
-      fs.unlinkSync(PORTAL_SOCKET_PATH);
-    } catch {
-      // Doesn't exist — fine
-    }
-
-    return new Promise((resolve, reject) => {
-      this.server = net.createServer((conn) => {
-        this.handleConnection(conn);
-      });
-
-      this.server.on("error", reject);
-      this.server.listen(PORTAL_SOCKET_PATH, () => {
-        fs.chmodSync(PORTAL_SOCKET_PATH, 0o600);
+    ensurePrivateDir(portalSocketDir());
+    return listenOnSocket(
+      portalSocketPath(),
+      (conn) => this.handleConnection(conn),
+      (server) => {
+        this.server = server;
         this.watchSessionRemovals();
-        resolve();
-      });
-    });
+      },
+    );
   }
 
   async stop(): Promise<void> {
@@ -83,7 +73,7 @@ export class PortalServer {
       if (this.server) {
         this.server.close(() => resolve());
         try {
-          fs.unlinkSync(PORTAL_SOCKET_PATH);
+          fs.unlinkSync(portalSocketPath());
         } catch {
           // Best effort
         }

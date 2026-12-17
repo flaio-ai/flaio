@@ -25,6 +25,15 @@ export function withoutReadonlyViewer(viewers: ReadonlyViewers, sessionId: strin
   return remaining.length > 0 ? mapWith(viewers, sessionId, new Set(remaining)) : mapWithout(viewers, sessionId);
 }
 
+/**
+ * May this viewer get the session's E2E key? A teammate's read-only watch
+ * only when the owner shares terminals with the team (the relay refuses such
+ * a watch too; this keeps an encrypted terminal closed if it does not).
+ */
+export function mayShareKeyWith(readonly: boolean | undefined, shareTerminalWithTeam: boolean): boolean {
+  return !readonly || shareTerminalWithTeam;
+}
+
 /** Edge state of the relay client: it replaces its own map as viewers come and go. */
 export class ViewerAccess {
   /** sessionId -> viewer ids the relay marked read-only. */

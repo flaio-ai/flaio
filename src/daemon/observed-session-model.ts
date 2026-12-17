@@ -3,11 +3,14 @@
 // session key, and the dependencies of the registry (./observed-sessions.ts).
 // ---------------------------------------------------------------------------
 
+import { newSessionIdSuffix } from "../relay/relay-session-ids.js";
 import type { AttentionResolution, SessionAttention } from "../contracts/live-sessions.js";
 import type { TeamMemoryItem } from "../contracts/supervisor.js";
 import type { HookAttentionContext } from "../agents/attention/hook-decision.js";
 import type { ResolvedStatus } from "../agents/sideband/status-resolver.js";
 import type { CliToRelayMsg } from "../relay/relay-protocol.js";
+import type { TeammateAnswerPolicy } from "../relay/teammate-answers.js";
+import type { TeamSharingSettings } from "../relay/team-sharing.js";
 import type { HookConnection } from "./socket-server.js";
 import type { TranscriptChunk, TranscriptMetadata } from "./transcript.js";
 
@@ -97,6 +100,10 @@ export interface ObservedSessionsDeps {
   /** The user-scope flaio MCP server is registered (memory tools exist in these sessions). */
   toolsAvailable: boolean;
   runnerId?: string;
+  /** Who this daemon is signed in as, and what the owner lets teammates answer. */
+  answerPolicy(): TeammateAnswerPolicy;
+  /** What teammates may do with these sessions, sent with each registration. */
+  teamSharing(): TeamSharingSettings;
   /** New Flaio session id (default: "obs-" + a UUID). */
   newSessionId?(): string;
   log?(line: string): void;
@@ -110,6 +117,7 @@ export interface ObservedEnv {
   log(line: string): void;
   timer: Timer;
   readTranscript(filePath: string, offset: number): Promise<TranscriptChunk>;
+  answerPolicy(): TeammateAnswerPolicy;
 }
 
 export interface OpenItem {
@@ -145,6 +153,10 @@ export interface ObservedSession {
   readonly metadata: TranscriptMetadata;
   readonly repo: RepoInfo | null;
   readonly notes: TeamMemoryItem[] | null;
+  /** How often the relay refused this session's id (another user holds it); it gets a fresh one each time. */
+  readonly idRefusals: number;
+  /** The relay's prompt text of `notes` (relay_team_memory `prompt`); null from older relays. */
+  readonly notesPrompt: string | null;
   /** session_start hooks waiting for the notes. */
   readonly contextWaiters: ReadonlyArray<() => void>;
   /** Items that left the set since the last cli_session_attention. */
@@ -155,6 +167,11 @@ export interface ObservedSession {
  * Update a session record in place. Hook connections and timers hold on to
  * the record, so it keeps its identity; this is the only place that writes it.
  */
+/** A new Flaio id for an observed session: "obs-" and 128 random bits (the relay refuses ids others hold). */
+export function newObservedSessionId(): string {
+  return `obs-${newSessionIdSuffix()}`;
+}
+
 export function patchSession(session: ObservedSession, patch: Partial<ObservedSession>): void {
   // eslint-disable-next-line functional/immutable-data -- edge state: the live session record in the daemon's registry
   Object.assign(session, patch);
@@ -194,6 +211,8 @@ export function newObservedSession(fields: NewSessionFields): ObservedSession {
     metadata: {},
     repo: null,
     notes: null,
+    idRefusals: 0,
+    notesPrompt: null,
     contextWaiters: [],
     resolved: [],
   };

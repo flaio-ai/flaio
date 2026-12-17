@@ -1,150 +1,57 @@
-import http from "node:http";
-import { once } from "node:events";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { getConfigDir } from "../config/config.js";
 import { settingsStore } from "../store/settings-store.js";
+import { authEndpoint, tokenEndpoint } from "./endpoints.js";
 import {
   identifyCliUser,
   clearCliUser,
   trackCliEvent,
 } from "../analytics/index.js";
 import { setSentryUser, clearSentryUser } from "../analytics/sentry.js";
+import { runBrowserLogin } from "./login-flow.js";
+import { CLI_CLIENT_HEADER, cliExchangeUrl, type LoginTokens } from "./login-exchange.js";
 
 /**
- * Run the browser-based OAuth login flow:
- * 1. Start a local HTTP server on a random port
- * 2. Open the browser to the auth page with ?port=<port>
- * 3. Wait for the browser to redirect back with ?token=<accessToken>&refresh=<refreshToken>
- * 4. Store tokens in settings and shut down the server
+ * Run the browser sign-in (see login-flow.ts): the callback brings a one-time
+ * code and this login's state, and the code is exchanged for tokens by POST.
+ * The tokens are stored in settings.
  */
 export async function login(
   opts: { quiet?: boolean } = {},
 ): Promise<{ success: boolean; error?: string }> {
-  const server = http.createServer();
-
-  // Listen on random available port
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-
-  const addr = server.address();
-  if (!addr || typeof addr === "string") {
-    server.close();
-    return { success: false, error: "Failed to bind local server" };
-  }
-  const port = addr.port;
-
-  const authBaseUrl = process.env.AUTH_URL || settingsStore.getState().config.relay.authUrl;
-  const authUrl = `${authBaseUrl}?port=${port}`;
-  // Inside the TUI, writing to stdout would scribble over the screen.
-  if (!opts.quiet) {
-    process.stdout.write(`Opening browser to authenticate...\n`);
-    process.stdout.write(`If the browser doesn't open, visit:\n  ${authUrl}\n\n`);
-  }
-
-  // Open browser (best-effort — works on macOS, Linux, Windows)
-  openBrowser(authUrl);
-
-  return new Promise((resolve) => {
-    const timeout = setTimeout(() => {
-      server.close();
-      resolve({ success: false, error: "Login timed out (5 minutes)" });
-    }, 5 * 60 * 1000);
-
-    server.on("request", (req, res) => {
-      const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
-
-      if (url.pathname === "/callback") {
-        const token = url.searchParams.get("token");
-        const refreshToken = url.searchParams.get("refresh");
-
-        if (!token) {
-          res.writeHead(400, { "Content-Type": "text/html" });
-          res.end("<h2>Missing token. Please try again.</h2>");
-          return;
-        }
-
-        // Store tokens
-        settingsStore.getState().updateRelay({
-          authToken: token,
-          refreshToken: refreshToken ?? undefined,
-        });
-
-        // Success page
-        res.writeHead(200, { "Content-Type": "text/html" });
-        res.end(`<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Flaio — Authenticated</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #0f0f1a;
-      color: #e6edf3;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      min-height: 100vh;
-    }
-    .card {
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 16px;
-      padding: 48px;
-      text-align: center;
-      max-width: 400px;
-    }
-    .check {
-      width: 48px;
-      height: 48px;
-      background: rgba(34, 197, 94, 0.15);
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 0 auto 24px;
-    }
-    .check svg { width: 24px; height: 24px; color: #22c55e; }
-    h1 { font-size: 20px; font-weight: 600; margin-bottom: 8px; }
-    p { font-size: 14px; color: #8b949e; line-height: 1.5; }
-    .brand { font-size: 12px; color: #484f58; margin-top: 32px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="check">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <polyline points="20 6 9 17 4 12"></polyline>
-      </svg>
-    </div>
-    <h1>You're in</h1>
-    <p>You can close this tab and return to your terminal.</p>
-    <p class="brand">Flaio</p>
-  </div>
-</body>
-</html>`);
-
-        // Identify user in analytics
-        const uid = extractUidFromToken(token);
-        if (uid) {
-          identifyCliUser(uid);
-          setSentryUser(uid);
-        }
-        trackCliEvent("cli_auth_completed");
-
-        clearTimeout(timeout);
-        server.close();
-        resolve({ success: true });
-      } else {
-        res.writeHead(404);
-        res.end("Not found");
+  const authBaseUrl = authEndpoint(settingsStore.getState().config.relay.authUrl);
+  const exchangeUrl = cliExchangeUrl(tokenEndpoint());
+  if (!exchangeUrl) return { success: false, error: "The token URL must end in /cli-token." };
+  const outcome = await runBrowserLogin({
+    authBaseUrl,
+    exchangeUrl,
+    openPage: (authUrl) => {
+      // Inside the TUI, writing to stdout would scribble over the screen.
+      if (!opts.quiet) {
+        process.stdout.write(`Opening browser to authenticate...\n`);
+        process.stdout.write(`If the browser doesn't open, visit:\n  ${authUrl}\n\n`);
       }
-    });
+      openBrowser(authUrl);
+    },
   });
+  if (!outcome.ok) return { success: false, error: outcome.error };
+  storeLoginTokens(outcome.tokens);
+  return { success: true };
+}
+
+function storeLoginTokens(tokens: LoginTokens): void {
+  settingsStore.getState().updateRelay({
+    authToken: tokens.token,
+    refreshToken: tokens.refreshToken,
+  });
+  const uid = extractUidFromToken(tokens.token);
+  if (uid) {
+    identifyCliUser(uid);
+    setSentryUser(uid);
+  }
+  trackCliEvent("cli_auth_completed");
 }
 
 /**
@@ -165,7 +72,7 @@ export function logout(): Promise<void> {
     refreshToken: undefined,
   });
   if (!refreshToken) return Promise.resolve();
-  return fetch(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL, {
+  return fetch(tokenEndpoint(), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ grant_type: "revoke", refresh_token: refreshToken }),
@@ -191,9 +98,6 @@ export function getAuthToken(): string | null {
   const { config } = settingsStore.getState();
   return config.relay.authToken ?? null;
 }
-
-/** Base URL for the CLI token endpoint. */
-const CLI_TOKEN_URL = "https://flaio.ai/api/auth/cli-token";
 
 export type RefreshResult =
   | { ok: true; token: string }
@@ -276,9 +180,10 @@ async function doRefresh(): Promise<RefreshResult> {
 
     let res: Response;
     try {
-      res = await fetch(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL, {
+      res = await fetch(tokenEndpoint(), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        // Opts into refresh-token rotation: the reply carries a new refresh token, stored below.
+        headers: { "Content-Type": "application/json", ...CLI_CLIENT_HEADER },
         body: JSON.stringify({
           grant_type: "refresh_token",
           refresh_token: refreshToken,
@@ -341,11 +246,21 @@ export async function refreshAuthToken(): Promise<string | null> {
 /**
  * Extract UID from JWT payload WITHOUT signature verification.
  *
- * This is intentional: the CLI only decodes tokens it received from our own
- * auth server / Firebase. Signature verification happens server-side when the
- * token is used to authenticate the WebSocket connection. These helpers are
- * convenience extractors for display / local logic only — never for
- * authorization decisions.
+ * The CLI cannot verify the signature: CLI access tokens are signed with a
+ * server-side secret it does not have. The server verifies the token whenever
+ * it is used (the relay on cli_auth, the token endpoint on refresh).
+ *
+ * The uid is also used for one local decision: whether an answer from the web
+ * is the owner's own (teammate-answers.ts compares it with `answeredBy.uid`).
+ * That is acceptable because:
+ *   - the token is our own: it came from our sign-in exchange or refresh and
+ *     is read from the owner-only (0600) config file, so changing it needs
+ *     write access to the user's account, which already allows far more;
+ *   - the relay connection is authenticated with this same token, so the
+ *     relay's notion of "the owner" is this uid;
+ *   - the relay enforces the same owner rule first (teammates get options
+ *     only); this check is the second line, and a token with no readable uid
+ *     makes every answer count as a teammate's (fail closed).
  */
 export function extractUidFromToken(token: string): string | null {
   try {
@@ -358,7 +273,7 @@ export function extractUidFromToken(token: string): string | null {
   }
 }
 
-/** uid of the signed-in account (from the stored token, display/selection only), or null. */
+/** uid of the signed-in account (from the stored token; see extractUidFromToken for what it may decide), or null. */
 export function getCurrentUid(): string | null {
   const token = getAuthToken();
   return token ? extractUidFromToken(token) : null;

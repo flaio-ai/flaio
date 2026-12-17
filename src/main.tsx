@@ -46,6 +46,8 @@ import { appStore } from "./store/app-store.js";
 import { getAllDrivers } from "./agents/agent-registry.js";
 import { registerDaemonCommand, registerSetupCommand } from "./commands/observed-sessions-commands.js";
 import { registerRunnerCommand } from "./commands/runner-command.js";
+import { relayEndpoint } from "./relay/endpoints.js";
+import { printEndpointWarnings, showEndpointNotice } from "./relay/endpoint-notices.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf-8"));
@@ -89,6 +91,7 @@ program
     };
 
     const instance = render(<App />, TUI_RENDER_OPTIONS);
+    showEndpointNotice();
 
     // Start crash-recovery heartbeat with session count getter
     startHeartbeat(() => appStore.getState().sessions.length);
@@ -204,6 +207,7 @@ program
       process.stdout.write("Your session has expired. Signing in again...\n");
     }
 
+    printEndpointWarnings();
     const result = await login();
     if (result.success) {
       // Enable relay by default after login
@@ -257,8 +261,8 @@ program
 
     try {
       // 1. Install hook scripts to disk
-      const { hookPath, statusLinePath } = await installHookScripts();
-      process.stdout.write(`Hook scripts installed:\n  ${hookPath}\n  ${statusLinePath}\n\n`);
+      const { hookPath, statusLinePath, rpcPath } = await installHookScripts();
+      process.stdout.write(`Hook scripts installed:\n  ${hookPath}\n  ${statusLinePath}\n  ${rpcPath}\n\n`);
 
       // 2. Merge into Claude Code settings
       if (!opts.geminiOnly) {
@@ -267,7 +271,7 @@ program
           ".claude",
           "settings.json",
         );
-        const hooksCfg = getClaudeHooksConfig(hookPath);
+        const hooksCfg = getClaudeHooksConfig(hookPath, { rpcPath, nodePath: process.execPath });
         const statusLineCfg = getClaudeStatusLineConfig(statusLinePath);
         await mergeSettingsFile(claudeSettingsPath, { ...hooksCfg, ...statusLineCfg });
         process.stdout.write(`Claude Code settings updated: ${claudeSettingsPath}\n`);
@@ -397,7 +401,8 @@ program
 
     const { config } = settingsStore.getState();
     process.stdout.write(`Relay:      ${config.relay.enabled ? "enabled" : "disabled"}\n`);
-    process.stdout.write(`Relay URL:  ${config.relay.relayUrl}\n\n`);
+    process.stdout.write(`Relay URL:  ${relayEndpoint(config.relay.relayUrl)}\n\n`);
+    printEndpointWarnings();
 
     const [claudeOk, geminiOk] = await Promise.all([
       areClaudeHooksConfigured(),

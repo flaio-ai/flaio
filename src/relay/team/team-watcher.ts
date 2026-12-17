@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 
 import { sanitizeObservedTranscriptEvents } from "../../contracts/live-sessions.js";
+import { displayTranscriptEvent } from "./team-display-text.js";
 import type { BrowserToRelayMsg } from "../relay-protocol.js";
 import { generateSessionKeyPair } from "../relay-crypto.js";
 import { ownerLabel, sessionLabelFor } from "./needs-you.js";
@@ -89,7 +90,7 @@ export class TeamWatcher {
   onTranscript(msg: WatchMessage): void {
     const watch = this.watchFor(msg.sessionId);
     if (!watch?.transcript) return;
-    watch.transcript.add(sanitizeObservedTranscriptEvents(msg.events));
+    watch.transcript.add(sanitizeObservedTranscriptEvents(msg.events).map(displayTranscriptEvent));
     patchWatch(watch.sessionId, { phase: "live" });
   }
 
@@ -160,7 +161,7 @@ export class TeamWatcher {
 
   private writeOutput(watch: TeamWatch, text: string): void {
     if (!watch.screen) return;
-    const ok = watch.screen.write(text);
+    const ok = watch.screen.write(watch.safeOutput(text));
     patchWatch(watch.sessionId, ok ? { phase: "live" } : { dropped: watch.screen.dropped });
   }
 

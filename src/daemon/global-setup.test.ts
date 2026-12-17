@@ -17,6 +17,7 @@ import {
   type CommandResult,
 } from "./global-setup.js";
 import { runGlobalSetup, runGlobalUninstall, type SetupDeps } from "./setup-command.js";
+import { getClaudeHooksConfig } from "../agents/sideband/claude-hooks-config.js";
 import { launchdPlist, systemdUnit } from "./service.js";
 
 const scripts = { hookPath: "/h/.config/flaio/hooks/relay-hook.sh", rpcPath: "/h/.config/flaio/hooks/relay-hook-rpc.mjs", nodePath: "/usr/local/bin/node" };
@@ -71,7 +72,13 @@ describe("isFlaioHookCommand", () => {
   });
 
   it("leaves the user's own hooks alone", () => {
-    for (const c of ["/Users/u/bin/my-guard.sh", "osascript -e 'x'", "npx tsx /Users/u/other/src/hooks/hook.ts", "/Users/u/relay-hook.sh"]) {
+    for (const c of [
+      "/Users/u/bin/my-guard.sh",
+      "osascript -e 'x'",
+      "npx tsx /Users/u/other/src/hooks/hook.ts",
+      "/Users/u/relay-hook.sh",
+      "node /Users/u/flaio-notes/x/hooks/hook.js",
+    ]) {
       expect(isFlaioHookCommand(c), c).toBe(false);
     }
   });
@@ -105,6 +112,10 @@ describe("planGlobalSetup", () => {
     expect(plan.changes.some((c) => c.includes("remove npx tsx"))).toBe(true);
     expect(hasGlobalSetup(plan.next)).toBe(true);
     expect(hasGlobalSetup(legacySettings())).toBe(false);
+    // The app's own hooks (no global setup) also run the permission helper: they are not global setup.
+    const appHooks = getClaudeHooksConfig("/h/.config/flaio/hooks/relay-hook.sh", { rpcPath: "/h/.config/flaio/hooks/relay-hook-rpc.mjs", nodePath: "/usr/local/bin/node" });
+    expect(JSON.stringify(appHooks)).toContain("relay-hook-rpc.mjs permission");
+    expect(hasGlobalSetup(appHooks)).toBe(false);
   });
 
   it("is idempotent", () => {
@@ -169,6 +180,32 @@ describe("flaio setup --global / --uninstall (temp HOME + CLAUDE_CONFIG_DIR)", (
   it("writes only inside the temp dirs", () => {
     expect(claudePaths({ HOME: home, CLAUDE_CONFIG_DIR: configDir }).settingsPath).toBe(path.join(configDir, "settings.json"));
     expect(claudePaths({ HOME: home }).settingsPath).toBe(path.join(home, ".claude", "settings.json"));
+  });
+
+  it("removes the same legacy hooks as the TUI start: renamed Flaio clones (package.json) and missing scripts", async () => {
+    const clone = path.join(home, "my-fork");
+    fs.mkdirSync(path.join(clone, "src", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(clone, "package.json"), JSON.stringify({ name: "flaio-cli" }));
+    fs.writeFileSync(path.join(clone, "src", "hooks", "hook.ts"), "");
+    const project = path.join(home, "project");
+    fs.mkdirSync(path.join(project, "src", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "project" }));
+    fs.writeFileSync(path.join(project, "src", "hooks", "hook.ts"), "");
+    const inClone = `npx tsx ${path.join(clone, "src", "hooks", "hook.ts")}`;
+    const missing = "npx tsx /Users/u/old-tools/src/hooks/post-tool-hook.ts";
+    const users = `npx tsx ${path.join(project, "src", "hooks", "hook.ts")}`;
+    const settingsPath = path.join(configDir, "settings.json");
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify({ hooks: { PreToolUse: [inClone, missing, users].map((command) => ({ matcher: "", hooks: [{ type: "command", command }] })) } }),
+    );
+
+    await runGlobalSetup({ yes: true, mcp: false, service: false }, deps());
+    const commands = JSON.stringify(JSON.parse(fs.readFileSync(settingsPath, "utf-8")));
+    expect(commands).not.toContain(inClone);
+    expect(commands).not.toContain(missing);
+    expect(commands).toContain(users);
   });
 
   it("asks first, and changes nothing when the answer is no", async () => {

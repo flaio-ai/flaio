@@ -463,10 +463,10 @@ describe("session exit race", () => {
     expect(sent[0]?.summary).toMatchObject({ exitCode: null, outcome: "stopped", startedBy: "job", costUsd: 2.5 });
   });
 
-  it("gives every session its own report id and keeps the short local id", () => {
+  it("gives every session its own report id and an unguessable local id", () => {
     const a = startFakeSession();
     const b = startFakeSession();
-    expect(a.id).toMatch(/^session-\d+-[0-9a-f]{6}$/);
+    expect(a.id).toMatch(/^session-\d+-[0-9a-f]{32}$/);
     expect(a.reportId).not.toBe(b.reportId);
     expect(appStore.getState().sessions.find((s) => s.id === a.id)?.reportId).toBe(a.reportId);
     appStore.getState().closeSession(a.id);

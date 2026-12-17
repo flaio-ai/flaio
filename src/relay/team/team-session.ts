@@ -15,6 +15,8 @@ import {
   type SessionAttention,
 } from "../../contracts/live-sessions.js";
 import { isSessionKind, type SessionKind } from "../../contracts/session-lineage.js";
+import { sanitizeDisplayText } from "../../terminal/safe-text.js";
+import { displayAttention, displayPlan, displayText } from "./team-display-text.js";
 
 /** Most sessions one workspace snapshot may hold in the TUI; extra ones are dropped. */
 export const TEAM_SESSION_LIMIT = 200;
@@ -47,9 +49,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Display text from a teammate: no escape sequences or control characters, trimmed and capped. */
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
-  const trimmed = value.trim();
+  const trimmed = sanitizeDisplayText(value).trim();
   if (trimmed === "") return null;
   return trimmed.length <= max ? trimmed : trimmed.slice(0, max);
 }
@@ -72,7 +75,7 @@ export function sanitizeTeamSession(input: unknown): TeamSession | null {
   return {
     sessionId,
     ownerUid: id(input.ownerUid),
-    ownerName: sanitizeOwnerName(input.ownerName),
+    ownerName: displayText(sanitizeOwnerName(input.ownerName)),
     driverName: text(input.driverName, 64) ?? "agent",
     displayName: text(input.displayName, TEXT_MAX) ?? "Session",
     agentLabel: text(input.agentLabel, 80),
@@ -85,8 +88,8 @@ export function sanitizeTeamSession(input: unknown): TeamSession | null {
     parentSessionId: id(input.parentSessionId),
     cols: dimension(input.cols, 120),
     rows: dimension(input.rows, 40),
-    attention: sanitizeSessionAttentionList(input.attention),
-    plan: kind === "orchestrator" ? sanitizeOrchestratorPlan(input.plan) : null,
+    attention: sanitizeSessionAttentionList(input.attention).map(displayAttention),
+    plan: kind === "orchestrator" ? displayPlan(sanitizeOrchestratorPlan(input.plan)) : null,
   };
 }
 

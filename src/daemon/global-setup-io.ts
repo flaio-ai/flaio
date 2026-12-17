@@ -69,17 +69,27 @@ export async function backupFile(filePath: string, now: Date): Promise<string | 
   }
 }
 
-/** Write JSON atomically (temp file + rename), keeping the file's mode. */
+/**
+ * The file a write should replace: the symlink's target when `filePath` is a
+ * symlink (dotfiles setups link ~/.claude/settings.json into a repo), so the
+ * link survives; `filePath` itself when it doesn't exist yet.
+ */
+function writeTarget(filePath: string): Promise<string> {
+  return fs.realpath(filePath).catch(() => filePath);
+}
+
+/** Write JSON atomically (temp file + rename next to the real file), keeping the file's mode. */
 export async function writeSettingsFile(filePath: string, settings: ClaudeSettings): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const target = await writeTarget(filePath);
+  await fs.mkdir(path.dirname(target), { recursive: true });
   // A new file gets 0600.
   const mode = await fs
-    .stat(filePath)
+    .stat(target)
     .then((stat) => stat.mode & 0o777)
     .catch(() => 0o600);
-  const tmp = `${filePath}.flaio-tmp-${process.pid}`;
+  const tmp = `${target}.flaio-tmp-${process.pid}`;
   await fs.writeFile(tmp, JSON.stringify(settings, null, 2) + "\n", { mode });
-  await fs.rename(tmp, filePath);
+  await fs.rename(tmp, target);
 }
 
 // ---- MCP -------------------------------------------------------------------------------------------

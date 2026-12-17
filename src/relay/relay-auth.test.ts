@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 
 // The config path is resolved from os.homedir() at import time, so each test
 // points HOME at a temp dir and imports fresh copies of the modules. A fresh
@@ -71,6 +72,26 @@ describe("refreshAuthTokenDetailed", () => {
     expect(await auth.refreshAuthTokenDetailed()).toEqual({ ok: true, token: fresh });
     expect(calls).toEqual(["r1"]);
     expect(diskTokens()).toMatchObject({ authToken: fresh, refreshToken: "r2" });
+  });
+
+  it("opts into rotation and stores the new refresh token on every refresh", async () => {
+    writeTokens(jwt(-10), "r1");
+    const headers: unknown[] = [];
+    const issued = ["r2", "r3"];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: { headers: unknown; body: string }) => {
+        headers.push(init.headers);
+        return new Response(JSON.stringify({ token: jwt(-10), refreshToken: issued.shift() }), { status: 200 });
+      }),
+    );
+    const { auth } = await freshProcess();
+
+    await auth.refreshAuthTokenDetailed();
+    expect(diskTokens().refreshToken).toBe("r2");
+    await auth.refreshAuthTokenDetailed();
+    expect(diskTokens().refreshToken).toBe("r3");
+    expect(headers).toEqual([expect.objectContaining({ "X-Flaio-Client": "2" }), expect.objectContaining({ "X-Flaio-Client": "2" })]);
   });
 
   it("uses the pair another process stored instead of spending its own stale refresh token", async () => {
@@ -200,5 +221,53 @@ describe("settings saves from a process with stale tokens", () => {
 
     await expect(auth.logout()).resolves.toBeUndefined();
     expect(diskTokens().refreshToken).toBeUndefined();
+  });
+});
+
+describe("login", () => {
+  it("stores the tokens from the code exchange, never reading them from the callback URL", async () => {
+    const opened: string[] = [];
+    vi.doMock("node:child_process", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("node:child_process")>()),
+      execFile: (_cmd: string, args: string[]) => {
+        opened.push(args.at(-1) ?? "");
+      },
+    }));
+    const access = jwt(3600);
+    const exchanged: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: { body: string }) => {
+        exchanged.push({ url, body: JSON.parse(init.body) });
+        return new Response(JSON.stringify({ token: access, refreshToken: "r-new" }), { status: 200 });
+      }),
+    );
+    const { auth } = await freshProcess();
+
+    const result = auth.login({ quiet: true });
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+    const page = new URL(opened[0] ?? "");
+    const port = page.searchParams.get("port");
+    const state = page.searchParams.get("state") ?? "";
+    await new Promise<void>((resolve, reject) => {
+      http.get(`http://127.0.0.1:${port}/callback?code=c1&state=${state}&token=EVIL&refresh=EVIL`, (res) => {
+        res.resume();
+        res.on("end", () => resolve());
+      }).on("error", reject);
+    });
+
+    expect(await result).toEqual({ success: true });
+    expect(exchanged).toEqual([{ url: "https://flaio.ai/api/auth/cli-exchange", body: { code: "c1", verifier: expect.any(String) } }]);
+    expect(diskTokens()).toMatchObject({ authToken: access, refreshToken: "r-new" });
+    vi.doUnmock("node:child_process");
+  });
+
+  it("refuses to start when the token URL has no /cli-token endpoint, sending nothing", async () => {
+    vi.stubEnv("FLAIO_TOKEN_URL", "https://example.test/token");
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const { auth } = await freshProcess();
+    expect(await auth.login({ quiet: true })).toEqual({ success: false, error: "The token URL must end in /cli-token." });
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

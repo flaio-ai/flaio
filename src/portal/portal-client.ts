@@ -1,13 +1,13 @@
 import net from "node:net";
 import fs from "node:fs";
 import {
-  PORTAL_SOCKET_PATH,
   type PortalClientMsg,
   type PortalServerMsg,
   type PortalSessionInfo,
   type PortalDriverInfo,
 } from "./shared.js";
 import { screenContentToAnsi } from "./ansi-renderer.js";
+import { isPortalSocketAvailable, portalSocketPath } from "./portal-socket.js";
 
 // ---------------------------------------------------------------------------
 // List sessions
@@ -18,10 +18,10 @@ import { screenContentToAnsi } from "./ansi-renderer.js";
  * Returns `null` if the socket doesn't exist (app not running).
  */
 export async function listSessions(): Promise<PortalSessionInfo[] | null> {
-  if (!fs.existsSync(PORTAL_SOCKET_PATH)) return null;
+  if (!isPortalSocketAvailable()) return null;
 
   return new Promise((resolve) => {
-    const conn = net.createConnection(PORTAL_SOCKET_PATH);
+    const conn = net.createConnection(portalSocketPath());
     let buffer = "";
     let cleaned = false;
 
@@ -68,10 +68,10 @@ export async function listSessions(): Promise<PortalSessionInfo[] | null> {
 // ---------------------------------------------------------------------------
 
 export async function listDrivers(): Promise<PortalDriverInfo[] | null> {
-  if (!fs.existsSync(PORTAL_SOCKET_PATH)) return null;
+  if (!isPortalSocketAvailable()) return null;
 
   return new Promise((resolve) => {
-    const conn = net.createConnection(PORTAL_SOCKET_PATH);
+    const conn = net.createConnection(portalSocketPath());
     let buffer = "";
     let cleaned = false;
 
@@ -121,10 +121,10 @@ export async function createSession(
   driverName: string,
   cwd: string,
 ): Promise<string | null> {
-  if (!fs.existsSync(PORTAL_SOCKET_PATH)) return null;
+  if (!isPortalSocketAvailable()) return null;
 
   return new Promise((resolve) => {
-    const conn = net.createConnection(PORTAL_SOCKET_PATH);
+    const conn = net.createConnection(portalSocketPath());
     let buffer = "";
     let cleaned = false;
 
@@ -187,13 +187,13 @@ export async function createSession(
  * presses Ctrl+C.
  */
 export async function streamSession(sessionId: string): Promise<void> {
-  if (!fs.existsSync(PORTAL_SOCKET_PATH)) {
+  if (!isPortalSocketAvailable()) {
     process.stdout.write("flaio is not running.\n");
     process.exit(1);
   }
 
   return new Promise((resolve) => {
-    const conn = net.createConnection(PORTAL_SOCKET_PATH);
+    const conn = net.createConnection(portalSocketPath());
     let buffer = "";
     let connected = false;
 

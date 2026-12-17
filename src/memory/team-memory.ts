@@ -138,6 +138,7 @@ export class TeamMemory {
         repoFullName: msg.repoFullName,
         entries: msg.entries.slice(0, TEAM_MEMORY_LIMITS.syncMax),
         receivedAt: this.now(),
+        ...(msg.prompt && msg.entries.length <= TEAM_MEMORY_LIMITS.syncMax ? { prompt: msg.prompt } : {}),
       },
       cwd,
     );

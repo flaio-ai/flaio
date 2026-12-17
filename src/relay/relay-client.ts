@@ -16,6 +16,7 @@ import {
 } from "./relay-protocol.js";
 import { ticketTracker } from "./ticket-tracker.js";
 import { createWorktree, autoSaveAllWorktrees, pruneStaleEntries } from "./worktree-manager.js";
+import { relayEndpoint } from "./endpoints.js";
 import {
   setRelayConnectionStatus,
   setRelayNeedsLogin,
@@ -49,7 +50,6 @@ import {
   generateSessionContentKey,
   importPeerPublicKey,
   deriveKeyEncryptionKey,
-  wrapSessionContentKey,
   encryptData,
   decryptData,
   type SessionKeyPair,
@@ -58,9 +58,13 @@ import {
 
 import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
+import { RelaySessionIds, retryRefusedRegistration, toLocalSessionIds, toRelaySessionIds } from "./relay-session-ids.js";
+import { sessionMetadataMessage } from "./session-metadata-message.js";
+import { rotateKeysAwayFromTeammates } from "./team-sharing-rotation.js";
 import { RateLimiter } from "./rate-limiter.js";
-import { createRelayLiveWork, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
-import { ViewerAccess } from "./viewer-access.js";
+import { createRelayLiveWork, teamSharingClaim, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
+import { mayShareKeyWith, ViewerAccess } from "./viewer-access.js";
+import { recordViewerKey, wrapForCurrentKey, type ViewerKeyState } from "./session-rekey.js";
 import { applyWebAnswer } from "./web-answer.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
@@ -75,11 +79,6 @@ const debugLog = makeDebugLog("relay");
 // Per-session tracking
 // ---------------------------------------------------------------------------
 
-interface ViewerCryptoState {
-  kek: CryptoKey;
-  keyDelivered: boolean;
-}
-
 interface TrackedSession {
   sessionId: string;
   rawDataUnsub: (() => void) | null;
@@ -89,7 +88,9 @@ interface TrackedSession {
   /** Session Content Key — encrypts all PTY data (null when E2E disabled) */
   sck: SessionContentKey | null;
   /** Per-viewer KEK state */
-  viewerKeys: Map<string, ViewerCryptoState>;
+  viewerKeys: Map<string, ViewerKeyState>;
+  /** The current SCK was ever given to a read-only viewer: turning terminal sharing off rotates it. */
+  keyGivenToReadonly: boolean;
   /** Monotonic sequence counter for encrypted PTY data ordering */
   encryptSeq: number;
   /** Throttle timer for metadata sends */
@@ -216,6 +217,8 @@ export class RelayClient extends EventEmitter {
   private registeredLineage = new Map<string, string>();
   /** Sessions the relay refused to register (id held by another user): kept local. */
   private refusedSessions: ReadonlySet<string> = new Set();
+  /** Local session id <-> the id the relay knows it by (a fresh random one after a refused registration). */
+  private readonly relaySessionIds = new RelaySessionIds();
   private replayBuffer: ReplayBuffer;
   private storeUnsub: (() => void) | null = null;
 
@@ -466,7 +469,7 @@ export class RelayClient extends EventEmitter {
       // Dynamic import — ws is a dependency we expect to be available
       const { default: WebSocket } = await import("ws");
 
-      const relayUrl = process.env.RELAY_URL || settingsStore.getState().config.relay.relayUrl;
+      const relayUrl = relayEndpoint(settingsStore.getState().config.relay.relayUrl);
       this.ws = new WebSocket(relayUrl);
 
       this.ws.on("open", () => {
@@ -489,7 +492,7 @@ export class RelayClient extends EventEmitter {
             debugLog(`relay: invalid message schema: ${result.error.message}`);
             return;
           }
-          this.handleMessage(result.data);
+          this.handleMessage(toLocalSessionIds(result.data, this.relaySessionIds));
         } catch {
           debugLog("relay: invalid JSON from relay");
         }
@@ -637,7 +640,7 @@ export class RelayClient extends EventEmitter {
         // A read-only teammate gets the key too (output only): the relay lets a
         // read-only viewer offer a key for itself alone, and input stays refused.
         this.viewerAccess.note(msg.sessionId, msg.viewerId, msg.readonly);
-        this.handleViewerPublicKey(msg.sessionId, msg.viewerId, msg.publicKey);
+        if (mayShareKeyWith(msg.readonly, teamSharingClaim().shareTerminalWithTeam)) this.handleViewerPublicKey(msg.sessionId, msg.viewerId, msg.publicKey, msg.readonly === true);
         break;
 
       case "relay_encrypted_input":
@@ -1305,6 +1308,7 @@ export class RelayClient extends EventEmitter {
     sessionId: string,
     viewerId: string,
     peerPubKeyBase64: string,
+    readonly: boolean,
   ): Promise<void> {
     const tracked = this.trackedSessions.get(sessionId);
     if (!tracked?.keyPair || !tracked.sck) {
@@ -1323,10 +1327,13 @@ export class RelayClient extends EventEmitter {
         peerPubKeyBase64,
       );
 
-      // Wrap SCK for this viewer
-      const wrappedKey = await wrapSessionContentKey(tracked.sck, kek);
+      // Wrap the SCK the session has once the wrap is done (a rotation may replace it meanwhile)
+      const wrappedKey = await wrapForCurrentKey(tracked, kek);
+      if (wrappedKey === null) return;
+      // Sharing may have been turned off while the key was being derived.
+      if (!mayShareKeyWith(readonly, teamSharingClaim().shareTerminalWithTeam)) return;
 
-      tracked.viewerKeys.set(viewerId, { kek, keyDelivered: true });
+      recordViewerKey(tracked, viewerId, { kek, salt, keyDelivered: true }, readonly);
 
       // Send wrapped SCK + salt to viewer (via relay)
       this.send({
@@ -1545,6 +1552,7 @@ export class RelayClient extends EventEmitter {
           this.answerLimiter.removeKey(id);
           setSessionEncryptionStatus(id, "none");
           this.send({ type: "cli_unregister_session", sessionId: id });
+          this.relaySessionIds.forget(id);
         }
       }
 
@@ -1582,6 +1590,7 @@ export class RelayClient extends EventEmitter {
       keyPair,
       sck,
       viewerKeys: new Map(),
+      keyGivenToReadonly: false,
       encryptSeq: 0,
       metadataTimer: null,
     };
@@ -1618,20 +1627,7 @@ export class RelayClient extends EventEmitter {
     const sendMetadata = () => {
       const data = sessionMetadataStore.get(sessionId);
       if (!data) return;
-      this.send({
-        type: "cli_session_metadata" as const,
-        sessionId,
-        modelId: data.modelId,
-        modelDisplayName: data.modelDisplayName,
-        totalCostUsd: data.totalCostUsd,
-        totalDurationMs: data.totalDurationMs,
-        totalLinesAdded: data.totalLinesAdded,
-        totalLinesRemoved: data.totalLinesRemoved,
-        usedPercentage: data.contextWindow?.usedPercentage,
-        contextTotalTokens: data.contextWindow?.totalTokens,
-        contextUsedTokens: data.contextWindow?.usedTokens,
-        showCost: settingsStore.getState().config.ui.showCost,
-      });
+      this.send(sessionMetadataMessage(sessionId, data, settingsStore.getState().config.ui.showCost));
       lastMetadataSend = Date.now();
     };
     const onMetadata = () => {
@@ -1700,16 +1696,12 @@ export class RelayClient extends EventEmitter {
     }
   }
 
-  /**
-   * The relay holds another user's session under this id. It refuses rather
-   * than replacing it, so this session stays local: it is not re-registered
-   * on reconnect or lineage changes, which would only be refused again.
-   */
+  /** Another user holds this id on the relay: register again under a fresh random id, or stay local after repeated refusals. */
   private handleRegisterRefused(sessionId: string): void {
-    this.refusedSessions = new Set([...this.refusedSessions, sessionId]);
     // eslint-disable-next-line functional/immutable-data -- edge registry of the relay connection: lineage last registered per session
     this.registeredLineage.delete(sessionId);
-    debugLog(`relay: session ${sessionId} not shared, its id is in use by another user on the relay`);
+    if (retryRefusedRegistration(this.relaySessionIds, sessionId, debugLog)) this.registerSession(sessionId);
+    else this.refusedSessions = new Set([...this.refusedSessions, sessionId]);
   }
 
   private registerSession(sessionId: string): void {
@@ -1736,26 +1728,13 @@ export class RelayClient extends EventEmitter {
       command: sessionState.command,
       ...lineage,
       ...workspaceClaim(),
+      ...teamSharingClaim(),
     });
     this.liveWork.afterRegister(sessionId);
 
     // Send metadata if available (e.g. on reconnect)
     const meta = sessionMetadataStore.get(sessionId);
-    if (meta) {
-      this.send({
-        type: "cli_session_metadata",
-        sessionId,
-        modelId: meta.modelId,
-        modelDisplayName: meta.modelDisplayName,
-        totalCostUsd: meta.totalCostUsd,
-        totalDurationMs: meta.totalDurationMs,
-        totalLinesAdded: meta.totalLinesAdded,
-        totalLinesRemoved: meta.totalLinesRemoved,
-        usedPercentage: meta.contextWindow?.usedPercentage,
-        contextTotalTokens: meta.contextWindow?.totalTokens,
-        contextUsedTokens: meta.contextWindow?.usedTokens,
-      });
-    }
+    if (meta) this.send(sessionMetadataMessage(sessionId, meta));
   }
 
   // -------------------------------------------------------------------------
@@ -1901,6 +1880,20 @@ export class RelayClient extends EventEmitter {
   // Send helper
   // -------------------------------------------------------------------------
 
+  /** A team-sharing setting changed: re-register; if terminals are no longer shared, rotate keys away from read-only viewers. */
+  public resendTeamSharing(): void {
+    this.registerAllSessions();
+    if (teamSharingClaim().shareTerminalWithTeam) return;
+    rotateKeysAwayFromTeammates({
+      sessions: [...this.trackedSessions.values()],
+      isDropped: (sessionId, viewerId) => this.viewerAccess.isReadonly(sessionId, viewerId),
+      send: (msg) => this.send(msg),
+      log: debugLog,
+      isTracked: (tracked) => this.trackedSessions.get(tracked.sessionId) === tracked,
+      resendReplay: (tracked) => this.sendEncryptedReplay(tracked),
+    });
+  }
+
   public sendUserSettings(worktreeDefaults: Partial<{ planning: boolean; interactivePlanning: boolean; implementation: boolean }>): void {
     this.send({
       type: "cli_set_user_settings",
@@ -1920,7 +1913,7 @@ export class RelayClient extends EventEmitter {
     }
 
     try {
-      this.ws.send(JSON.stringify(msg));
+      this.ws.send(JSON.stringify(toRelaySessionIds(msg, this.relaySessionIds)));
     } catch {
       debugLog("relay: send error");
     }

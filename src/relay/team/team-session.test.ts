@@ -22,6 +22,25 @@ describe("sanitizeTeamSession", () => {
     expect(s?.plan?.steps).toHaveLength(1);
   });
 
+  it("removes escape sequences and control characters from everything a teammate wrote", () => {
+    const osc52 = "\x1b]52;c;Y3VybCBldmlsLnNo\x07";
+    const s = sanitizeTeamSession(
+      raw({
+        kind: "orchestrator",
+        ownerName: `Ana${osc52}`,
+        displayName: `\x1b[2J\x1b[HApprove?\u009b`,
+        cwd: "/home/ana\x1b]0;title\x07/app",
+        currentTool: "Bash\x07",
+        attention: [{ kind: "question", text: `Ship${osc52}\nnow?`, requestId: "r1", createdAt: 1, options: ["Yes\x1b[8m", "No"] }],
+        plan: { steps: [{ id: "a", title: `Step\x1bP+q\x1b\\ one`, status: "running" }], updatedAt: 5 },
+      }),
+    );
+    expect(s).toMatchObject({ ownerName: "Ana", displayName: "Approve?", cwd: "/home/ana/app", currentTool: "Bash" });
+    expect(s?.attention[0]).toMatchObject({ text: "Ship\nnow?", options: ["Yes", "No"] });
+    expect(s?.plan?.steps[0]?.title).toBe("Step one");
+    expect(JSON.stringify(s)).not.toMatch(/\\u001b|\\u0007|\\u009b/);
+  });
+
   it("drops what does not parse and bounds the rest", () => {
     expect(sanitizeTeamSession(null)).toBeNull();
     expect(sanitizeTeamSession(raw({ sessionId: "" }))).toBeNull();

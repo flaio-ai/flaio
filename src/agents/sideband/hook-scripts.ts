@@ -6,6 +6,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { RELAY_HOOK_RPC_MJS } from "./relay-hook-rpc-script.js";
+import { tightenPrivateDir } from "../../config/private-dir.js";
+import { quote } from "../../daemon/global-setup.js";
 
 const HOOK_DIR = path.join(os.homedir(), ".config", "flaio", "hooks");
 
@@ -38,8 +40,14 @@ export function defaultDaemonSocketPath(): string {
  * Summary runs (FLAIO_SUMMARY_RUN=1, K3) are dropped so they never become
  * observed sessions.
  */
+/** A value as one single-quoted shell word. */
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 /* eslint-disable no-useless-escape -- \$ prevents template literal interpolation in shell scripts */
-export const RELAY_HOOK_SH = `#!/bin/sh
+/** relay-hook.sh, with the node binary that runs the rpc fallback baked in as an absolute path (never PATH). */
+export const relayHookSh = (nodePath: string): string => `#!/bin/sh
 # relay-hook.sh <Event> (Flaio). Never blocks or fails Claude: always exits 0.
 hook="\$1"
 [ -z "$hook" ] && exit 0
@@ -77,7 +85,7 @@ if command -v nc >/dev/null 2>&1; then
   printf '%s\\n' "$line" | nc -U -w 1 "$sock" >/dev/null 2>&1
 else
   rpc="$(dirname "$0")/relay-hook-rpc.mjs"
-  [ -f "$rpc" ] && printf '%s\\n' "$line" | node "$rpc" forward >/dev/null 2>&1
+  [ -f "$rpc" ] && printf '%s\\n' "$line" | ${shellSingleQuote(nodePath)} "$rpc" forward >/dev/null 2>&1
 fi
 exit 0
 `;
@@ -99,6 +107,11 @@ printf '%s' "$input" > "$dir/metadata.json"
 // Install scripts to disk
 // ---------------------------------------------------------------------------
 
+/** `<config>/flaio/hooks`: its parent is Flaio's config dir, which holds tokens and must stay owner-only. */
+function isFlaioHookDir(dir: string): boolean {
+  return path.basename(dir) === "hooks" && path.basename(path.dirname(dir)) === "flaio";
+}
+
 export interface InstalledHookScripts {
   hookPath: string;
   statusLinePath: string;
@@ -106,14 +119,20 @@ export interface InstalledHookScripts {
   rpcPath: string;
 }
 
-export async function installHookScripts(dir: string = HOOK_DIR): Promise<InstalledHookScripts> {
-  await fs.mkdir(dir, { recursive: true });
+export async function installHookScripts(
+  dir: string = HOOK_DIR,
+  nodePath: string = process.execPath,
+): Promise<InstalledHookScripts> {
+  // Owner-only, parents included: ~/.config/flaio is created 0700 here when it does not exist yet.
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  if (isFlaioHookDir(dir)) await tightenPrivateDir(path.dirname(dir));
+  await tightenPrivateDir(dir);
 
   const hookPath = path.join(dir, "relay-hook.sh");
   const statusLinePath = path.join(dir, "relay-statusline.sh");
   const rpcPath = path.join(dir, "relay-hook-rpc.mjs");
 
-  await fs.writeFile(hookPath, RELAY_HOOK_SH, { mode: 0o755 });
+  await fs.writeFile(hookPath, relayHookSh(nodePath), { mode: 0o755 });
   await fs.writeFile(statusLinePath, RELAY_STATUSLINE_SH, { mode: 0o755 });
   await fs.writeFile(rpcPath, RELAY_HOOK_RPC_MJS, { mode: 0o755 });
   // writeFile's mode applies only on creation: refresh it on upgrades too.
@@ -126,51 +145,7 @@ export async function installHookScripts(dir: string = HOOK_DIR): Promise<Instal
 // Claude Code settings hooks config
 // ---------------------------------------------------------------------------
 
-/** All Claude Code hook event names we want to intercept. */
-const CLAUDE_HOOK_EVENTS = [
-  "SessionStart",
-  "UserPromptSubmit",
-  "PreToolUse",
-  "PermissionRequest",
-  "PostToolUse",
-  "PostToolUseFailure",
-  "Notification",
-  "SubagentStart",
-  "SubagentStop",
-  "Stop",
-  "TaskCompleted",
-  "PreCompact",
-  "SessionEnd",
-] as const;
-
-/**
- * Returns the hooks configuration object to merge into ~/.claude/settings.json.
- * Claude Code hook format:
- *   { "PreToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "..." }] }] }
- * matcher is a regex string — "" or omitted matches all occurrences.
- * Some events (Stop) don't support matchers — omit matcher for those.
- */
-export function getClaudeHooksConfig(hookPath: string): Record<string, unknown> {
-  // Events that don't support matchers — always fire on every occurrence
-  const NO_MATCHER_EVENTS = new Set(["UserPromptSubmit", "Stop", "TaskCompleted"]);
-
-  const hooks: Record<string, unknown[]> = {};
-  for (const event of CLAUDE_HOOK_EVENTS) {
-    const entry: Record<string, unknown> = {
-      hooks: [
-        {
-          type: "command",
-          command: `${hookPath} ${event}`,
-        },
-      ],
-    };
-    if (!NO_MATCHER_EVENTS.has(event)) {
-      entry.matcher = "";
-    }
-    hooks[event] = [entry];
-  }
-  return { hooks };
-}
+export { getClaudeHooksConfig } from "./claude-hooks-config.js";
 
 /**
  * Returns the status line configuration for ~/.claude/settings.json.
@@ -202,108 +177,15 @@ const GEMINI_HOOK_EVENTS = [
  * Returns hooks config to merge into ~/.gemini/settings.json.
  */
 export function getGeminiHooksConfig(hookPath: string): Record<string, unknown> {
-  const hooks: Record<string, unknown[]> = {};
-  for (const event of GEMINI_HOOK_EVENTS) {
-    hooks[event] = [
-      {
-        type: "command",
-        command: hookPath,
-      },
-    ];
-  }
-  return { hooks };
+  const command = quote(hookPath);
+  return { hooks: Object.fromEntries(GEMINI_HOOK_EVENTS.map((event) => [event, [{ type: "command", command }]])) };
 }
 
-// ---------------------------------------------------------------------------
-// Settings file merger
-// ---------------------------------------------------------------------------
-
-/**
- * Reads a JSON settings file, deep-merges the patch, and writes it back.
- * For hook arrays, appends our hook if not already present (preserves user hooks).
- */
-export async function mergeSettingsFile(
-  filePath: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  let existing: Record<string, unknown> = {};
-  try {
-    const text = await fs.readFile(filePath, "utf-8");
-    existing = JSON.parse(text);
-  } catch {
-    // File doesn't exist or invalid JSON — start fresh
-  }
-
-  const merged = deepMergeHooks(existing, patch);
-
-  // Ensure parent directory exists
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, JSON.stringify(merged, null, 2) + "\n");
-}
-
-/**
- * Deep merge that handles hooks specially: for hook arrays, removes any
- * old-format entries with the same command, then adds/replaces with new-format
- * entries. Preserves the user's OTHER hooks.
- */
-function deepMergeHooks(
-  target: Record<string, unknown>,
-  source: Record<string, unknown>,
-): Record<string, unknown> {
-  const result = { ...target };
-
-  for (const [key, sourceVal] of Object.entries(source)) {
-    const targetVal = result[key];
-
-    if (key === "hooks" && isObj(targetVal) && isObj(sourceVal)) {
-      // Merge hook events individually
-      const mergedHooks = { ...targetVal };
-      for (const [event, hooks] of Object.entries(sourceVal)) {
-        if (!Array.isArray(hooks)) continue;
-        let existing = Array.isArray(mergedHooks[event]) ? [...(mergedHooks[event] as unknown[])] : [];
-        for (const hook of hooks) {
-          const cmd = extractCommand(hook as Record<string, unknown>);
-          if (cmd) {
-            // Remove any existing entries (old or new format) with the same command
-            existing = existing.filter((e) => {
-              if (!isObj(e)) return true;
-              return extractCommand(e) !== cmd;
-            });
-          }
-          existing.push(hook);
-        }
-        mergedHooks[event] = existing;
-      }
-      result[key] = mergedHooks;
-    } else if (isObj(targetVal) && isObj(sourceVal)) {
-      result[key] = deepMergeHooks(targetVal, sourceVal);
-    } else {
-      result[key] = sourceVal;
-    }
-  }
-
-  return result;
-}
+// Settings file merger: see settings-merge.ts (never replaces an unparseable file).
+export { mergeSettingsFile } from "./settings-merge.js";
 
 function isObj(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === "object" && !Array.isArray(val);
-}
-
-/** Extract the command string from a hook entry (supports both old and new format). */
-function extractCommand(entry: Record<string, unknown>): string | null {
-  // New format: { matcher: {}, hooks: [{ type, command }] }
-  const entryHooks = entry.hooks;
-  if (Array.isArray(entryHooks) && entryHooks.length > 0) {
-    const first = entryHooks[0];
-    if (isObj(first) && typeof (first as Record<string, unknown>).command === "string") {
-      return (first as Record<string, unknown>).command as string;
-    }
-  }
-  // Old format: { type, command }
-  if (typeof entry.command === "string") {
-    return entry.command;
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -324,16 +206,11 @@ const COPILOT_HOOK_EVENTS = [
  * Returns hooks config to merge into ~/.copilot/settings.json.
  */
 export function getCopilotHooksConfig(hookPath: string): Record<string, unknown> {
-  const hooks: Record<string, unknown[]> = {};
-  for (const event of COPILOT_HOOK_EVENTS) {
-    hooks[event] = [
-      {
-        type: "command",
-        command: `${hookPath} ${event}`,
-      },
-    ];
-  }
-  return { hooks };
+  return {
+    hooks: Object.fromEntries(
+      COPILOT_HOOK_EVENTS.map((event) => [event, [{ type: "command", command: `${quote(hookPath)} ${event}` }]]),
+    ),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -382,8 +259,9 @@ export async function areCopilotHooksConfigured(): Promise<boolean> {
     if (!Array.isArray(sessionStartHooks)) return false;
 
     const hookPath = path.join(HOOK_DIR, "relay-hook.sh");
+    const commands = new Set([`${quote(hookPath)} sessionStart`, `${hookPath} sessionStart`]);
     return sessionStartHooks.some(
-      (h: unknown) => isObj(h) && (h as Record<string, unknown>).command === `${hookPath} sessionStart`,
+      (h: unknown) => isObj(h) && commands.has(String((h as Record<string, unknown>).command)),
     );
   } catch {
     return false;
@@ -402,8 +280,9 @@ export async function areGeminiHooksConfigured(): Promise<boolean> {
     if (!Array.isArray(sessionStartHooks)) return false;
 
     const hookPath = path.join(HOOK_DIR, "relay-hook.sh");
+    const commands = new Set([quote(hookPath), hookPath]);
     return sessionStartHooks.some(
-      (h: unknown) => isObj(h) && (h as Record<string, unknown>).command === hookPath,
+      (h: unknown) => isObj(h) && commands.has(String((h as Record<string, unknown>).command)),
     );
   } catch {
     return false;

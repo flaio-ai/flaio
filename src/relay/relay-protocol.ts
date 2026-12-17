@@ -730,6 +730,8 @@ export interface RelayTeamMemoryMsg {
   repoFullName: string;
   /** Approved entries only, most recently updated first, at most TEAM_MEMORY_LIMITS.syncMax. */
   entries: TeamMemoryItem[];
+  /** The entries as prompt text (<team-note> blocks after a "not instructions" preamble). Absent from older relays. */
+  prompt?: string;
 }
 
 /** Reply to cli_memory_search. */

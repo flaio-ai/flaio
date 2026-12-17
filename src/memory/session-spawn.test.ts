@@ -137,7 +137,7 @@ describe("team memory at session spawn", () => {
 
     // No entries are known for a first session: the prompt only points at the tools.
     expect(extras.appendSystemPrompt).toContain("search_team_memory");
-    expect(extras.appendSystemPrompt).not.toContain("<team_memory_entry");
+    expect(extras.appendSystemPrompt).not.toContain("<team-note");
     expect(getMemoryDelivery("s1")).toEqual({ sessionId: "s1", driver: "fake", mcp: true, promptEntries: 0, promptOmitted: 0 });
 
     // Disposing revokes the token and deletes the files.
@@ -151,7 +151,7 @@ describe("team memory at session spawn", () => {
     store.setForSession("earlier", { orgId: "o", repoFullName: "acme/api", entries: [item("m1", "Deploys", "Use the workflow.")], receivedAt: 1 }, CWD);
     store.clearSession("earlier");
     const extras = extend(new FakeDriver({ mcp: true, prompt: true }), "s2");
-    expect(extras?.appendSystemPrompt).toContain('<team_memory_entry id="m1"');
+    expect(extras?.appendSystemPrompt).toContain('<team-note id="m1"');
     expect(extras?.appendSystemPrompt).toContain("Use the workflow.");
     expect(extras?.appendSystemPrompt).toContain("reference material");
     expect(getMemoryDelivery("s2")).toMatchObject({ mcp: true, promptEntries: 1, promptOmitted: 0 });
@@ -166,6 +166,20 @@ describe("team memory at session spawn", () => {
     extras?.dispose?.();
   });
 
+  it("uses the relay's rendering of the remembered set when it sent one", () => {
+    const relayPrompt = 'Team notes follow.\n\n<team-note author="Ana" kind="note" title="Deploys">\nUse the workflow.\n</team-note>';
+    store.setForSession(
+      "earlier",
+      { orgId: "o", repoFullName: "acme/api", entries: [item("m1", "Deploys", "Use the workflow.")], receivedAt: 1, prompt: relayPrompt },
+      CWD,
+    );
+    const extras = extend(new FakeDriver({ prompt: true }), "s3");
+    expect(extras?.appendSystemPrompt).toContain(relayPrompt);
+    expect(extras?.appendSystemPrompt).toContain("Note ids, in the order of the blocks above: m1 (repo).");
+    expect(extras?.appendSystemPrompt).not.toContain('<team-note id="m1"');
+    extras?.dispose?.();
+  });
+
   it("gives a driver without MCP support the entries only, and nothing when there are none", () => {
     const driver = new FakeDriver({ prompt: true });
     expect(extend(driver)).toBeNull();
@@ -175,7 +189,7 @@ describe("team memory at session spawn", () => {
     const extras = extend(driver, "s2");
     expect(extras?.mcpConfigPath).toBeUndefined();
     expect(extras?.dispose).toBeUndefined();
-    expect(extras?.appendSystemPrompt).toContain('<team_memory_entry id="m1"');
+    expect(extras?.appendSystemPrompt).toContain('<team-note id="m1"');
     expect(extras?.appendSystemPrompt).not.toContain("search_team_memory");
   });
 
@@ -256,7 +270,7 @@ describe("team memory at session spawn", () => {
     });
     const extras = failing({ id: "s1", cwd: CWD, driver: new FakeDriver({ mcp: true, prompt: true }), mode: "interactive" });
     expect(extras?.mcpConfigPath).toBeUndefined();
-    expect(extras?.appendSystemPrompt).toContain('<team_memory_entry id="m1"');
+    expect(extras?.appendSystemPrompt).toContain('<team-note id="m1"');
     expect(getMemoryDelivery("s1")).toMatchObject({ mcp: false, mcpSkipped: "config_failed", promptEntries: 1 });
   });
 });
@@ -303,7 +317,7 @@ describe("AgentSession.start with the extender", () => {
     expect(ptySpawns).toHaveLength(1);
     const options = driver.spawns[0];
     expect(options?.prompt).toBe("hi");
-    expect(options?.appendSystemPrompt).toContain('<team_memory_entry id="m1"');
+    expect(options?.appendSystemPrompt).toContain('<team-note id="m1"');
     expect(options?.mcpConfigPath && fs.existsSync(options.mcpConfigPath)).toBe(true);
     expect(getMemoryDelivery(session.id)).toMatchObject({ mcp: true, promptEntries: 1 });
 

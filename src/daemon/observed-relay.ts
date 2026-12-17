@@ -77,8 +77,9 @@ function onTeamMemory(ctx: ObservedRelayContext, msg: Extract<RelayToCliMsg, { t
   const session = ctx.sessions.get(msg.sessionId);
   if (!session) return false;
   const notes = [...msg.entries];
-  patchSession(session, { notes });
-  ctx.notes.remember(session.cwd, notes, msg.repoFullName || null);
+  const notesPrompt = msg.prompt || null;
+  patchSession(session, { notes, notesPrompt });
+  ctx.notes.remember(session.cwd, notes, msg.repoFullName || null, notesPrompt);
   releaseContextWaiters(session);
   return true;
 }

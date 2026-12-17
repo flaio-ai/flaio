@@ -6,6 +6,7 @@ import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isPrivateDir } from "../config/private-dir.js";
 
 /** File name of the shared hook socket. */
 export const HOOK_SOCKET_NAME = "hooks.sock";
@@ -53,7 +54,19 @@ export const HOOK_SOCKET_PATH = defaultHookSocketPath();
  * (agents and their hooks) resolves the very path the server listens on.
  */
 export function getHookSocketPath(): string {
-  return process.env.FLAIO_HOOK_SOCKET || defaultHookSocketPath();
+  return process.env.FLAIO_HOOK_SOCKET || trustedDefaultHookSocketPath();
+}
+
+/**
+ * The default socket, but only when its directory is ours and closed to
+ * others: on Linux it sits in the shared /tmp, where another user could have
+ * created it to receive our permission requests and MCP tokens. Otherwise the
+ * fallback the server itself moves to (~/.config/flaio/run).
+ */
+export function trustedDefaultHookSocketPath(): string {
+  const preferred = defaultHookSocketDir();
+  const dir = isPrivateDir(preferred) ? preferred : fallbackHookSocketDir();
+  return path.join(dir, HOOK_SOCKET_NAME);
 }
 
 /**

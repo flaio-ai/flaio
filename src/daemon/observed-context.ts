@@ -19,6 +19,8 @@ import { mapWithNewest } from "./observed-values.js";
 interface CachedNotes {
   notes: TeamMemoryItem[];
   repoFullName: string | null;
+  /** The relay's prompt of `notes`; null when it sent none or when private notes were left out of the cache. */
+  prompt: string | null;
 }
 
 /** Notes last delivered per working directory, so the next session there starts at once. */
@@ -28,10 +30,12 @@ export class TeamNotesCache {
   /**
    * Remember the notes of a directory for the next session there. Private team
    * notes are never kept: they were delivered for that session's audience, and
-   * the next session gets them only from its own delivery.
+   * the next session gets them only from its own delivery. The relay's prompt
+   * renders them too, so it is only kept for a set without private notes.
    */
-  remember(cwd: string, notes: TeamMemoryItem[], repoFullName: string | null): void {
-    const kept = { notes: notes.filter((n) => !isPrivateTeamMemoryItem(n)), repoFullName };
+  remember(cwd: string, notes: TeamMemoryItem[], repoFullName: string | null, prompt: string | null = null): void {
+    const shared = notes.filter((n) => !isPrivateTeamMemoryItem(n));
+    const kept = { notes: shared, repoFullName, prompt: shared.length === notes.length ? prompt : null };
     this.byCwd = mapWithNewest(this.byCwd, cwd, kept, MAX_CACHED_NOTE_DIRS);
   }
 
@@ -60,11 +64,12 @@ function replyContext(session: ObservedSession, conn: HookConnection, opts: Sess
   if (conn.closed) return;
   const cached = opts.cache.get(session.cwd);
   const notes = session.notes ?? cached?.notes ?? null;
+  const notesPrompt = session.notes ? session.notesPrompt : (cached?.prompt ?? null);
   const repoFullName = session.repo?.repoFullName ?? cached?.repoFullName ?? null;
   conn.reply({
     v: 1,
     type: "context",
-    additionalContext: buildSessionContext({ notes, repoFullName, toolsAvailable: opts.toolsAvailable }),
+    additionalContext: buildSessionContext({ notes, notesPrompt, repoFullName, toolsAvailable: opts.toolsAvailable }),
   });
 }
 

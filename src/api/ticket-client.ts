@@ -1,8 +1,9 @@
 import { getAuthToken, refreshAuthToken } from "../relay/relay-auth.js";
 import { settingsStore } from "../store/settings-store.js";
+import { relayEndpoint } from "../relay/endpoints.js";
 
 function getApiBaseUrl(): string {
-  const relayUrl = settingsStore.getState().config.relay.relayUrl;
+  const relayUrl = relayEndpoint(settingsStore.getState().config.relay.relayUrl);
   return relayUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:");
 }
 

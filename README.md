@@ -284,6 +284,8 @@ Settings live in `~/.config/flaio/settings.json` (file mode `0600`) and are vali
     "relayUrl": "wss://api.flaio.ai",
     "authUrl": "https://flaio.ai/auth/cli",
     "sendSessionSummaries": true, // see Security
+    "allowTeammateTextAnswers": false, // teammates may answer your agents' questions with free text, not only the offered choices
+    "shareTerminalWithTeam": true, // teammates may watch your session terminals read-only
   },
   "worktree": {
     "planning": false,
@@ -308,6 +310,12 @@ Settings live in `~/.config/flaio/settings.json` (file mode `0600`) and are vali
 ```
 
 `relay.authToken` and `relay.refreshToken` are written by `flaio login` and cannot be set with `flaio settings set`.
+
+### Endpoint overrides (development)
+
+`FLAIO_RELAY_URL`, `FLAIO_AUTH_URL` and `FLAIO_TOKEN_URL` point the CLI at another relay, login page or token endpoint (`npm run dev:local` sets the first two to localhost). They must use `wss://` / `https://`; `ws://` and `http://` are accepted only for `localhost`, `127.0.0.1` and `::1`. Whenever an endpoint is not the default, Flaio shows a warning in the terminal UI, `flaio status` and `flaio login`. The generic names `RELAY_URL`, `AUTH_URL` and `CLI_TOKEN_URL` are ignored.
+
+`FLAIO_RELAY_URL` is the same variable the headless runner (`flaio runner --once`) reads for its relay, so setting it in a shell affects both the terminal UI and any runner started from that shell.
 
 ## Telemetry
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { newSessionIdSuffix } from "../relay/relay-session-ids.js";
 import { EventEmitter } from "node:events";
 import type * as Sentry from "@sentry/node";
 import { PtyManager } from "../terminal/pty-manager.js";
@@ -43,12 +44,14 @@ function statusToDetailed(status: AgentStatus): DetailedStatus {
 let nextId = 1;
 
 /**
- * Random tag of this Flaio process, part of every session id. The relay keys
- * sessions by id across all users, and `session-N` alone restarts at 1 in
- * every process: two people running Flaio would both register "session-1",
- * and the second registration would replace the first person's session.
+ * A new session id: a counter for people, then 128 random bits. The relay
+ * keys sessions by id across all users and refuses an id someone else holds,
+ * so an id must not be guessable from another one (teammates see them):
+ * each session gets its own random part, not one per process.
  */
-export const SESSION_PROCESS_TAG = randomUUID().replace(/-/g, "").slice(0, 6);
+export function newAgentSessionId(n: number): string {
+  return `session-${n}-${newSessionIdSuffix()}`;
+}
 
 /** Extras for the spawn of a session without a ticket (team memory: Flaio MCP config, system prompt). */
 export interface SessionSpawnExtras {
@@ -156,7 +159,7 @@ export class AgentSession extends EventEmitter {
     options: { cwd: string; cols?: number; rows?: number; scrollback?: number },
   ) {
     super();
-    this.id = `session-${nextId++}-${SESSION_PROCESS_TAG}`;
+    this.id = newAgentSessionId(nextId++);
     this.driverName = driver.name;
     this.cwd = options.cwd;
 

@@ -17,6 +17,7 @@ import type { RemoteScreen, TranscriptLog } from "./remote-view.js";
 import { TeamClient } from "./team-client.js";
 import type { TeamSession } from "./team-session.js";
 import { teamStore } from "./team-store.js";
+import { relayEndpoint } from "../endpoints.js";
 
 const debugLog = makeDebugLog("team");
 
@@ -47,7 +48,7 @@ export function startTeam(): void {
   }
   if (client) return;
   client = new TeamClient({
-    relayUrl: () => process.env.RELAY_URL || settingsStore.getState().config.relay.relayUrl,
+    relayUrl: () => relayEndpoint(settingsStore.getState().config.relay.relayUrl),
     getToken: freshToken,
     refreshToken: async () => {
       const result = await refreshAuthTokenDetailed();

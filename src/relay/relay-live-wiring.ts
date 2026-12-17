@@ -13,6 +13,7 @@ import { LiveWorkReporter } from "./live-work.js";
 import { getCurrentUid } from "./relay-auth.js";
 import type { CliToRelayMsg } from "./relay-protocol.js";
 import type { WebAnswerDeps } from "./web-answer.js";
+import { answerPolicyFor, teamSharingFields, type TeamSharingSettings } from "./team-sharing.js";
 
 /** Attention items, the orchestrator's plan and answers from the web, for the relay client's sessions. */
 export function createRelayLiveWork(deps: {
@@ -27,6 +28,7 @@ export function createRelayLiveWork(deps: {
     getOrchestratorSessionId,
     shareMode: () => settingsStore.getState().config.relay.defaultShareMode,
     allowAnswer: deps.allowAnswer,
+    answerPolicy: () => answerPolicyFor(settingsStore.getState().config.relay, getCurrentUid()),
     log: deps.log,
   });
 }
@@ -45,4 +47,9 @@ export function webAnswerDeps(liveWork: LiveWorkReporter): WebAnswerDeps {
 export function workspaceClaim(): { workspaceId?: string } {
   const workspaceId = registrationWorkspaceId(settingsStore.getState().config.workspace, getCurrentUid());
   return workspaceId ? { workspaceId } : {};
+}
+
+/** What teammates may do with this user's sessions, sent with each session. */
+export function teamSharingClaim(): TeamSharingSettings {
+  return teamSharingFields(settingsStore.getState().config.relay);
 }

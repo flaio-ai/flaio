@@ -13,6 +13,7 @@ import type { HookConnection } from "./socket-server.js";
 import { patchSession, stableKey, type ObservedEnv, type ObservedSession, type OpenItem } from "./observed-session-model.js";
 import { attentionMessage } from "./observed-messages.js";
 import { appendResolution, mapWith, mapWithout, matchingPermissionIds } from "./observed-values.js";
+import { remoteAnswerVerdict } from "../relay/teammate-answers.js";
 
 export type AnswerMsg = Extract<RelayToCliMsg, { type: "relay_answer_attention" }>;
 
@@ -153,7 +154,12 @@ export function applyAnswer(env: ObservedEnv, session: ObservedSession, msg: Ans
     env.log(`answer rejected for ${msg.requestId}: does not match the prompt`);
     return;
   }
-  const plan = planHookAnswer(item.ctx, answer, msg.answeredBy.name);
+  const verdict = remoteAnswerVerdict(answer, msg.answeredBy.uid, item.attention, env.answerPolicy());
+  if (!verdict.ok) {
+    env.log(`answer rejected for ${msg.requestId}: ${verdict.error}`);
+    return;
+  }
+  const plan = planHookAnswer(item.ctx, verdict.answer, msg.answeredBy.name);
   if (plan.kind === "invalid") {
     env.log(`answer rejected for ${msg.requestId}: ${plan.reason}`);
     return;

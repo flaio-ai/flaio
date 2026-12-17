@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ContextNote, SessionContextView } from "../memory/context-tracker.js";
-import { contextPanelLayout, contextReasonText, fitRows, sortLayered } from "./context-panel-model.js";
+import { toContextNote } from "../memory/context-tracker.js";
+import { contextPanelLayout, contextReasonText, contextRowText, fitRows, sortLayered } from "./context-panel-model.js";
 
 const note = (id: string, layer: ContextNote["layer"]): ContextNote => ({ id, layer, title: id, private: false });
 
@@ -50,5 +51,24 @@ describe("contextPanelLayout", () => {
   it("is empty for a session with no context", () => {
     expect(contextPanelLayout(undefined, 80, 30)).toEqual({ loaded: [], found: [], hidden: 0, counts: { loaded: 0, used: 0 } });
     expect(contextReasonText(undefined, 80)).toBeNull();
+  });
+});
+
+describe("note author and editor in the list", () => {
+  const item = { id: "n1", title: "Deploys", body: "b", scope: "repo" as const, updatedAt: 1 };
+
+  it("shows who wrote a note and who last edited it", () => {
+    const row = contextRowText(toContextNote({ ...item, authorUid: "u1", authorName: "Ana", editedByUid: "u2", editedByName: "Sam" }), undefined, 120);
+    expect(row).toContain("Deploys · by Ana, edited by Sam");
+  });
+
+  it("falls back to uids, and shows nothing for older relays", () => {
+    expect(contextRowText(toContextNote({ ...item, authorUid: "u1" }), undefined, 120)).toContain("Deploys · by u1");
+    expect(contextRowText(toContextNote(item), undefined, 120)).not.toContain(" · by");
+  });
+
+  it("keeps names display-safe", () => {
+    const note = toContextNote({ ...item, authorName: "Eve\x1b]52;c;QQ==\x07\u202e" });
+    expect(note.author).toBe("Eve");
   });
 });

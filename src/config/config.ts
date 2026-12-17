@@ -2,6 +2,7 @@ import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { tightenPrivateDirSync } from "./private-dir.js";
 import { DEFAULTS } from "./defaults.js";
 import { normalizeUserIds } from "../connectors/sender-allowlist.js";
 import { parseWorkspaceId } from "../contracts/workspace.js";
@@ -37,6 +38,8 @@ const RelayConfigSchema = z.object({
   relayUrl: z.string().default(DEFAULTS.relay.relayUrl),
   authUrl: z.string().default(DEFAULTS.relay.authUrl),
   sendSessionSummaries: z.boolean().default(DEFAULTS.relay.sendSessionSummaries),
+  allowTeammateTextAnswers: z.boolean().default(DEFAULTS.relay.allowTeammateTextAnswers),
+  shareTerminalWithTeam: z.boolean().default(DEFAULTS.relay.shareTerminalWithTeam),
 });
 
 const WorktreeConfigSchema = z.object({
@@ -159,6 +162,8 @@ export function loadConfig(): AppConfig {
   if (!fs.existsSync(CONFIG_DIR) && fs.existsSync(LEGACY_CONFIG_DIR)) {
     fs.cpSync(LEGACY_CONFIG_DIR, CONFIG_DIR, { recursive: true });
   }
+  // Holds tokens: owner-only, also when an older release created it 0755.
+  tightenPrivateDirSync(CONFIG_DIR);
 
   try {
     if (fs.existsSync(CONFIG_FILE)) {
@@ -206,6 +211,7 @@ export function readStoredTokens(): StoredTokens | null {
 
 export function saveConfig(config: AppConfig): void {
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  tightenPrivateDirSync(CONFIG_DIR);
   // Write to a temp file and rename, so another process never reads a
   // half-written file (which would look like "no tokens" to it).
   const tmp = `${CONFIG_FILE}.${process.pid}.tmp`;

@@ -5,8 +5,9 @@
 // shows only a 2,000-char preview beyond that, F3 spike Q3):
 //   1. The Flaio framing, ALWAYS. Without it models refuse replies relayed
 //      from the web (Stop hook feedback) as not the user's words (spike Q2).
-//   2. Team notes, layered narrowest first (repo, product, team, org), with
-//      their kind and private team notes marked, cut to the remaining budget.
+//   2. Team notes as <team-note> blocks: the relay's rendering when it sent
+//      one and it fits, else the same framing built locally, layered
+//      narrowest first, cut to the remaining budget.
 // ---------------------------------------------------------------------------
 
 import type { TeamMemoryItem } from "../contracts/supervisor.js";
@@ -31,6 +32,8 @@ export const FLAIO_FRAMING = [
 export interface SessionContextInput {
   /** Notes delivered for the session's repository (relay_team_memory); null when none are known. */
   notes: readonly TeamMemoryItem[] | null;
+  /** The relay's prompt text of exactly `notes`, when it sent one. */
+  notesPrompt?: string | null;
   repoFullName?: string | null;
   /** The user-scope flaio MCP server is registered (flaio setup --global), so the memory tools exist. */
   toolsAvailable: boolean;
@@ -46,6 +49,7 @@ export function buildSessionContext(input: SessionContextInput): string {
           repoFullName: input.repoFullName ?? null,
           toolsAvailable: input.toolsAvailable,
           budget: room,
+          relayPrompt: input.notesPrompt ?? null,
         })
       : null;
   const text = memory ? `${FLAIO_FRAMING}\n\n${memory.text}` : FLAIO_FRAMING;

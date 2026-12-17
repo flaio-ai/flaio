@@ -81,17 +81,6 @@
       "count": 3
     }
   },
-  "src/agents/sideband/hook-scripts.ts": {
-    "functional/immutable-data": {
-      "count": 9
-    },
-    "functional/no-let": {
-      "count": 2
-    },
-    "functional/no-loop-statements": {
-      "count": 6
-    }
-  },
   "src/agents/sideband/sideband-receiver.ts": {
     "functional/immutable-data": {
       "count": 15
@@ -121,14 +110,6 @@
       "count": 9
     },
     "functional/no-loop-statements": {
-      "count": 1
-    }
-  },
-  "src/analytics/sentry.ts": {
-    "functional/immutable-data": {
-      "count": 1
-    },
-    "no-param-reassign": {
       "count": 1
     }
   },
@@ -272,35 +253,6 @@
       "count": 3
     },
     "functional/no-loop-statements": {
-      "count": 2
-    }
-  },
-  "src/hooks/hook.ts": {
-    "functional/no-let": {
-      "count": 2
-    }
-  },
-  "src/hooks/install.ts": {
-    "functional/immutable-data": {
-      "count": 6
-    },
-    "functional/no-let": {
-      "count": 1
-    },
-    "functional/no-loop-statements": {
-      "count": 3
-    },
-    "no-param-reassign": {
-      "count": 3
-    }
-  },
-  "src/hooks/notification-hook.ts": {
-    "functional/no-let": {
-      "count": 2
-    }
-  },
-  "src/hooks/post-tool-hook.ts": {
-    "functional/no-let": {
       "count": 2
     }
   },
@@ -622,7 +574,7 @@
   },
   "src/relay/relay-client.ts": {
     "functional/immutable-data": {
-      "count": 38
+      "count": 37
     },
     "functional/no-let": {
       "count": 15
@@ -717,16 +669,13 @@
   },
   "src/relay/worktree-manager.ts": {
     "functional/immutable-data": {
-      "count": 7
+      "count": 6
     },
     "functional/no-let": {
       "count": 4
     },
     "functional/no-loop-statements": {
-      "count": 3
-    },
-    "max-lines": {
-      "count": 1
+      "count": 2
     }
   },
   "src/runner/cloud-runner.ts": {

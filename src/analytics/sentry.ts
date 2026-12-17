@@ -2,6 +2,7 @@ import * as Sentry from "@sentry/node";
 import { settingsStore } from "../store/settings-store.js";
 import { trackCliEvent } from "./posthog.js";
 import { originalNodeEnv } from "../node-env.js";
+import { scrubSentryEvent } from "./sentry-scrub.js";
 
 const SENTRY_DSN =
   "https://7c3de148f81b5fe42bc502f155e57014@o4511000120393728.ingest.de.sentry.io/4511000599789648";
@@ -15,17 +16,32 @@ function isCrashReportsEnabled(): boolean {
   return config.telemetry?.crashReports !== false;
 }
 
-export function initSentry(): void {
-  if (!isCrashReportsEnabled()) return;
+function withMemoryUsage(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
+  const mem = process.memoryUsage();
+  return {
+    ...event,
+    extra: {
+      ...event.extra,
+      heapUsedMB: Math.round(mem.heapUsed / 1024 / 1024),
+      rssMB: Math.round(mem.rss / 1024 / 1024),
+      uptimeHours: Math.round((process.uptime() / 3600) * 100) / 100,
+    },
+  };
+}
 
-  // No profiling — the CLI is a long-running process and profiling
-  // accumulates memory indefinitely. Use dev:debug-heap for profiling.
-  Sentry.init({
+/**
+ * The CLI's Sentry options. The only HTTP server the CLI runs is the local
+ * sign-in callback, so incoming requests are never traced; every event and
+ * transaction is scrubbed of URLs' query strings and sign-in values.
+ */
+export function sentryOptions(): Sentry.NodeOptions {
+  return {
     dsn: SENTRY_DSN,
     // The entry point forces NODE_ENV while React loads, so report the value
     // the user's environment actually had.
     environment: originalNodeEnv ?? "production",
     tracesSampleRate: 1.0,
+    integrations: [Sentry.httpIntegration({ disableIncomingRequestSpans: true, ignoreIncomingRequests: () => true })],
     // Sentry 11 collects much more by default (user info, cookies, HTTP
     // bodies, ...). This CLI runs on users' machines and makes authenticated
     // requests, so pin collection to what Sentry 10 sent by default.
@@ -37,23 +53,26 @@ export function initSentry(): void {
         response: { deny: SENSITIVE_KEY_PARTS },
       },
       httpBodies: [],
-      urlQueryParams: { deny: SENSITIVE_KEY_PARTS },
+      urlQueryParams: false,
       genAI: { inputs: false, outputs: false },
       databaseQueryData: false,
       queues: false,
       graphQL: { document: false, variables: false },
     },
-    beforeSend(event) {
-      const mem = process.memoryUsage();
-      event.extra = {
-        ...event.extra,
-        heapUsedMB: Math.round(mem.heapUsed / 1024 / 1024),
-        rssMB: Math.round(mem.rss / 1024 / 1024),
-        uptimeHours: Math.round((process.uptime() / 3600) * 100) / 100,
-      };
-      return event;
-    },
-  });
+    beforeSend: (event) => scrubSentryEvent(withMemoryUsage(event)),
+    beforeSendSpan: (span) => scrubSentryEvent(span),
+    // Only used when traceLifecycle is "static"; spans are streamed by default.
+    beforeSendTransaction: (event) => scrubSentryEvent(event),
+    beforeBreadcrumb: (breadcrumb) => scrubSentryEvent(breadcrumb),
+  };
+}
+
+export function initSentry(): void {
+  if (!isCrashReportsEnabled()) return;
+
+  // No profiling — the CLI is a long-running process and profiling
+  // accumulates memory indefinitely. Use dev:debug-heap for profiling.
+  Sentry.init(sentryOptions());
 
   process.on("uncaughtException", (err) => {
     Sentry.captureException(err);

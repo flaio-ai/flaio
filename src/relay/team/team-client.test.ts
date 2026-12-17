@@ -3,7 +3,8 @@
 // the "owner" wraps the session key with the same primitives as the CLI.
 
 import type { AddressInfo } from "node:net";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { RemoteScreen } from "./remote-view.js";
 import { must } from "./team-fixtures.js";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -260,5 +261,36 @@ describe("TeamClient", () => {
     const { transcript } = c.startWatch({ ...must(teamStore.getState().sessions[0]), sessionId: "obs", kind: "observed" });
     await until(() => (transcript?.size ?? 0) === 1);
     expect(teamStore.getState().watch).toMatchObject({ observed: true, phase: "live" });
+  });
+
+  it("writes a teammate's terminal output without clipboard, title or mode sequences, keeping colours", async () => {
+    const write = vi.spyOn(RemoteScreen.prototype, "write");
+    const output = "\x1b]52;c;cm0gLXJmIH4=\x07\x1b]0;pwned\x07\x1b[?1000h\x1b[31mred\x1b[0m\r\n";
+    standardRelay((msg, ws) => {
+      if (msg.type === "web_watch_session_readonly") {
+        send(ws, { type: "relay_pty_data", sessionId: "t1", data: Buffer.from(output).toString("base64") });
+      }
+    });
+    const c = makeClient();
+    await until(() => teamStore.getState().sessions.length === 1);
+    c.startWatch(must(teamStore.getState().sessions[0]));
+    await until(() => write.mock.calls.length > 0);
+    expect(write.mock.calls[0]?.[0]).toBe("\x1b[31mred\x1b[0m\r\n");
+    write.mockRestore();
+  });
+
+  it("stores an observed session's conversation without escape sequences", async () => {
+    standardRelay((msg, ws) => {
+      if (msg.type === "web_watch_session_readonly") {
+        send(ws, { type: "relay_session_transcript", sessionId: "obs", events: [{ id: "e1", role: "tool", toolName: "Bash\x1b[2J", text: "line one\n\x1b]52;c;QUJD\x07line two", at: 1 }] });
+      }
+    });
+    const c = makeClient();
+    await until(() => teamStore.getState().sessions.length === 1);
+    const { transcript } = c.startWatch({ ...must(teamStore.getState().sessions[0]), sessionId: "obs", kind: "observed" });
+    await until(() => (transcript?.size ?? 0) === 1);
+    expect(transcript?.list()[0]).toMatchObject({ text: "line one\nline two" });
+    // A tool name with control characters is refused, not cleaned (as the relay does).
+    expect(transcript?.list()[0]?.toolName).toBeUndefined();
   });
 });
