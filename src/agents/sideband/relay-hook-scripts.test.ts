@@ -41,6 +41,9 @@ function run(cmd: string, args: string[], input: string, env: NodeJS.ProcessEnv)
     child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
+    // The hook may exit before reading stdin (that is the fall-through these tests check), so a
+    // broken pipe on stdin is expected and must not fail the run.
+    child.stdin.on("error", () => undefined);
     child.stdin.end(input);
   });
 }
