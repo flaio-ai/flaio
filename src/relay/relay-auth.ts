@@ -21,9 +21,11 @@ export async function login(
   opts: { quiet?: boolean } = {},
 ): Promise<{ success: boolean; error?: string }> {
   const authBaseUrl = process.env.AUTH_URL || settingsStore.getState().config.relay.authUrl;
+  const exchangeUrl = cliExchangeUrl(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL);
+  if (!exchangeUrl) return { success: false, error: "The token URL must end in /cli-token." };
   const outcome = await runBrowserLogin({
     authBaseUrl,
-    exchangeUrl: cliExchangeUrl(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL),
+    exchangeUrl,
     openPage: (authUrl) => {
       // Inside the TUI, writing to stdout would scribble over the screen.
       if (!opts.quiet) {
@@ -246,11 +248,21 @@ export async function refreshAuthToken(): Promise<string | null> {
 /**
  * Extract UID from JWT payload WITHOUT signature verification.
  *
- * This is intentional: the CLI only decodes tokens it received from our own
- * auth server / Firebase. Signature verification happens server-side when the
- * token is used to authenticate the WebSocket connection. These helpers are
- * convenience extractors for display / local logic only — never for
- * authorization decisions.
+ * The CLI cannot verify the signature: CLI access tokens are signed with a
+ * server-side secret it does not have. The server verifies the token whenever
+ * it is used (the relay on cli_auth, the token endpoint on refresh).
+ *
+ * The uid is also used for one local decision: whether an answer from the web
+ * is the owner's own (teammate-answers.ts compares it with `answeredBy.uid`).
+ * That is acceptable because:
+ *   - the token is our own: it came from our sign-in exchange or refresh and
+ *     is read from the owner-only (0600) config file, so changing it needs
+ *     write access to the user's account, which already allows far more;
+ *   - the relay connection is authenticated with this same token, so the
+ *     relay's notion of "the owner" is this uid;
+ *   - the relay enforces the same owner rule first (teammates get options
+ *     only); this check is the second line, and a token with no readable uid
+ *     makes every answer count as a teammate's (fail closed).
  */
 export function extractUidFromToken(token: string): string | null {
   try {
@@ -263,7 +275,7 @@ export function extractUidFromToken(token: string): string | null {
   }
 }
 
-/** uid of the signed-in account (from the stored token, display/selection only), or null. */
+/** uid of the signed-in account (from the stored token; see extractUidFromToken for what it may decide), or null. */
 export function getCurrentUid(): string | null {
   const token = getAuthToken();
   return token ? extractUidFromToken(token) : null;

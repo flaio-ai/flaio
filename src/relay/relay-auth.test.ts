@@ -261,4 +261,13 @@ describe("login", () => {
     expect(diskTokens()).toMatchObject({ authToken: access, refreshToken: "r-new" });
     vi.doUnmock("node:child_process");
   });
+
+  it("refuses to start when the token URL has no /cli-token endpoint, sending nothing", async () => {
+    vi.stubEnv("CLI_TOKEN_URL", "https://example.test/token");
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const { auth } = await freshProcess();
+    expect(await auth.login({ quiet: true })).toEqual({ success: false, error: "The token URL must end in /cli-token." });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

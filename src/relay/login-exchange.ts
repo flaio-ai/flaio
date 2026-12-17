@@ -18,9 +18,15 @@ export type ExchangeResult =
 
 const EXCHANGE_TIMEOUT_MS = 20_000;
 
-/** The code exchange endpoint beside `tokenUrl` (the CLI token endpoint). */
-export function cliExchangeUrl(tokenUrl: string): string {
-  return tokenUrl.replace(/\/cli-token\/?$/, "/cli-exchange");
+const TOKEN_PATH_END = /\/cli-token\/?$/;
+
+/**
+ * The code exchange endpoint beside `tokenUrl` (the CLI token endpoint), or
+ * null when `tokenUrl` does not end in /cli-token: the code and verifier are
+ * never sent anywhere else.
+ */
+export function cliExchangeUrl(tokenUrl: string): string | null {
+  return TOKEN_PATH_END.test(tokenUrl) ? tokenUrl.replace(TOKEN_PATH_END, "/cli-exchange") : null;
 }
 
 function tokensOf(body: unknown): LoginTokens | null {

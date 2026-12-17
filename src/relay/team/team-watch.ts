@@ -18,6 +18,7 @@ import {
 } from "../relay-crypto.js";
 import { RemoteScreen, TranscriptLog } from "./remote-view.js";
 import { errorMessage } from "./team-messages.js";
+import { filterTerminalChunk } from "../../terminal/terminal-stream-filter.js";
 import type { TeamSession } from "./team-session.js";
 
 /** Encrypted chunks kept while the key is on its way; older ones are dropped. */
@@ -140,12 +141,21 @@ export class TeamWatch {
   readonly screen: RemoteScreen | null;
   readonly transcript: TranscriptLog | null;
   crypto: WatchCrypto | null = null;
+  /** Start of an escape sequence the next output chunk completes. */
+  private outputCarry = "";
 
   constructor(session: TeamSession) {
     const observed = session.kind === "observed";
     this.sessionId = session.sessionId;
     this.screen = observed ? null : new RemoteScreen(session.cols, session.rows);
     this.transcript = observed ? new TranscriptLog() : null;
+  }
+
+  /** Output safe to draw, judging sequences cut between chunks as a whole. */
+  safeOutput(chunk: string): string {
+    const { output, carry } = filterTerminalChunk(this.outputCarry, chunk);
+    this.outputCarry = carry;
+    return output;
   }
 
   /** The key exchange, started when first needed. */

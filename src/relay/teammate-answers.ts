@@ -29,16 +29,26 @@ export type TeammateAnswerVerdict =
   | { ok: false; error: TeammateAnswerError };
 
 const CONTROL_CHARS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
-/** `!` runs a shell command, `/` a slash command, `#` saves a memory, `&` backgrounds a task. */
-const LEADING_COMMAND_PREFIX = /^[\s!/#&]+/;
+/** Invisible format characters (zero-width space, word joiner, BOM, bidi overrides, ...). */
+const FORMAT_CHARS = /\p{Cf}/gu;
+/**
+ * `!` runs a shell command, `/` a slash command, `#` saves a memory, `&`
+ * backgrounds a task. Whitespace and format characters in front of one are
+ * removed with it, so nothing invisible can hide a prefix.
+ */
+const LEADING_COMMAND_PREFIX = /^[\s\p{Cf}!/#&]+/u;
 
 export function isOwnersAnswer(answeredByUid: string, ownUid: string | null): boolean {
-  return ownUid !== null && answeredByUid === ownUid;
+  return ownUid !== null && ownUid !== "" && answeredByUid === ownUid;
 }
 
 /** A teammate's free text, safe to type at the agent's prompt: no control characters, no command prefix. */
 export function neutralizeTeammateText(text: string): string {
-  return text.replace(/\r\n?/g, "\n").replace(CONTROL_CHARS, "").replace(LEADING_COMMAND_PREFIX, "");
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(CONTROL_CHARS, "")
+    .replace(FORMAT_CHARS, "")
+    .replace(LEADING_COMMAND_PREFIX, "");
 }
 
 function teammateTextVerdict(text: string, policy: TeammateAnswerPolicy): TeammateAnswerVerdict {

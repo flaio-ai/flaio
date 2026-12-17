@@ -61,6 +61,7 @@ import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 import { RateLimiter } from "./rate-limiter.js";
 import { createRelayLiveWork, teamSharingClaim, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
 import { mayShareKeyWith, ViewerAccess } from "./viewer-access.js";
+import { revokeDroppedViewerKeys, type ViewerKeyState } from "./session-rekey.js";
 import { applyWebAnswer } from "./web-answer.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
@@ -75,11 +76,6 @@ const debugLog = makeDebugLog("relay");
 // Per-session tracking
 // ---------------------------------------------------------------------------
 
-interface ViewerCryptoState {
-  kek: CryptoKey;
-  keyDelivered: boolean;
-}
-
 interface TrackedSession {
   sessionId: string;
   rawDataUnsub: (() => void) | null;
@@ -89,7 +85,7 @@ interface TrackedSession {
   /** Session Content Key — encrypts all PTY data (null when E2E disabled) */
   sck: SessionContentKey | null;
   /** Per-viewer KEK state */
-  viewerKeys: Map<string, ViewerCryptoState>;
+  viewerKeys: Map<string, ViewerKeyState>;
   /** Monotonic sequence counter for encrypted PTY data ordering */
   encryptSeq: number;
   /** Throttle timer for metadata sends */
@@ -637,11 +633,7 @@ export class RelayClient extends EventEmitter {
         // A read-only teammate gets the key too (output only): the relay lets a
         // read-only viewer offer a key for itself alone, and input stays refused.
         this.viewerAccess.note(msg.sessionId, msg.viewerId, msg.readonly);
-        if (!mayShareKeyWith(msg.readonly, teamSharingClaim().shareTerminalWithTeam)) {
-          debugLog(`relay: not sharing the key of ${msg.sessionId} with read-only viewer ${msg.viewerId} (terminal not shared)`);
-          break;
-        }
-        this.handleViewerPublicKey(msg.sessionId, msg.viewerId, msg.publicKey);
+        if (mayShareKeyWith(msg.readonly, teamSharingClaim().shareTerminalWithTeam)) this.handleViewerPublicKey(msg.sessionId, msg.viewerId, msg.publicKey);
         break;
 
       case "relay_encrypted_input":
@@ -1330,7 +1322,7 @@ export class RelayClient extends EventEmitter {
       // Wrap SCK for this viewer
       const wrappedKey = await wrapSessionContentKey(tracked.sck, kek);
 
-      tracked.viewerKeys.set(viewerId, { kek, keyDelivered: true });
+      tracked.viewerKeys.set(viewerId, { kek, salt, keyDelivered: true });
 
       // Send wrapped SCK + salt to viewer (via relay)
       this.send({
@@ -1906,9 +1898,12 @@ export class RelayClient extends EventEmitter {
   // Send helper
   // -------------------------------------------------------------------------
 
-  /** The owner changed a team-sharing setting: register the sessions again so the relay applies it. */
+  /** A team-sharing setting changed: re-register; if terminals are no longer shared, rotate keys away from read-only viewers. */
   public resendTeamSharing(): void {
     this.registerAllSessions();
+    if (teamSharingClaim().shareTerminalWithTeam) return;
+    const isReadonly = (sessionId: string, viewerId: string) => this.viewerAccess.isReadonly(sessionId, viewerId);
+    void revokeDroppedViewerKeys([...this.trackedSessions.values()], isReadonly, (msg) => this.send(msg), debugLog);
   }
 
   public sendUserSettings(worktreeDefaults: Partial<{ planning: boolean; interactivePlanning: boolean; implementation: boolean }>): void {

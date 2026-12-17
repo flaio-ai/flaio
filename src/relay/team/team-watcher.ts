@@ -6,7 +6,6 @@
 // ---------------------------------------------------------------------------
 
 import { sanitizeObservedTranscriptEvents } from "../../contracts/live-sessions.js";
-import { stripDangerousTerminalSequences } from "../../terminal/safe-text.js";
 import { displayTranscriptEvent } from "./team-display-text.js";
 import type { BrowserToRelayMsg } from "../relay-protocol.js";
 import { generateSessionKeyPair } from "../relay-crypto.js";
@@ -162,7 +161,7 @@ export class TeamWatcher {
 
   private writeOutput(watch: TeamWatch, text: string): void {
     if (!watch.screen) return;
-    const ok = watch.screen.write(stripDangerousTerminalSequences(text));
+    const ok = watch.screen.write(watch.safeOutput(text));
     patchWatch(watch.sessionId, ok ? { phase: "live" } : { dropped: watch.screen.dropped });
   }
 

@@ -12,11 +12,22 @@ describe("neutralizeTeammateText", () => {
     expect(neutralizeTeammateText("a\r\nb\u009b")).toBe("a\nb");
     expect(neutralizeTeammateText("use a/b #1")).toBe("use a/b #1");
   });
+
+  it("removes invisible format characters, so none can hide a prefix", () => {
+    expect(neutralizeTeammateText("\u200b!ls")).toBe("ls");
+    expect(neutralizeTeammateText("\u2060\ufeff\u202e!ls")).toBe("ls");
+    expect(neutralizeTeammateText("a\u200bb")).toBe("ab");
+  });
 });
 
 describe("remoteAnswerVerdict", () => {
   it("treats every answer as a teammate's when the own uid is unknown", () => {
     const verdict = remoteAnswerVerdict({ type: "text", text: "hi" }, "me", question, { ...policy, ownUid: null, allowTeammateTextAnswers: false });
+    expect(verdict).toEqual({ ok: false, error: "owner_only" });
+  });
+
+  it("never matches an empty own uid", () => {
+    const verdict = remoteAnswerVerdict({ type: "text", text: "hi" }, "", question, { ownUid: "", allowTeammateTextAnswers: false });
     expect(verdict).toEqual({ ok: false, error: "owner_only" });
   });
 

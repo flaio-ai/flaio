@@ -66,6 +66,9 @@ describe("login secrets", () => {
 
   it("put the exchange endpoint beside the token endpoint", () => {
     expect(cliExchangeUrl("https://flaio.ai/api/auth/cli-token")).toBe("https://flaio.ai/api/auth/cli-exchange");
+    expect(cliExchangeUrl("http://localhost:5002/api/auth/cli-token/")).toBe("http://localhost:5002/api/auth/cli-exchange");
+    expect(cliExchangeUrl("https://example.test/token")).toBeNull();
+    expect(cliExchangeUrl("https://flaio.ai/api/auth/cli-token?x=1")).toBeNull();
   });
 });
 

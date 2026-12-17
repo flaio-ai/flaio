@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { settingsStore } from "../store/settings-store.js";
+import { scrubSentryEvent } from "./sentry-scrub.js";
 
 const POSTHOG_KEY = "phc_MM65qMuiRmhUo4kV9KrwWzHxbgiUWQ4bIGSga4Sg21f";
 
@@ -69,6 +70,11 @@ export function clearCliUser(): void {
   currentDistinctId = null;
 }
 
+/** The properties sent with a PostHog event, with sign-in values scrubbed like crash reports. */
+export function cliEventProperties(properties: Record<string, unknown> = {}): Record<string, unknown> {
+  return scrubSentryEvent({ platform: "cli", cliVersion: getCliVersion(), ...properties });
+}
+
 export function trackCliEvent(
   event: string,
   properties?: Record<string, unknown>,
@@ -78,11 +84,7 @@ export function trackCliEvent(
   posthog.capture({
     distinctId: getDistinctId(),
     event,
-    properties: {
-      platform: "cli",
-      cliVersion: getCliVersion(),
-      ...properties,
-    },
+    properties: cliEventProperties(properties),
   });
 }
 

@@ -7,6 +7,7 @@ import { once } from "node:events";
 import * as Sentry from "@sentry/node";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sentryOptions } from "./sentry.js";
+import { exchangeLoginCode } from "../relay/login-exchange.js";
 
 const SECRETS = {
   token: "ACCESSTOKENVALUE",
@@ -81,6 +82,31 @@ describe("Sentry never receives sign-in values", () => {
     const sent = envelopes.join("\n");
     expect(sent).toContain("after login");
     expect(sent).not.toMatch(/"sentry\.op":\{"value":"http\.server"/);
+    Object.values(SECRETS).forEach((secret) => expect(sent).not.toContain(secret));
+  });
+
+  it("keeps the code exchange POST and its reply out of every event", async () => {
+    const server = http.createServer((req, res) => {
+      req.resume();
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ token: SECRETS.token, refreshToken: SECRETS.refresh }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+
+    await Sentry.startSpan({ name: "flaio exchange", op: "cli.login", forceTransaction: true }, async () => {
+      const result = await exchangeLoginCode(`http://127.0.0.1:${port}/api/auth/cli-exchange?state=${SECRETS.state}`, SECRETS.code, SECRETS.verifier);
+      Sentry.addBreadcrumb({ category: "login", message: `exchange reply ${JSON.stringify(result)}` });
+      Sentry.captureException(new Error(`exchange body ${JSON.stringify({ code: SECRETS.code, verifier: SECRETS.verifier })} reply ${JSON.stringify(result)}`));
+    });
+    server.close();
+    await Sentry.flush(2000);
+
+    const sent = envelopes.join("\n");
+    expect(sent).toContain("flaio exchange");
+    expect(sent).toContain("/api/auth/cli-exchange");
     Object.values(SECRETS).forEach((secret) => expect(sent).not.toContain(secret));
   });
 });

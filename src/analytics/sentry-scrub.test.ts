@@ -14,6 +14,16 @@ describe("scrubText", () => {
     );
   });
 
+  it("filters JSON fields, name: value pairs, bearer credentials and JWTs", () => {
+    expect(scrubText('{"refresh_token":"R1","refreshToken": "R2","ok":"yes"}')).toBe(
+      `{"refresh_token":"${FILTERED}","refreshToken":"${FILTERED}","ok":"yes"}`,
+    );
+    expect(scrubText("refresh: R3, token: T1 done")).toBe(`refresh: ${FILTERED}, token: ${FILTERED} done`);
+    expect(scrubText("Authorization: Bearer abc.def-ghi")).toBe(`Authorization: Bearer ${FILTERED}`);
+    expect(scrubText("got eyJhbGciOi.eyJzdWIi.c2ln back")).toBe(`got ${FILTERED} back`);
+    expect(scrubText("Unexpected token: } in JSON")).toBe("Unexpected token: } in JSON");
+  });
+
   it("keeps ordinary text", () => {
     expect(scrubText("Error: ENOENT /Users/u/project/a.ts")).toBe("Error: ENOENT /Users/u/project/a.ts");
   });

@@ -23,14 +23,30 @@ const SENSITIVE_NAMES: ReadonlySet<string> = new Set([
   "authorization",
   "cookie",
 ]);
-const SENSITIVE_PAIR = /\b([\w.-]*(?:token|refresh|code|state|verifier|challenge|secret|password)[\w.-]*)=([^&\s#"'<>]*)/gi;
+const SENSITIVE_WORD = String.raw`[\w.-]*(?:token|refresh|code|state|verifier|challenge|secret|password)[\w.-]*`;
+/** `name=value` (query strings, form bodies, log lines). */
+const SENSITIVE_PAIR = new RegExp(String.raw`\b(${SENSITIVE_WORD})=([^&\s#"'<>]*)`, "gi");
+/** `"name": "value"` (JSON bodies quoted into messages). */
+const SENSITIVE_JSON_FIELD = new RegExp(String.raw`"(${SENSITIVE_WORD})"\s*:\s*"(?:[^"\\]|\\.)*"`, "gi");
+/** `name: value` (log lines, object dumps). */
+const SENSITIVE_COLON_PAIR = new RegExp(String.raw`\b(${SENSITIVE_WORD})(\s*:\s*)(?!\[Filtered\])[^\s,;"'}\]]+`, "gi");
+/** `Bearer <token>` / `Basic <credentials>`. */
+const AUTH_SCHEME_VALUE = /\b(Bearer|Basic)\s+[\w.~+/=-]+/gi;
+/** A JWT anywhere in a string. */
+const JWT = /\beyJ[\w-]*\.[\w-]+\.[\w-]+/g;
 const URL_QUERY = /((?:\b[a-z][a-z0-9+.-]*:\/\/|(?<![\w.~-])\/)[^\s?#"'<>]*)[?#][^\s"'<>]*/gi;
 /** Attributes that hold a raw query string. */
 const QUERY_FIELDS: ReadonlySet<string> = new Set(["url.query", "http.query", "query_string", "query"]);
 
-/** `text` with URL query strings and fragments removed and sensitive `name=value` pairs filtered. */
+/** `text` with URL query strings and fragments removed and sign-in values filtered in any common format. */
 export function scrubText(text: string): string {
-  return text.replace(URL_QUERY, "$1").replace(SENSITIVE_PAIR, `$1=${FILTERED}`);
+  return text
+    .replace(URL_QUERY, "$1")
+    .replace(SENSITIVE_JSON_FIELD, `"$1":"${FILTERED}"`)
+    .replace(SENSITIVE_PAIR, `$1=${FILTERED}`)
+    .replace(SENSITIVE_COLON_PAIR, `$1$2${FILTERED}`)
+    .replace(AUTH_SCHEME_VALUE, `$1 ${FILTERED}`)
+    .replace(JWT, FILTERED);
 }
 
 /** A field whose last name segment is a sign-in value (`refresh`, `authToken`, `oauth.state`, ...). */

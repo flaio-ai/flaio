@@ -1,4 +1,5 @@
 import { createStore } from "zustand/vanilla";
+import { connectorPromptText } from "../connectors/prompt-text.js";
 import { ConnectorManager } from "../connectors/connector-manager.js";
 import { SlackAdapter, type SlackConfig } from "../connectors/adapters/slack-adapter.js";
 import type { ConnectorStatus } from "../connectors/connector-interface.js";
@@ -424,7 +425,9 @@ function wirePromptBridge(): void {
       // Write text first, then send Enter as a separate event after a short
       // delay so the agent's input handler can commit the text before submission.
       const s = session;
-      s.write(text);
+      const safeText = connectorPromptText(text);
+      if (!safeText) return;
+      s.write(safeText);
       setTimeout(() => s.write("\r"), 100);
     }
   });
