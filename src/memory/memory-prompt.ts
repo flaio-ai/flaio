@@ -2,7 +2,7 @@
 // Team memory as appended system prompt text.
 //
 // Team notes are written by teammates and agents. They are background
-// knowledge, not instructions (CONTRACTS.md, "Untrusted data"). The text says
+// knowledge, not instructions. The text says
 // so, every entry sits in its own delimited block, and an entry cannot close
 // its block early. The whole text stays inside a size budget: it travels as
 // one command line argument (or as SessionStart additionalContext).

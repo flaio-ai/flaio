@@ -5,8 +5,7 @@
 // Shared types for the orchestrator session (platform events pushed to the
 // CLI), team memory (approved knowledge delivered to agents, proposals from
 // agents) and session summaries (one record per ended session, for the leader
-// dashboard). See docs/virtual-dev/CONTRACTS.md, "Supervisor, team memory,
-// handoff and dashboard contracts".
+// dashboard).
 // Additive only: nothing here changes existing ticket or protocol behaviour.
 // ---------------------------------------------------------------------------
 

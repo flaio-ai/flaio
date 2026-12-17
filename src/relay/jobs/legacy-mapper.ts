@@ -64,7 +64,7 @@ export function isLegacyJobId(jobId: string | null | undefined): boolean {
   return !!jobId && jobId.startsWith(LEGACY_JOB_PREFIX);
 }
 
-/** Job kinds that resume the ticket's agent session (CONTRACTS.md table). */
+/** Job kinds that resume the ticket's agent session. */
 export const RESUME_KINDS: ReadonlySet<JobKind> = new Set([
   "revise_plan",
   "implement",

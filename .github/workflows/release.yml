@@ -1,36 +1,97 @@
 name: Release
 
+# Two jobs:
+# - version: while changesets are pending, opens or updates the
+#   "Version Packages" PR. It never publishes.
+# - publish: runs only on main, only when no changesets are pending and the
+#   version in package.json is not on npm yet (i.e. right after the
+#   "Version Packages" PR merges). It uses the npm-publish environment, so it
+#   waits for a required reviewer before it gets the OIDC token.
+
 on:
   push:
     branches:
       - main
-  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
-  release:
-    name: Build, Test & Release
+  version:
+    name: Version Packages PR
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
+    outputs:
+      hasChangesets: ${{ steps.changesets.outputs.hasChangesets }}
+      unpublished: ${{ steps.npm-version.outputs.unpublished }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Create or update the Version Packages PR
+        id: changesets
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
+        with:
+          title: "Version Packages"
+          commit: "Version Packages"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check whether this version is already on npm
+        id: npm-version
+        if: steps.changesets.outputs.hasChangesets == 'false'
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          NAME="$(node -p "require('./package.json').name")"
+          if npm view "${NAME}@${VERSION}" version > /dev/null 2>&1; then
+            echo "${NAME}@${VERSION} is already published"
+            echo "unpublished=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "${NAME}@${VERSION} is not on npm yet"
+            echo "unpublished=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    name: Build, Test & Publish
+    needs: version
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.version.outputs.hasChangesets == 'false' &&
+      needs.version.outputs.unpublished == 'true'
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: write
       id-token: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
           registry-url: "https://registry.npmjs.org"
 
-      - name: Update npm
-        run: npm install -g npm@latest
+      # npm trusted publishing (OIDC) needs npm >= 11.5.1.
+      - name: Install npm
+        run: npm install -g npm@11.21.3
 
       - name: Install dependencies
         run: npm ci
@@ -41,11 +102,10 @@ jobs:
       - name: Test
         run: npm test -- --run
 
-      - name: Create Release PR or Publish
-        uses: changesets/action@v1
+      - name: Publish to npm, tag and create the GitHub release
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
         with:
           publish: npx changeset publish
-          title: "Version Packages"
-          commit: "Version Packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"
