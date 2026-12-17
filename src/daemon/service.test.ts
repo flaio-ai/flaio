@@ -18,13 +18,17 @@ function tempHome(): string {
 
 const ok: CommandResult = { code: 0, stdout: "", stderr: "" };
 
-function recorder(results: Record<string, CommandResult | Error> = {}): { run: RunCommand; calls: string[] } {
+const notLoaded: CommandResult = { code: 113, stdout: "", stderr: "Could not find service" };
+
+/** A list of results is given out in order; its last one repeats. */
+function recorder(results: Record<string, CommandResult | Error | CommandResult[]> = {}): { run: RunCommand; calls: string[] } {
   const calls: string[] = [];
   const run: RunCommand = async (cmd, args) => {
     const line = [cmd, ...args].join(" ");
     calls.push(line);
     const key = Object.keys(results).find((k) => line.startsWith(k));
-    const result = key ? results[key] : ok;
+    const entry = key ? results[key] : ok;
+    const result = Array.isArray(entry) ? (entry.length > 1 ? entry.shift() : entry[0]) : entry;
     if (result instanceof Error) throw result;
     return result ?? ok;
   };
@@ -52,11 +56,11 @@ describe("commandFailure", () => {
 describe("installService", () => {
   it("launchd: writes the plist, reloads the agent and reports a failed bootstrap", async () => {
     const home = tempHome();
-    const { run, calls } = recorder({ "launchctl bootout": new Error("not loaded"), "launchctl bootstrap": { code: 5, stdout: "", stderr: "denied" } });
+    const { run, calls } = recorder({ "launchctl bootout": new Error("not loaded"), "launchctl print": notLoaded, "launchctl bootstrap": { code: 1, stdout: "", stderr: "denied" } });
     const result = await installService(ctx(home, run), "launchd");
     expect(result.filePath).toBe(serviceFilePath("launchd", home));
     expect(fs.existsSync(result.filePath ?? "")).toBe(true);
-    expect(calls).toEqual(["launchctl bootout gui/501/ai.flaio.daemon", `launchctl bootstrap gui/501 ${result.filePath}`]);
+    expect(calls).toEqual(["launchctl bootout gui/501/ai.flaio.daemon", "launchctl print gui/501/ai.flaio.daemon", `launchctl bootstrap gui/501 ${result.filePath}`]);
     expect(result.warnings).toEqual(["launchctl bootstrap failed: denied"]);
   });
 
@@ -78,10 +82,10 @@ describe("installService", () => {
   it("launchd: warns when the started daemon keeps exiting (a path launchd cannot run)", async () => {
     const home = tempHome();
     const { run, calls } = recorder({
-      "launchctl print": { code: 0, stdout: "\tstate = spawn scheduled\n\tlast exit code = 78: EX_CONFIG\n", stderr: "" },
+      "launchctl print": [notLoaded, { code: 0, stdout: "\tstate = spawn scheduled\n\tlast exit code = 78: EX_CONFIG\n", stderr: "" }],
     });
     const result = await installService(ctx(home, run), "launchd");
-    expect(calls.filter((c) => c.startsWith("launchctl print"))).toHaveLength(3);
+    expect(calls.filter((c) => c.startsWith("launchctl print"))).toHaveLength(1 + 3);
     expect(result.warnings).toEqual([
       `The flaio daemon did not start (exit code 78 (EX_CONFIG)). See ${path.join(home, ".config", "flaio", "logs", "daemon.log")}.`,
     ]);
@@ -89,9 +93,9 @@ describe("installService", () => {
 
   it("launchd: no warning once the daemon runs", async () => {
     const home = tempHome();
-    const { run, calls } = recorder({ "launchctl print": { code: 0, stdout: "\tstate = running\n\t\tstate = active\n", stderr: "" } });
+    const { run, calls } = recorder({ "launchctl print": [notLoaded, { code: 0, stdout: "\tstate = running\n\t\tstate = active\n", stderr: "" }] });
     const result = await installService(ctx(home, run), "launchd");
-    expect(calls.filter((c) => c.startsWith("launchctl print"))).toHaveLength(1);
+    expect(calls.filter((c) => c.startsWith("launchctl print"))).toHaveLength(1 + 1);
     expect(result.warnings).toEqual([]);
   });
 

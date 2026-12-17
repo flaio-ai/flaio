@@ -9,6 +9,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { CommandResult, FlaioCommand, RunCommand } from "./global-setup.js";
+import { reloadLaunchdAgent } from "./launchd-reload.js";
 import { launchdState, serviceStartWarnings, settleServiceState, systemdState } from "./service-health.js";
 
 export const LAUNCHD_LABEL = "ai.flaio.daemon";
@@ -123,9 +124,7 @@ function waitOf(ctx: Pick<ServiceContext, "wait">): (ms: number) => Promise<void
 async function startLaunchdService(ctx: ServiceContext, filePath: string): Promise<string[]> {
   await fs.writeFile(filePath, launchdPlist(ctx), { mode: 0o644 });
   const domain = `gui/${ctx.uid}`;
-  // Reload: bootout fails when it is not loaded yet, which is fine.
-  await ctx.run("launchctl", ["bootout", `${domain}/${LAUNCHD_LABEL}`]).catch(() => null);
-  const bootstrap = await ctx.run("launchctl", ["bootstrap", domain, filePath]);
+  const bootstrap = await reloadLaunchdAgent(ctx.run, { domain, label: LAUNCHD_LABEL, plistPath: filePath }, waitOf(ctx));
   if (bootstrap.code !== 0) return commandFailure("launchctl bootstrap", bootstrap);
   const read = () => ctx.run("launchctl", ["print", `${domain}/${LAUNCHD_LABEL}`]).then((r) => launchdState(r.stdout));
   return serviceStartWarnings(await settleServiceState(read, waitOf(ctx)), daemonLogPath(ctx.home));
