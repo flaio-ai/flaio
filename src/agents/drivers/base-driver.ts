@@ -16,7 +16,7 @@ export interface SpawnConfig {
   env?: Record<string, string>;
 }
 
-/** Options for spawning an agent for a ticket job (see docs/virtual-dev/CONTRACTS.md). */
+/** Options for spawning an agent for a ticket job. */
 export interface TicketSpawnOptions {
   cwd: string;
   /**

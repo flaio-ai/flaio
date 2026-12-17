@@ -3,7 +3,7 @@
 // Virtual developer contracts (Stage 0)
 //
 // Shared types for ticket continuity, the event log, the job queue, runners
-// and the decision layer. See docs/virtual-dev/CONTRACTS.md.
+// and the decision layer.
 // Additive only: nothing here changes existing ticket or protocol behaviour.
 // ---------------------------------------------------------------------------
 
