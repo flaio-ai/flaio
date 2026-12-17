@@ -16,6 +16,7 @@ import {
   writeManifest,
   type WorktreeManifest,
 } from "./worktree-manifest.js";
+import { existingTrustedWorktree, isReusableWorktree } from "./worktree-trust.js";
 
 const execFile = promisify(execFileCb);
 const debugLog = makeDebugLog("worktree");
@@ -56,6 +57,7 @@ async function withManifestLock<T>(repoRoot: string, fn: () => Promise<T>): Prom
 
 export type { WorktreeEntry, WorktreeManifest } from "./worktree-manifest.js";
 export { flaioWorktreesDir, WorktreePathError } from "./worktree-manifest.js";
+export { listFlaioWorktreePaths } from "./worktree-trust.js";
 
 export interface WorktreeInfo {
   worktreePath: string;
@@ -127,13 +129,13 @@ export async function createWorktree(
       // Check manifest first — if entry exists, validate and return
       const manifest = await getManifest(repoRoot);
       const existing = manifest.worktrees[sanitized];
-      if (existing && await pathExists(existing.worktreePath)) {
+      if (existing && await existingTrustedWorktree(repoRoot, existing.worktreePath)) {
         debugLog(`worktree: reusing existing worktree for ${ticketId} at ${existing.worktreePath}`);
         return { worktreePath: existing.worktreePath, branchName: existing.branchName };
       }
 
       // Check if the worktree directory already exists (e.g. from a previous run)
-      if (await pathExists(worktreePath)) {
+      if (await existingTrustedWorktree(repoRoot, worktreePath)) {
         debugLog(`worktree: directory exists at ${worktreePath}, reusing`);
         // Update manifest
         manifest.worktrees[sanitized] = {
@@ -229,8 +231,8 @@ export async function removeWorktree(
       const entry = manifest.worktrees[sanitized];
       if (!entry) return;
 
-      // Auto-commit if dirty
-      if (await pathExists(entry.worktreePath)) {
+      // Auto-commit if dirty (only in a worktree Flaio created, never through a committed symlink)
+      if (await isReusableWorktree(repoRoot, entry.worktreePath)) {
         await autoSaveWorktree(entry.worktreePath, ticketId);
 
         // Remove the worktree — try without --force first
@@ -286,7 +288,7 @@ export async function autoSaveAllWorktrees(projectCwd: string): Promise<void> {
     const manifest = await getManifest(repoRoot);
 
     for (const [, entry] of Object.entries(manifest.worktrees)) {
-      if (entry.projectCwd === repoRoot && await pathExists(entry.worktreePath)) {
+      if (entry.projectCwd === repoRoot && await isReusableWorktree(repoRoot, entry.worktreePath)) {
         await autoSaveWorktree(entry.worktreePath, entry.ticketId);
       }
     }
@@ -386,20 +388,6 @@ export const NO_HOOKS_CONFIG = ["-c", "core.hooksPath=/dev/null"] as const;
  */
 export interface DetachedGitOptions {
   config?: readonly string[];
-}
-
-/** Absolute paths of the registered worktrees of a repo that live under `.flaio/worktrees/`. */
-export async function listFlaioWorktreePaths(repoRoot: string, opts: DetachedGitOptions = {}): Promise<string[]> {
-  const { stdout } = await runSafeGit(repoRoot, ["worktree", "list", "--porcelain"], { config: opts.config, timeoutMs: 30_000 });
-  const base = await fsp.realpath(flaioWorktreesDir(repoRoot)).catch(() => flaioWorktreesDir(repoRoot));
-  const out: string[] = [];
-  for (const line of stdout.split("\n")) {
-    if (!line.startsWith("worktree ")) continue;
-    const p = line.slice("worktree ".length).trim();
-    const real = await fsp.realpath(p).catch(() => p);
-    if (real.startsWith(base + path.sep)) out.push(real);
-  }
-  return out;
 }
 
 /**

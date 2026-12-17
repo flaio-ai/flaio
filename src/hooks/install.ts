@@ -12,14 +12,20 @@
 // An unparseable settings file is never rewritten.
 // ---------------------------------------------------------------------------
 
+import fs from "node:fs/promises";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
 import {
+  allHookCommands,
   backupFile,
   claudePaths,
+  FLAIO_PACKAGE_NAMES,
+  isLegacyFlaioHookCommand,
+  legacyNpxHookScript,
   planLegacyHookCleanup,
   readSettingsFile,
   writeSettingsFile,
+  type ClaudeSettings,
 } from "../daemon/global-setup.js";
 
 export interface LegacyCleanupResult {
@@ -27,6 +33,36 @@ export interface LegacyCleanupResult {
   removed: string[];
   /** Backup of the settings file taken before the write, or null when nothing changed. */
   backup: string | null;
+}
+
+/** The `name` of the nearest package.json at or above `dir`; null when there is none or it has no name. */
+async function nearestPackageName(dir: string): Promise<string | null> {
+  const text = await fs.readFile(path.join(dir, "package.json"), "utf-8").catch(() => null);
+  if (text !== null) return packageNameOf(text);
+  const parent = path.dirname(dir);
+  return parent === dir ? null : nearestPackageName(parent);
+}
+
+function packageNameOf(packageJson: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(packageJson);
+    const name = typeof parsed === "object" && parsed !== null ? (parsed as { name?: unknown }).name : undefined;
+    return typeof name === "string" ? name : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Legacy-format commands whose path doesn't name Flaio but whose script sits in a Flaio package (a renamed clone). */
+async function legacyCommandsInFlaioPackages(settings: ClaudeSettings): Promise<ReadonlySet<string>> {
+  const candidates = allHookCommands(settings).filter((c) => legacyNpxHookScript(c) !== null && !isLegacyFlaioHookCommand(c));
+  const owned = await Promise.all(
+    candidates.map(async (c) => {
+      const name = await nearestPackageName(path.dirname(legacyNpxHookScript(c) ?? "/"));
+      return name !== null && FLAIO_PACKAGE_NAMES.has(name) ? [c] : [];
+    }),
+  );
+  return new Set(owned.flat());
 }
 
 /**
@@ -37,7 +73,9 @@ export async function removeLegacyHooks(
   settingsPath: string = claudePaths().settingsPath,
   now: Date = new Date(),
 ): Promise<LegacyCleanupResult> {
-  const plan = planLegacyHookCleanup(await readSettingsFile(settingsPath));
+  const settings = await readSettingsFile(settingsPath);
+  const inFlaioPackages = await legacyCommandsInFlaioPackages(settings);
+  const plan = planLegacyHookCleanup(settings, (c) => isLegacyFlaioHookCommand(c) || inFlaioPackages.has(c));
   if (plan.changes.length === 0) return { removed: [], backup: null };
   const backup = await backupFile(settingsPath, now);
   await writeSettingsFile(settingsPath, plan.next);
@@ -71,6 +109,6 @@ function runCli(command: string | undefined): void {
 
 const isMain =
   process.argv[1] !== undefined &&
-  resolve(process.argv[1]).replace(/\.[^.]+$/, "") === fileURLToPath(import.meta.url).replace(/\.[^.]+$/, "");
+  path.resolve(process.argv[1]).replace(/\.[^.]+$/, "") === fileURLToPath(import.meta.url).replace(/\.[^.]+$/, "");
 
 if (isMain) runCli(process.argv[2]);

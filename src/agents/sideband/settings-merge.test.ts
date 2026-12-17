@@ -41,6 +41,21 @@ describe("mergeSettingsFile", () => {
     expect(JSON.parse(fs.readFileSync(other, "utf-8"))).toEqual({ model: "opus", ...PATCH });
   });
 
+  it("writes through a symlinked settings file: the link survives and its target is updated", async () => {
+    const dotfiles = path.join(dir, "dotfiles");
+    fs.mkdirSync(dotfiles);
+    const real = path.join(dotfiles, "claude-settings.json");
+    fs.writeFileSync(real, JSON.stringify({ model: "opus" }), { mode: 0o644 });
+    fs.chmodSync(real, 0o644);
+    fs.symlinkSync(real, file);
+    await mergeSettingsFile(file, PATCH);
+    expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(file)).toBe(real);
+    expect(JSON.parse(fs.readFileSync(real, "utf-8"))).toEqual({ model: "opus", ...PATCH });
+    expect(fs.statSync(real).mode & 0o777).toBe(0o644);
+    expect(fs.readdirSync(dir).filter((f) => f.includes("flaio-tmp"))).toEqual([]);
+  });
+
   it("keeps the user's hooks and settings and replaces only entries with the same command", async () => {
     const user = { matcher: "", hooks: [{ type: "command", command: "mine.sh" }] };
     const oldOurs = { type: "command", command: "/x/relay-hook.sh Stop" };
@@ -59,5 +74,15 @@ describe("deepMergeHooks", () => {
     const snapshot = structuredClone(target);
     deepMergeHooks(target, { hooks: { Stop: [{ command: "b" }] }, nested: { b: 2 } });
     expect(target).toEqual(snapshot);
+  });
+});
+
+describe("getClaudeHooksConfig quoting", () => {
+  it("quotes a hook path with a space (a home directory like /Users/a b)", async () => {
+    const { getClaudeHooksConfig } = await import("./claude-hooks-config.js");
+    const config = getClaudeHooksConfig("/Users/a b/.config/flaio/hooks/relay-hook.sh") as {
+      hooks: Record<string, { hooks: { command: string }[] }[]>;
+    };
+    expect(config.hooks.Stop?.[0]?.hooks[0]?.command).toBe('"/Users/a b/.config/flaio/hooks/relay-hook.sh" Stop');
   });
 });

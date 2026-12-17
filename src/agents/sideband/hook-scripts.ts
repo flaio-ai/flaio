@@ -39,8 +39,14 @@ export function defaultDaemonSocketPath(): string {
  * Summary runs (FLAIO_SUMMARY_RUN=1, K3) are dropped so they never become
  * observed sessions.
  */
+/** A value as one single-quoted shell word. */
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 /* eslint-disable no-useless-escape -- \$ prevents template literal interpolation in shell scripts */
-export const RELAY_HOOK_SH = `#!/bin/sh
+/** relay-hook.sh, with the node binary that runs the rpc fallback baked in as an absolute path (never PATH). */
+export const relayHookSh = (nodePath: string): string => `#!/bin/sh
 # relay-hook.sh <Event> (Flaio). Never blocks or fails Claude: always exits 0.
 hook="\$1"
 [ -z "$hook" ] && exit 0
@@ -78,7 +84,7 @@ if command -v nc >/dev/null 2>&1; then
   printf '%s\\n' "$line" | nc -U -w 1 "$sock" >/dev/null 2>&1
 else
   rpc="$(dirname "$0")/relay-hook-rpc.mjs"
-  [ -f "$rpc" ] && printf '%s\\n' "$line" | node "$rpc" forward >/dev/null 2>&1
+  [ -f "$rpc" ] && printf '%s\\n' "$line" | ${shellSingleQuote(nodePath)} "$rpc" forward >/dev/null 2>&1
 fi
 exit 0
 `;
@@ -112,7 +118,10 @@ export interface InstalledHookScripts {
   rpcPath: string;
 }
 
-export async function installHookScripts(dir: string = HOOK_DIR): Promise<InstalledHookScripts> {
+export async function installHookScripts(
+  dir: string = HOOK_DIR,
+  nodePath: string = process.execPath,
+): Promise<InstalledHookScripts> {
   // Owner-only, parents included: ~/.config/flaio is created 0700 here when it does not exist yet.
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   if (isFlaioHookDir(dir)) await tightenPrivateDir(path.dirname(dir));
@@ -122,7 +131,7 @@ export async function installHookScripts(dir: string = HOOK_DIR): Promise<Instal
   const statusLinePath = path.join(dir, "relay-statusline.sh");
   const rpcPath = path.join(dir, "relay-hook-rpc.mjs");
 
-  await fs.writeFile(hookPath, RELAY_HOOK_SH, { mode: 0o755 });
+  await fs.writeFile(hookPath, relayHookSh(nodePath), { mode: 0o755 });
   await fs.writeFile(statusLinePath, RELAY_STATUSLINE_SH, { mode: 0o755 });
   await fs.writeFile(rpcPath, RELAY_HOOK_RPC_MJS, { mode: 0o755 });
   // writeFile's mode applies only on creation: refresh it on upgrades too.

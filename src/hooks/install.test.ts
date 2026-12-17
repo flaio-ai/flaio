@@ -9,7 +9,7 @@ let dir: string;
 let settingsPath: string;
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "flaio-legacy-hooks-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "legacy-hooks-"));
   settingsPath = path.join(dir, "settings.json");
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -77,5 +77,37 @@ describe("removeLegacyHooks", () => {
     fs.writeFileSync(settingsPath, broken);
     await expect(removeLegacyHooks(settingsPath)).rejects.toThrow();
     expect(fs.readFileSync(settingsPath, "utf-8")).toBe(broken);
+  });
+
+  it("recognises every legacy format that shipped, and only Flaio's", async () => {
+    const clone = path.join(dir, "my-fork");
+    fs.mkdirSync(path.join(clone, "src", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(clone, "package.json"), JSON.stringify({ name: "code-relay" }));
+    const project = path.join(dir, "notes");
+    fs.mkdirSync(path.join(project, "src", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "notes" }));
+
+    const ours = [
+      "npx tsx /Users/u/old/agent-manager/src/hooks/hook.ts",
+      "npx tsx /Users/u/GitHub/Flaio/src/hooks/post-tool-hook.ts",
+      "npx tsx /Users/u/Code-Relay/src/hooks/stop-hook.ts",
+      "npx tsx /opt/homebrew/lib/node_modules/flaio-cli/dist/hooks/notification-hook.ts",
+      `npx tsx ${path.join(clone, "src", "hooks", "hook.ts")}`,
+      "node /Users/u/code-relay/src/hook.js",
+    ];
+    const users = [
+      "npx tsx /Users/u/other/src/hooks/hook.ts",
+      `npx tsx ${path.join(project, "src", "hooks", "hook.ts")}`,
+      "node /Users/u/flaio-notes/x/hooks/hook.js",
+      "npx tsx /Users/u/flaio/src/hooks/hook.ts --extra",
+      "bash -c 'npx tsx /Users/u/flaio/src/hooks/hook.ts'",
+    ];
+    const entries = [...ours, ...users].map((command) => ({ hooks: [{ type: "command", command }] }));
+    fs.writeFileSync(settingsPath, JSON.stringify({ hooks: { PostToolUse: entries } }));
+
+    const result = await removeLegacyHooks(settingsPath);
+    expect(result.removed, result.removed.join("\n")).toHaveLength(ours.length);
+    const left = JSON.parse(fs.readFileSync(settingsPath, "utf-8")) as { hooks: { PostToolUse: { hooks: { command: string }[] }[] } };
+    expect(left.hooks.PostToolUse.map((e) => e.hooks[0]?.command)).toEqual(users);
   });
 });

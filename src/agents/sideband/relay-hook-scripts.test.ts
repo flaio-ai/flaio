@@ -154,6 +154,25 @@ describe("relay-hook.sh", () => {
     expect(daemon.received).toEqual([]);
   });
 
+  it("without nc, forwards through the rpc helper with the baked-in node, not a node from PATH", async () => {
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    ["cat", "tr", "dirname"].forEach((tool) => {
+      const found = ["/bin", "/usr/bin"].map((d) => path.join(d, tool)).find((p) => fs.existsSync(p));
+      if (found) fs.symlinkSync(found, path.join(bin, tool));
+    });
+    const marker = path.join(root, "path-node-ran");
+    fs.writeFileSync(path.join(bin, "node"), `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    expect(fs.readFileSync(hookPath, "utf-8")).toContain(`'${process.execPath}' "$rpc" forward`);
+
+    const daemon = fakeDaemon(sockPath);
+    await daemon;
+    await run(hookPath, ["Stop"], START, baseEnv({ PATH: bin }));
+    await waitFor(() => daemon.received.length === 1);
+    expect(daemon.received[0]).toMatchObject({ type: "event", hook: "Stop" });
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
   it("strips shell metacharacters from env values it embeds", async () => {
     const daemon = fakeDaemon(sockPath);
     await daemon;

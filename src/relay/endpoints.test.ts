@@ -47,4 +47,11 @@ describe("endpoints", () => {
     expect(resolveEndpoint("relay", {}, "wss://self-hosted.example")).toMatchObject({ url: "wss://self-hosted.example", source: "config" });
     expect(resolveEndpoint("relay", { FLAIO_RELAY_URL: "wss://env.example" }, "wss://self-hosted.example").url).toBe("wss://env.example");
   });
+
+  it("returns the normalised URL, so an upper-case scheme can't slip past scheme rewrites", () => {
+    expect(resolveEndpoint("relay", { FLAIO_RELAY_URL: "WSS://Staging.Example" }).url).toBe("wss://staging.example");
+    expect(resolveEndpoint("relay", { FLAIO_RELAY_URL: "WS://LOCALHOST:8080" }).url).toBe("ws://localhost:8080");
+    expect(resolveEndpoint("auth", { FLAIO_AUTH_URL: "HTTPS://Staging.Example/auth/cli" }).url).toBe("https://staging.example/auth/cli");
+    expect(resolveEndpoint("relay", { FLAIO_RELAY_URL: "wss://staging.example/" }).url).toBe("wss://staging.example/");
+  });
 });

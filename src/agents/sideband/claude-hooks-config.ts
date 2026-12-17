@@ -64,7 +64,7 @@ function rpcHooksFor(event: string, rpc: RpcHelper | undefined): HookCommandConf
 }
 
 function eventEntry(event: string, hookPath: string, rpc: RpcHelper | undefined): Record<string, unknown> {
-  const hooks: HookCommandConfig[] = [{ type: "command", command: `${hookPath} ${event}` }, ...rpcHooksFor(event, rpc)];
+  const hooks: HookCommandConfig[] = [{ type: "command", command: `${quote(hookPath)} ${event}` }, ...rpcHooksFor(event, rpc)];
   return NO_MATCHER_EVENTS.has(event) ? { hooks } : { hooks, matcher: "" };
 }
 

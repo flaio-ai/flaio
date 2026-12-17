@@ -677,16 +677,13 @@
   },
   "src/relay/worktree-manager.ts": {
     "functional/immutable-data": {
-      "count": 7
+      "count": 6
     },
     "functional/no-let": {
       "count": 4
     },
     "functional/no-loop-statements": {
-      "count": 3
-    },
-    "max-lines": {
-      "count": 1
+      "count": 2
     }
   },
   "src/runner/cloud-runner.ts": {

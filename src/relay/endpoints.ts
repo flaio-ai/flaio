@@ -49,6 +49,18 @@ function toUrl(value: string): URL | null {
   }
 }
 
+/**
+ * The URL as WHATWG serialises it (lower-case scheme and host), without the
+ * lone "/" path a bare origin gets, so callers that rewrite the scheme or
+ * append a path (ticket-client) see one canonical form.
+ */
+export function normalizedUrl(value: string): string {
+  const url = toUrl(value);
+  if (url === null) return value;
+  const bareOrigin = url.pathname === "/" && url.search === "" && url.hash === "" && !value.trim().endsWith("/");
+  return bareOrigin ? `${url.protocol}//${url.host}` : url.href;
+}
+
 /** Why `value` can't be used for `kind`, or null when it can. */
 export function endpointProblem(kind: EndpointKind, value: string): string | null {
   const url = toUrl(value);
@@ -77,7 +89,8 @@ export function resolveEndpoint(kind: EndpointKind, env: NodeJS.ProcessEnv, conf
       warning: `Ignoring the ${kind} endpoint ${value} from ${source}: ${problem}. Using ${DEFAULT_ENDPOINTS[kind]}.`,
     };
   }
-  return { url: value, source, warning: `Flaio is using a non-default ${kind} endpoint: ${value} (from ${source}).` };
+  const url = normalizedUrl(value);
+  return { url, source, warning: `Flaio is using a non-default ${kind} endpoint: ${url} (from ${source}).` };
 }
 
 /** Configured relay values the endpoints read (the user's `relay` config section). */

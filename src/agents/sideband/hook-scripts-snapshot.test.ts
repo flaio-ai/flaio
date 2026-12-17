@@ -59,7 +59,7 @@ describe("generated hook scripts", () => {
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it("writes relay-hook.sh, relay-statusline.sh and relay-hook-rpc.mjs byte for byte, executable", async () => {
-    const installed = await installHookScripts(dir);
+    const installed = await installHookScripts(dir, "/usr/local/bin/node");
     const files = [installed.hookPath, installed.statusLinePath, installed.rpcPath];
     await Promise.all(
       files.map((file) => expect(fs.readFileSync(file, "utf-8")).toMatchFileSnapshot(fixture(`${path.basename(file)}.snap`))),

@@ -36,6 +36,6 @@ if command -v nc >/dev/null 2>&1; then
   printf '%s\n' "$line" | nc -U -w 1 "$sock" >/dev/null 2>&1
 else
   rpc="$(dirname "$0")/relay-hook-rpc.mjs"
-  [ -f "$rpc" ] && printf '%s\n' "$line" | node "$rpc" forward >/dev/null 2>&1
+  [ -f "$rpc" ] && printf '%s\n' "$line" | '/usr/local/bin/node' "$rpc" forward >/dev/null 2>&1
 fi
 exit 0

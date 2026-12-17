@@ -178,7 +178,7 @@ export async function runGlobalSetup(opts: SetupOptions, deps: SetupDeps): Promi
   }
 
   // Scripts first: the settings must never point at hooks that are not there.
-  await installHookScripts(hookDir);
+  await installHookScripts(hookDir, deps.nodePath);
   const backup = await writePlannedSettings(settingsPath, plan, deps);
   const mcpWarnings = opts.mcp !== false ? await registerMcpWarnings(deps) : [];
   const serviceWarnings = opts.service !== false ? await installServiceWarnings(home, deps) : [];

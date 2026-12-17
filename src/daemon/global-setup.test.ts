@@ -72,7 +72,13 @@ describe("isFlaioHookCommand", () => {
   });
 
   it("leaves the user's own hooks alone", () => {
-    for (const c of ["/Users/u/bin/my-guard.sh", "osascript -e 'x'", "npx tsx /Users/u/other/src/hooks/hook.ts", "/Users/u/relay-hook.sh"]) {
+    for (const c of [
+      "/Users/u/bin/my-guard.sh",
+      "osascript -e 'x'",
+      "npx tsx /Users/u/other/src/hooks/hook.ts",
+      "/Users/u/relay-hook.sh",
+      "node /Users/u/flaio-notes/x/hooks/hook.js",
+    ]) {
       expect(isFlaioHookCommand(c), c).toBe(false);
     }
   });

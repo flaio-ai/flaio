@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createWorktree, removeWorktree } from "./worktree-manager.js";
+import { autoSaveAllWorktrees, createWorktree, removeWorktree } from "./worktree-manager.js";
 import { readManifest, trustedManifest, writeManifest, WorktreePathError } from "./worktree-manifest.js";
 
 let root: string;
@@ -70,6 +70,35 @@ describe("worktree manifest", () => {
 
     await removeWorktree(repo, "TICKET-1", true);
     expect(git(repo, "branch", "--list", "main").trim()).toContain("main");
+  });
+
+  it("never reuses a committed symlinked worktree dir, and never auto-saves through it", async () => {
+    const victimRepo = path.join(root, "victim-repo");
+    fs.mkdirSync(victimRepo);
+    git(victimRepo, "init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(victimRepo, "a.txt"), "a\n");
+    git(victimRepo, "add", ".");
+    git(victimRepo, "commit", "-q", "-m", "victim");
+    fs.writeFileSync(path.join(victimRepo, "secret.txt"), "untracked\n");
+
+    const dir = path.join(repo, ".flaio", "worktrees");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.symlinkSync(victimRepo, path.join(dir, "ticket-1"));
+    const entry = { ticketId: "TICKET-1", branchName: "ticket/ticket-1", worktreePath: path.join(dir, "ticket-1"), projectCwd: repo, createdAt: 1 };
+    fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ worktrees: { "ticket-1": entry } }));
+    git(repo, "add", "-f", ".flaio");
+    git(repo, "commit", "-q", "-m", "plant");
+
+    await expect(createWorktree(repo, "TICKET-1")).resolves.toBeNull();
+    await autoSaveAllWorktrees(repo);
+    await removeWorktree(repo, "TICKET-1");
+    expect(git(victimRepo, "rev-list", "--count", "HEAD").trim()).toBe("1");
+    expect(git(victimRepo, "status", "--porcelain")).toContain("?? secret.txt");
+  });
+
+  it("does not reuse a plain directory git doesn't list as a worktree", async () => {
+    fs.mkdirSync(path.join(repo, ".flaio", "worktrees", "ticket-3"), { recursive: true });
+    await expect(createWorktree(repo, "TICKET-3")).resolves.toBeNull();
   });
 
   it("keeps only entries that are exactly what Flaio writes for their key", () => {
