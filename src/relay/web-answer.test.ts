@@ -28,6 +28,17 @@ describe("webAnsweredRecord", () => {
     });
   });
 
+  it("removes escape sequences from the teammate's name and answer", () => {
+    const record = webAnsweredRecord(
+      msg({ answer: { type: "text", text: "ok\x1b]52;c;QUJD\x07" }, answeredBy: { uid: "u", name: "Mal\x1b[2Jlory" } }),
+      question,
+      { cwd: "/home/me/web-app" },
+      7,
+    );
+    expect(record.by).toBe("Mallory");
+    expect(record.answer).not.toContain("\x1b");
+  });
+
   it("falls back to the session id and 'a teammate' when they are unknown", () => {
     expect(webAnsweredRecord(msg({ answeredBy: { uid: "u", name: null } }), question, undefined, 7)).toMatchObject({
       sessionLabel: "s1",

@@ -62,6 +62,8 @@ beforeEach(async () => {
     readTranscript: async (_p, offset) => ({ events: [], metadata: {}, offset }),
     gitInfo: async () => ({ branch: null, remoteUrl: null }),
     toolsAvailable: false,
+    answerPolicy: () => ({ ownUid: "u", allowTeammateTextAnswers: false }),
+    teamSharing: () => ({ allowTeammateTextAnswers: false, shareTerminalWithTeam: true }),
   });
   server = new DaemonSocketServer({ socketPath: sock, onRequest: (msg, conn) => sessions.handleHook(msg, conn) });
   await server.start();

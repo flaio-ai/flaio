@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ViewerAccess, withoutReadonlyViewer, withReadonlyViewer } from "./viewer-access.js";
+import { mayShareKeyWith, ViewerAccess, withoutReadonlyViewer, withReadonlyViewer } from "./viewer-access.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 
 describe("ViewerAccess", () => {
@@ -60,5 +60,14 @@ describe("read-only viewer helpers", () => {
     expect([...(withoutReadonlyViewer(viewers, "s1", "v1").get("s1") ?? [])]).toEqual(["v2"]);
     expect(withoutReadonlyViewer(withoutReadonlyViewer(viewers, "s1", "v1"), "s1", "v2").has("s1")).toBe(false);
     expect(withoutReadonlyViewer(viewers, "nope", "v1")).toBe(viewers);
+  });
+});
+
+describe("mayShareKeyWith", () => {
+  it("withholds the E2E key from a read-only teammate when the owner does not share terminals", () => {
+    expect(mayShareKeyWith(true, false)).toBe(false);
+    expect(mayShareKeyWith(true, true)).toBe(true);
+    expect(mayShareKeyWith(undefined, false)).toBe(true);
+    expect(mayShareKeyWith(false, false)).toBe(true);
   });
 });

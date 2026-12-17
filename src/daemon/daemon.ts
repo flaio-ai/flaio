@@ -8,7 +8,9 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { defaultDaemonSocketPath } from "../agents/sideband/hook-scripts.js";
-import { refreshAuthTokenDetailed, getTokenExpiry } from "../relay/relay-auth.js";
+import { refreshAuthTokenDetailed, getTokenExpiry, extractUidFromToken } from "../relay/relay-auth.js";
+import { answerPolicyFor, teamSharingFields } from "../relay/team-sharing.js";
+import { loadConfig } from "../config/config.js";
 import { connectRelay } from "../runner/relay-link.js";
 import { settingsStore } from "../store/settings-store.js";
 import { ObservedSessions, type GitRemoteInfo } from "./observed-sessions.js";
@@ -64,14 +66,20 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
   const socketPath = opts.socketPath ?? process.env.FLAIO_DAEMON_SOCKET ?? defaultDaemonSocketPath();
   const toolsAvailable = await isUserMcpRegistered().catch(() => false);
 
+  const storedToken = (): string | null => {
+    settingsStore.getState().reloadTokens();
+    return settingsStore.getState().config.relay.authToken ?? null;
+  };
+  const ownUid = (): string | null => {
+    const token = storedToken();
+    return token ? extractUidFromToken(token) : null;
+  };
+
   // Its callbacks reach `sessions` and `memory`, which exist before `relay.start()` runs.
   const relay = new DaemonRelayConnection({
     connect: connectRelay,
     relayUrl: () => process.env.RELAY_URL || settingsStore.getState().config.relay.relayUrl,
-    getToken: () => {
-      settingsStore.getState().reloadTokens();
-      return settingsStore.getState().config.relay.authToken ?? null;
-    },
+    getToken: storedToken,
     refreshToken: async () => {
       const r = await refreshAuthTokenDetailed();
       return r.ok ? { ok: true, token: r.token } : { ok: false, reason: r.reason };
@@ -99,6 +107,8 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
     readTranscript: (p, offset) => readTranscriptFrom(p, offset),
     gitInfo: gitRemoteInfo,
     toolsAvailable,
+    answerPolicy: () => answerPolicyFor(loadConfig().relay, ownUid()),
+    teamSharing: () => teamSharingFields(loadConfig().relay),
     log,
     onSessionEnded: (ended) => {
       memory.sessionClosed(ended.sessionId);

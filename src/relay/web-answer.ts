@@ -10,6 +10,7 @@ import type { LiveAnswerOutcome } from "./live-work.js";
 import type { RelayAnswerAttentionMsg } from "./relay-protocol.js";
 import { describeAnswer, localSessionLabel, needsYouKey } from "./team/needs-you.js";
 import { recordAnswered, type AnsweredRecord } from "./team/team-store.js";
+import { displayText } from "./team/team-display-text.js";
 
 export interface WebAnswerDeps {
   /** Apply the answer (LiveWorkReporter.handleAnswer: never rejects). */
@@ -32,9 +33,9 @@ export function webAnsweredRecord(
     key: needsYouKey(msg.sessionId, msg.requestId),
     sessionLabel: session ? localSessionLabel(session) : msg.sessionId,
     owner: "you",
-    question: question.text,
-    answer: describeAnswer(msg.answer),
-    by: msg.answeredBy.name ?? "a teammate",
+    question: displayText(question.text) ?? "",
+    answer: displayText(describeAnswer(msg.answer)) ?? "",
+    by: displayText(msg.answeredBy.name) ?? "a teammate",
     at,
   };
 }

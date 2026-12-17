@@ -3,6 +3,8 @@
 // the reconnect delay, and the text shown for the relay's error codes.
 // ---------------------------------------------------------------------------
 
+import { sanitizeDisplayText } from "../../terminal/safe-text.js";
+
 /** Longest wait between reconnect attempts. */
 export const RECONNECT_MAX_MS = 30_000;
 
@@ -27,12 +29,12 @@ const STREAM_ERRORS: Record<string, string> = {
 
 /** What the TUI shows for an answer refused by the relay (or not sent). */
 export function describeAnswerError(code: string): string {
-  return ANSWER_ERRORS[code] ?? code;
+  return ANSWER_ERRORS[code] ?? sanitizeDisplayText(code);
 }
 
 /** What the TUI shows when the relay refused the workspace stream. */
 export function describeStreamError(code: string): string {
-  return STREAM_ERRORS[code] ?? `Workspace stream refused (${code})`;
+  return STREAM_ERRORS[code] ?? `Workspace stream refused (${sanitizeDisplayText(code)})`;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

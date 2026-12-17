@@ -124,14 +124,6 @@
       "count": 1
     }
   },
-  "src/analytics/sentry.ts": {
-    "functional/immutable-data": {
-      "count": 1
-    },
-    "no-param-reassign": {
-      "count": 1
-    }
-  },
   "src/api/ticket-client.ts": {
     "functional/no-let": {
       "count": 2

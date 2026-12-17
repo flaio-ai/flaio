@@ -52,6 +52,11 @@ describe("round 3 CLI contract mirror", () => {
     expect(TeamMemoryItemSchema.safeParse({ ...item, kind: "rumour" }).success).toBe(false);
   });
 
+  it("removes escape sequences from team note titles and bodies on arrival", () => {
+    const item = { id: "m1", title: "Deploy\x1b]52;c;QUJD\x07 notes\n", body: "line\x1b[2J one\nline two\x07", scope: "org", updatedAt: 1 };
+    expect(TeamMemoryItemSchema.parse(item)).toMatchObject({ title: "Deploy notes ", body: "line one\nline two" });
+  });
+
   it("sanitises and merges session context uses idempotently", () => {
     const uses = sanitizeSessionContextUses([{ id: "m1", how: "cited", at: 1, why: "  shaped it " }, { id: "", how: "cited", at: 1 }, { id: "m2", how: "guess", at: 1 }]);
     expect(uses).toEqual([{ id: "m1", how: "cited", at: 1, why: "shaped it" }]);

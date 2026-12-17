@@ -6,6 +6,7 @@ import { AgentsSettingsContent } from "./agents-settings-content.js";
 import { logout, isLoggedIn } from "../../relay/relay-auth.js";
 import { relayClient, signInAgain } from "../../store/connector-store.js";
 import { normalizeUserIds } from "../../connectors/sender-allowlist.js";
+import { updateTeamSharing } from "../../store/team-sharing-actions.js";
 
 interface SettingsPanelProps {
   onClose: () => void;
@@ -62,6 +63,8 @@ function getRelayFields(): FieldDef[] {
     { label: "Remote Access: Logged In", type: "boolean", getValue: () => !!cfg().relay.authToken, setValue: () => {} },
     { label: "Auto-Connect", type: "boolean", getValue: () => cfg().relay.autoConnect, setValue: (v) => store().updateRelay({ autoConnect: v }) },
     { label: "Default Share Mode", type: "string", getValue: () => cfg().relay.defaultShareMode, setValue: (v) => { if (v === "read-only" || v === "read-write") store().updateRelay({ defaultShareMode: v }); } },
+    { label: "Teammates: Watch Terminal", type: "boolean", getValue: () => cfg().relay.shareTerminalWithTeam, setValue: (v) => updateTeamSharing({ shareTerminalWithTeam: v === true }) },
+    { label: "Teammates: Free-Text Answers", type: "boolean", getValue: () => cfg().relay.allowTeammateTextAnswers, setValue: (v) => updateTeamSharing({ allowTeammateTextAnswers: v === true }) },
     { label: "Replay Buffer (KB)", type: "number", getValue: () => cfg().relay.maxReplayBufferKB, setValue: (v) => store().updateRelay({ maxReplayBufferKB: v }) },
   ];
 }

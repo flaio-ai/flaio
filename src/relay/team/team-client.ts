@@ -21,6 +21,7 @@ import { TeamAnswers } from "./team-answers.js";
 import type { RemoteScreen, TranscriptLog } from "./remote-view.js";
 import { boundedText, describeStreamError, errorMessage, isRecord, parseRelayFrame } from "./team-messages.js";
 import { openSocket, Reconnector, type TeamClientDeps } from "./team-connection.js";
+import { displayText } from "./team-display-text.js";
 import { sanitizeTeamSession, sanitizeTeamSessions, TEAM_SESSION_LIMIT, type TeamSession } from "./team-session.js";
 import { applyTeamUpdate, setTeamSessions, teamStore } from "./team-store.js";
 import { TeamWatcher } from "./team-watcher.js";
@@ -118,7 +119,7 @@ export class TeamClient {
       teamStore.setState({ status: "off", error: token ? null : "Not signed in: run `flaio login`" });
       return;
     }
-    teamStore.setState({ status: "connecting", workspaceId: workspace.id, workspaceName: workspace.name });
+    teamStore.setState({ status: "connecting", workspaceId: workspace.id, workspaceName: displayText(workspace.name) ?? workspace.id });
     const opened = openSocket(this.deps.relayUrl());
     if ("error" in opened) {
       this.fail(`Cannot reach the relay: ${opened.error}`);
@@ -206,7 +207,7 @@ export class TeamClient {
       setTeamSessions([]);
     }
     this.subscribedWorkspace = workspace.id;
-    teamStore.setState({ workspaceId: workspace.id, workspaceName: workspace.name });
+    teamStore.setState({ workspaceId: workspace.id, workspaceName: displayText(workspace.name) ?? workspace.id });
     this.send({ type: "web_subscribe_workspace", workspaceId: workspace.id });
   }
 

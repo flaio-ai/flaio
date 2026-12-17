@@ -284,6 +284,8 @@ Settings live in `~/.config/flaio/settings.json` (file mode `0600`) and are vali
     "relayUrl": "wss://api.flaio.ai",
     "authUrl": "https://flaio.ai/auth/cli",
     "sendSessionSummaries": true, // see Security
+    "allowTeammateTextAnswers": false, // teammates may answer your agents' questions with free text, not only the offered choices
+    "shareTerminalWithTeam": true, // teammates may watch your session terminals read-only
   },
   "worktree": {
     "planning": false,

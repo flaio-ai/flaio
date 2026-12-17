@@ -4,12 +4,17 @@
 
 import { OBSERVED_ENTRYPOINT_MAX } from "../contracts/live-sessions.js";
 import type { CliToRelayMsg } from "../relay/relay-protocol.js";
+import type { TeamSharingSettings } from "../relay/team-sharing.js";
 import type { EndedObservedSession, ObservedSession, SessionEndReason } from "./observed-session-model.js";
 import type { GitRemoteInfo } from "./observed-session-model.js";
 
 const SDK_ENTRYPOINTS: ReadonlySet<string> = new Set(["sdk-cli", "sdk-ts", "sdk-py"]);
 
-export function registerMessage(session: ObservedSession, runnerId: string | undefined): CliToRelayMsg {
+export function registerMessage(
+  session: ObservedSession,
+  runnerId: string | undefined,
+  sharing: TeamSharingSettings,
+): CliToRelayMsg {
   return {
     type: "cli_register_session",
     sessionId: session.sessionId,
@@ -30,6 +35,7 @@ export function registerMessage(session: ObservedSession, runnerId: string | und
     },
     ...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
     ...(runnerId ? { runnerId } : {}),
+    ...sharing,
   };
 }
 

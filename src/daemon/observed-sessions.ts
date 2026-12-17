@@ -62,6 +62,7 @@ export class ObservedSessions {
       log: (line) => deps.log?.(line),
       timer: this.timer,
       readTranscript: (filePath, offset) => deps.readTranscript(filePath, offset),
+      answerPolicy: () => deps.answerPolicy(),
     };
     this.endContext = { sessions: this.sessions, env: this.env, deps };
   }
@@ -259,7 +260,7 @@ export class ObservedSessions {
   }
 
   private register(session: ObservedSession): void {
-    this.deps.send(registerMessage(session, this.deps.runnerId));
+    this.deps.send(registerMessage(session, this.deps.runnerId, this.deps.teamSharing()));
   }
 
   // ---- Transcript ------------------------------------------------------------------------------------

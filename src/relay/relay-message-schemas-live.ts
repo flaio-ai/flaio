@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import { LIVE_SESSION_LIMITS } from "../contracts/live-sessions.js";
+import { sanitizeDisplayBlock, sanitizeDisplayText } from "../terminal/safe-text.js";
 import { KNOWLEDGE_KINDS, KNOWLEDGE_VISIBILITIES, TEAM_MEMORY_LAYERS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
 
 export const RelaySessionRegisterRefusedSchema = z.object({
@@ -33,8 +34,9 @@ export const RelayAnswerAttentionSchema = z.object({
 
 export const TeamMemoryItemSchema = z.object({
   id: z.string().min(1),
-  title: z.string().max(TEAM_MEMORY_LIMITS.title),
-  body: z.string().max(TEAM_MEMORY_LIMITS.body),
+  /** Written by any member: escape sequences and control characters are removed on arrival. */
+  title: z.string().max(TEAM_MEMORY_LIMITS.title).transform(sanitizeDisplayText),
+  body: z.string().max(TEAM_MEMORY_LIMITS.body).transform(sanitizeDisplayBlock),
   scope: z.enum(["repo", "team", "org"]),
   updatedAt: z.number(),
   kind: z.enum(KNOWLEDGE_KINDS).optional(),

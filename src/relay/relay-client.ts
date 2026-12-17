@@ -59,8 +59,8 @@ import {
 import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 import { RateLimiter } from "./rate-limiter.js";
-import { createRelayLiveWork, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
-import { ViewerAccess } from "./viewer-access.js";
+import { createRelayLiveWork, teamSharingClaim, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
+import { mayShareKeyWith, ViewerAccess } from "./viewer-access.js";
 import { applyWebAnswer } from "./web-answer.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
@@ -637,6 +637,10 @@ export class RelayClient extends EventEmitter {
         // A read-only teammate gets the key too (output only): the relay lets a
         // read-only viewer offer a key for itself alone, and input stays refused.
         this.viewerAccess.note(msg.sessionId, msg.viewerId, msg.readonly);
+        if (!mayShareKeyWith(msg.readonly, teamSharingClaim().shareTerminalWithTeam)) {
+          debugLog(`relay: not sharing the key of ${msg.sessionId} with read-only viewer ${msg.viewerId} (terminal not shared)`);
+          break;
+        }
         this.handleViewerPublicKey(msg.sessionId, msg.viewerId, msg.publicKey);
         break;
 
@@ -1736,6 +1740,7 @@ export class RelayClient extends EventEmitter {
       command: sessionState.command,
       ...lineage,
       ...workspaceClaim(),
+      ...teamSharingClaim(),
     });
     this.liveWork.afterRegister(sessionId);
 
@@ -1900,6 +1905,11 @@ export class RelayClient extends EventEmitter {
   // -------------------------------------------------------------------------
   // Send helper
   // -------------------------------------------------------------------------
+
+  /** The owner changed a team-sharing setting: register the sessions again so the relay applies it. */
+  public resendTeamSharing(): void {
+    this.registerAllSessions();
+  }
 
   public sendUserSettings(worktreeDefaults: Partial<{ planning: boolean; interactivePlanning: boolean; implementation: boolean }>): void {
     this.send({

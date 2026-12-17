@@ -55,6 +55,10 @@ export interface CliRegisterSessionLiveFields {
    * checking membership, and an org repo match for the session's cwd wins.
    */
   workspaceId?: string;
+  /** The owner lets teammates answer with free text (default false: offered options only). */
+  allowTeammateTextAnswers?: boolean;
+  /** The owner lets teammates watch the terminal read-only (default true). */
+  shareTerminalWithTeam?: boolean;
 }
 
 /** RelayViewerJoinedMsg and RelayViewerPublicKeyMsg. */

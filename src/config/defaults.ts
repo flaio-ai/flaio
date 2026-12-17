@@ -42,5 +42,9 @@ export const DEFAULTS = {
     authUrl: "https://flaio.ai/auth/cli",
     /** Send a content-free summary (cli_session_summary) when a session in an organisation's repository ends. */
     sendSessionSummaries: true,
+    /** Teammates may answer this user's agents' questions with free text (not only the offered options). */
+    allowTeammateTextAnswers: false,
+    /** Teammates may watch this user's session terminals read-only. */
+    shareTerminalWithTeam: true,
   },
 } as const;

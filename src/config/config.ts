@@ -37,6 +37,8 @@ const RelayConfigSchema = z.object({
   relayUrl: z.string().default(DEFAULTS.relay.relayUrl),
   authUrl: z.string().default(DEFAULTS.relay.authUrl),
   sendSessionSummaries: z.boolean().default(DEFAULTS.relay.sendSessionSummaries),
+  allowTeammateTextAnswers: z.boolean().default(DEFAULTS.relay.allowTeammateTextAnswers),
+  shareTerminalWithTeam: z.boolean().default(DEFAULTS.relay.shareTerminalWithTeam),
 });
 
 const WorktreeConfigSchema = z.object({

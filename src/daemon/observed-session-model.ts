@@ -8,6 +8,8 @@ import type { TeamMemoryItem } from "../contracts/supervisor.js";
 import type { HookAttentionContext } from "../agents/attention/hook-decision.js";
 import type { ResolvedStatus } from "../agents/sideband/status-resolver.js";
 import type { CliToRelayMsg } from "../relay/relay-protocol.js";
+import type { TeammateAnswerPolicy } from "../relay/teammate-answers.js";
+import type { TeamSharingSettings } from "../relay/team-sharing.js";
 import type { HookConnection } from "./socket-server.js";
 import type { TranscriptChunk, TranscriptMetadata } from "./transcript.js";
 
@@ -97,6 +99,10 @@ export interface ObservedSessionsDeps {
   /** The user-scope flaio MCP server is registered (memory tools exist in these sessions). */
   toolsAvailable: boolean;
   runnerId?: string;
+  /** Who this daemon is signed in as, and what the owner lets teammates answer. */
+  answerPolicy(): TeammateAnswerPolicy;
+  /** What teammates may do with these sessions, sent with each registration. */
+  teamSharing(): TeamSharingSettings;
   /** New Flaio session id (default: "obs-" + a UUID). */
   newSessionId?(): string;
   log?(line: string): void;
@@ -110,6 +116,7 @@ export interface ObservedEnv {
   log(line: string): void;
   timer: Timer;
   readTranscript(filePath: string, offset: number): Promise<TranscriptChunk>;
+  answerPolicy(): TeammateAnswerPolicy;
 }
 
 export interface OpenItem {

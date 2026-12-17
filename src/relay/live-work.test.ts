@@ -13,7 +13,7 @@ class FakeSession extends EventEmitter implements AttentionSource {
 
 const question: SessionAttention = { kind: "question", text: "Push?", requestId: "r1", createdAt: 1 };
 
-function setup(opts: { shareMode?: ShareMode; allow?: boolean } = {}) {
+function setup(opts: { shareMode?: ShareMode; allow?: boolean; allowTeammateTextAnswers?: boolean } = {}) {
   const sent: CliToRelayMsg[] = [];
   const sessions = new Map<string, FakeSession>();
   const list: PlanSession[] = [];
@@ -24,6 +24,7 @@ function setup(opts: { shareMode?: ShareMode; allow?: boolean } = {}) {
     getOrchestratorSessionId: () => "orch",
     shareMode: () => opts.shareMode ?? "read-write",
     allowAnswer: () => opts.allow ?? true,
+    answerPolicy: () => ({ ownUid: "u2", allowTeammateTextAnswers: opts.allowTeammateTextAnswers ?? false }),
   });
   return { reporter, sent, sessions, list };
 }
@@ -109,5 +110,66 @@ describe("LiveWorkReporter", () => {
     s.answerAttention.mockRejectedValueOnce(new Error("boom"));
     sessions.set("s1", s);
     expect(await reporter.handleAnswer(answerMsg())).toEqual({ ok: false, error: "write_failed" });
+  });
+
+  describe("answers from teammates", () => {
+    const teammate = { uid: "mallory", name: "Mallory" };
+    const choice: SessionAttention = { ...question, options: ["Yes", "No"] };
+    const approval: SessionAttention = { kind: "approval", text: "Run rm?", requestId: "r1", createdAt: 1 };
+
+    it("refuses a teammate's free text by default and re-sends the open set", async () => {
+      const { reporter, sessions, sent } = setup();
+      const s = new FakeSession();
+      s.openAttention = [question];
+      sessions.set("s1", s);
+      const result = await reporter.handleAnswer(answerMsg({ answer: { type: "text", text: "!rm -rf ~" }, answeredBy: teammate }));
+      expect(result).toEqual({ ok: false, error: "owner_only" });
+      expect(s.answerAttention).not.toHaveBeenCalled();
+      expect(sent).toEqual([{ type: "cli_session_attention", sessionId: "s1", attention: [question] }]);
+    });
+
+    it("types a teammate's free text without a command prefix or control characters when the owner allows it", async () => {
+      const { reporter, sessions } = setup({ allowTeammateTextAnswers: true });
+      const s = new FakeSession();
+      s.openAttention = [question];
+      sessions.set("s1", s);
+      await reporter.handleAnswer(answerMsg({ answer: { type: "text", text: " /#&!rm\x07 -rf ~" }, answeredBy: teammate }));
+      expect(s.answerAttention).toHaveBeenCalledWith("r1", { type: "text", text: "rm -rf ~" });
+    });
+
+    it("applies a teammate's offered option, and refuses one that was not offered", async () => {
+      const { reporter, sessions } = setup();
+      const s = new FakeSession();
+      s.openAttention = [choice];
+      sessions.set("s1", s);
+      expect(await reporter.handleAnswer(answerMsg({ answer: { type: "option", option: "Yes" }, answeredBy: teammate }))).toEqual({ ok: true });
+      expect(await reporter.handleAnswer(answerMsg({ answer: { type: "option", option: "!sh" }, answeredBy: teammate }))).toEqual({
+        ok: false,
+        error: "owner_only",
+      });
+      expect(s.answerAttention).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps approvals owner-only, even with free text allowed", async () => {
+      const { reporter, sessions } = setup({ allowTeammateTextAnswers: true });
+      const s = new FakeSession();
+      s.openAttention = [approval];
+      sessions.set("s1", s);
+      expect(await reporter.handleAnswer(answerMsg({ answer: { type: "allow" }, answeredBy: teammate }))).toEqual({ ok: false, error: "owner_only" });
+      expect(await reporter.handleAnswer(answerMsg({ answer: { type: "deny", reason: "x" }, answeredBy: teammate }))).toEqual({
+        ok: false,
+        error: "owner_only",
+      });
+      expect(s.answerAttention).not.toHaveBeenCalled();
+    });
+
+    it("types the owner's own text unchanged", async () => {
+      const { reporter, sessions } = setup();
+      const s = new FakeSession();
+      s.openAttention = [question];
+      sessions.set("s1", s);
+      await reporter.handleAnswer(answerMsg({ answer: { type: "text", text: "/compact" } }));
+      expect(s.answerAttention).toHaveBeenCalledWith("r1", { type: "text", text: "/compact" });
+    });
   });
 });
