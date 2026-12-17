@@ -31,12 +31,8 @@ export const STREAM_CARRY_MAX = 4096;
 /** Modes a watched screen needs to draw correctly (cursor, wrap, alternate screen, insert). */
 const DRAWING_PRIVATE_MODES: ReadonlySet<string> = new Set(["7", "12", "25", "47", "1047", "1048", "1049"]);
 const DRAWING_ANSI_MODES: ReadonlySet<string> = new Set(["4"]);
-/**
- * CSI finals that make the terminal answer (DSR, DA, DECRQM, XTVERSION,
- * DECREQTPARM, keyboard protocol queries), act on the window, or change
- * settings beyond drawing (cursor style, keyboard protocol): n c t p q u x.
- */
-const REPORTING_CSI_FINALS: ReadonlySet<string> = new Set(["n", "c", "t", "p", "q", "u", "x"]);
+/** CSI finals that always make the terminal answer (DSR, DA, DECREQTPARM) or act on the window. */
+const REPORTING_CSI_FINALS: ReadonlySet<string> = new Set(["n", "c", "t", "x"]);
 /** With a private `>` or `?` prefix, these finals set or query terminal options (XTMODKEYS, keyboard flags), not colours. */
 const PRIVATE_OPTION_FINALS: ReadonlySet<string> = new Set(["m", "u"]);
 /** ESC sequences that answer (DECID, ESC Z) or reset the terminal (RIS, ESC c). ESC % (character set switching) goes too. */
@@ -74,11 +70,32 @@ function isDrawingModeChange(params: string): boolean {
   return modes.every((mode) => allowed.has(mode));
 }
 
+/**
+ * `u`: plain `CSI u` restores the cursor (with `CSI s` saving it) and stays;
+ * with a prefix (`> ? < =`) or parameters it is the keyboard protocol and goes.
+ * `q`: `CSI <n> SP q` sets the cursor style and stays; with a prefix (`CSI > q`,
+ * XTVERSION) it makes the terminal answer and goes.
+ * `p`: `$ p` (DECRQM) answers and `" p` (DECSCL) changes the conformance
+ * level, and any prefixed form is a query or pointer mode: they go. `! p`
+ * (soft reset) stays.
+ */
+function keepFinalUqp(final: string, prefix: string, parameters: string, intermediates: string): boolean {
+  if (final === "u") return prefix === "" && parameters === "" && intermediates === "";
+  if (final === "q") return prefix === "";
+  return prefix === "" && !/[$"]/.test(intermediates);
+}
+
 function keepCsi(seq: string): boolean {
   const final = seq.at(-1) ?? "";
   const params = seq.replace(/^(?:\x1b\[|\x9b)/, "").slice(0, -1);
   if (final === "h" || final === "l") return isDrawingModeChange(params);
-  if (/^[>?]/.test(params) && PRIVATE_OPTION_FINALS.has(final)) return false;
+  const prefix = /^[<=>?]/.exec(params)?.[0] ?? "";
+  if (prefix !== "" && PRIVATE_OPTION_FINALS.has(final)) return false;
+  if (final === "u" || final === "q" || final === "p") {
+    const parameters = params.slice(prefix.length).replace(/[ -/]+$/, "");
+    const intermediates = /[ -/]*$/.exec(params)?.[0] ?? "";
+    return keepFinalUqp(final, prefix, parameters, intermediates);
+  }
   return !REPORTING_CSI_FINALS.has(final);
 }
 

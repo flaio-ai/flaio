@@ -99,9 +99,12 @@ describe("more answering and option-changing sequences are dropped", () => {
     ["ESC % (charset switch)", "\x1b%G"],
     ["ESC % @", "\x1b%@"],
     ["DECRQM", "\x1b[?2026$p"],
-    ["DECSTR", "\x1b[!p"],
+    ["DECSCL", '\x1b[64;1"p'],
+    ["pointer mode", "\x1b[>1p"],
     ["XTVERSION", "\x1b[>0q"],
-    ["cursor style", "\x1b[2 q"],
+    ["keyboard protocol set", "\x1b[=1u"],
+    ["keyboard protocol pop", "\x1b[<u"],
+    ["keyboard protocol with parameters", "\x1b[1u"],
     ["keyboard protocol query", "\x1b[?u"],
     ["keyboard protocol push", "\x1b[>1u"],
     ["DECREQTPARM", "\x1b[x"],
@@ -114,5 +117,17 @@ describe("more answering and option-changing sequences are dropped", () => {
   it("keeps SGR colours and cursor movement", () => {
     const drawing = "\x1b[31;1mred\x1b[0m\x1b[38;2;1;2;3mrgb\x1b[2;5H\x1b[3A\x1b[K\x1b(B";
     expect(stripDangerousTerminalSequences(drawing)).toBe(drawing);
+  });
+});
+
+describe("cursor save, restore and style stay", () => {
+  it.each([
+    ["CSI s (save cursor)", "\x1b[s"],
+    ["CSI u (restore cursor)", "\x1b[u"],
+    ["DECSCUSR blinking bar", "\x1b[5 q"],
+    ["DECSCUSR default", "\x1b[ q"],
+    ["DECSTR soft reset", "\x1b[!p"],
+  ])("%s", (_name, seq) => {
+    expect(stripDangerousTerminalSequences(`a${seq}b`)).toBe(`a${seq}b`);
   });
 });
