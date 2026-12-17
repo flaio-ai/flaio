@@ -1,5 +1,11 @@
 # flaio
 
+## 1.7.4
+
+### Patch Changes
+
+- d6e6f1a: Running `flaio setup --global` again while the background daemon is running now restarts it on macOS instead of leaving it stopped.
+
 ## 1.7.3
 
 ### Patch Changes
