@@ -395,8 +395,7 @@ export function isTicketBoundToolset(toolset: FlaioMcpToolset | null | undefined
  * Tools that are in the contract but have no handler yet. The MCP server does
  * not offer them to agents, so adding a tool to a toolset changes nothing
  * until its handler lands. The stream that implements a group deletes that
- * group from this list in the same PR (one group per stream, see
- * docs/virtual-dev/CONTRACTS.md).
+ * group from this list in the same PR (one group per stream).
  */
 export const FLAIO_MCP_PENDING_TOOLS: readonly FlaioMcpToolName[] = [
   // Stream D (supervisor): src/orchestrator
