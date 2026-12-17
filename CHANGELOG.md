@@ -1,5 +1,13 @@
 # flaio
 
+## 1.7.2
+
+### Patch Changes
+
+- 9fb0842: Security hardening.
+- a3f3787: Security hardening.
+- c747462: Security hardening.
+
 ## 1.7.1
 
 ### Patch Changes
