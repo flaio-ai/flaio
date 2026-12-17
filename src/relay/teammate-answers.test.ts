@@ -39,3 +39,18 @@ describe("remoteAnswerVerdict", () => {
     expect(remoteAnswerVerdict({ type: "option", option: "Yes" }, "t", undefined, policy)).toEqual({ ok: false, error: "owner_only" });
   });
 });
+
+describe("neutralizeTeammateText keeps joiners inside text", () => {
+  it("keeps ZWJ in emoji sequences and ZWNJ in Persian text", () => {
+    const family = "👨‍👩‍👧";
+    expect(neutralizeTeammateText(`ok ${family}`)).toBe(`ok ${family}`);
+    const persian = "می‌خواهم";
+    expect(neutralizeTeammateText(persian)).toBe(persian);
+  });
+
+  it("still removes a leading joiner that could hide a command prefix", () => {
+    expect(neutralizeTeammateText("‍!rm -rf ~")).toBe("rm -rf ~");
+    expect(neutralizeTeammateText("‌/clear")).toBe("clear");
+    expect(neutralizeTeammateText("a​b")).toBe("ab");
+  });
+});

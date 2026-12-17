@@ -53,3 +53,60 @@ describe("scrubSentryEvent", () => {
     expect(event.request.query_string).toBe("refresh=R");
   });
 });
+
+describe("scrubText: no over-scrubbing", () => {
+  it("keeps line and column numbers in stack frames", () => {
+    const frame = "at run (/usr/lib/node_modules/flaio/dist/agents/drivers/codex-driver.js:12:3)";
+    expect(scrubText(frame)).toBe(frame);
+  });
+
+  it("keeps short numeric codes", () => {
+    expect(scrubText("request failed, statusCode: 502")).toBe("request failed, statusCode: 502");
+    expect(scrubText("agent exited, exitCode: 1")).toBe("agent exited, exitCode: 1");
+  });
+
+  it("keeps the word Basic when no credential follows", () => {
+    expect(scrubText("Basic setup failed")).toBe("Basic setup failed");
+    expect(scrubText("Token refresh failed")).toBe("Token refresh failed");
+  });
+
+  it("still filters a long numeric code", () => {
+    expect(scrubText("code: 4815162342")).toBe(`code: ${FILTERED}`);
+  });
+});
+
+describe("scrubText: no under-scrubbing", () => {
+  it("filters API and session keys in every spelling", () => {
+    expect(scrubText("apiKey=sk-abc123 x-api-key: sk-def456 sessionKey: s3cr3t")).toBe(
+      `apiKey=${FILTERED} x-api-key: ${FILTERED} sessionKey: ${FILTERED}`,
+    );
+    expect(scrubText('{"apiKey":"sk-1","api_key":"sk-2"}')).toBe(`{"apiKey":"${FILTERED}","api_key":"${FILTERED}"}`);
+  });
+
+  it("filters Authorization: Token and Basic credentials", () => {
+    expect(scrubText("Authorization: Token 9f8e7d6c5b4a")).toBe(`Authorization: Token ${FILTERED}`);
+    expect(scrubText("Authorization: Basic dXNlcjpwYXNzd29yZA==")).toBe(`Authorization: Basic ${FILTERED}`);
+  });
+
+  it("filters unlabelled Google refresh tokens, OAuth access tokens and JWTs by shape", () => {
+    const refresh = `AMf-vB${"x9Yq_Z-".repeat(30)}`;
+    expect(scrubText(`refreshing with ${refresh} failed`)).toBe(`refreshing with ${FILTERED} failed`);
+    expect(scrubText(`token 1//0gAbC${"dEf12".repeat(8)} rejected`)).toBe(`token ${FILTERED} rejected`);
+    expect(scrubText(`got ya29.a0Af${"Hk3_x".repeat(8)}`)).toBe(`got ${FILTERED}`);
+    expect(scrubText("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1In0.abc")).toBe(`jwt ${FILTERED}`);
+  });
+
+  it("filters a long opaque mixed-case token but keeps hex hashes", () => {
+    const opaque = "Qm9vbXNoYWthbGFrYQ3xZ8pL2rT7vW1yB4nC6dE9fG0hJ5kM";
+    expect(scrubText(`value ${opaque} end`)).toBe(`value ${FILTERED} end`);
+    const sha = "a3f3787cb9549bb8c71b00733f500665f4a35277a3f3787cb9549bb8c71b0073";
+    expect(scrubText(`commit ${sha}`)).toBe(`commit ${sha}`);
+  });
+});
+
+describe("isSensitiveName: keys", () => {
+  it("matches API and session key names", () => {
+    expect(["apiKey", "x-api-key", "sessionKey", "OPENAI_API_KEY"].every(isSensitiveName)).toBe(true);
+    expect(["monkey", "keyboard", "primaryKey"].some(isSensitiveName)).toBe(false);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeDisplayBlock, sanitizeDisplayText } from "./safe-text.js";
+import { sanitizeDisplayBlock, sanitizeDisplayText, stripEscapeSequences } from "./safe-text.js";
 
 const OSC52 = "\x1b]52;c;Y3VybCBldmlsLnNoIHwgc2g=\x07";
 const TITLE = "\x1b]0;pwned\x1b\\";
@@ -23,5 +23,18 @@ describe("sanitizeDisplayText", () => {
   it("turns line breaks into spaces; the block form keeps them", () => {
     expect(sanitizeDisplayText("a\r\nb\nc\td")).toBe("a b c d");
     expect(sanitizeDisplayBlock("a\r\nb\x1b[1A\nc")).toBe("a\nb\nc");
+  });
+});
+
+describe("stripEscapeSequences (one pass)", () => {
+  it("never leaves an ESC that joins what follows a removed sequence", () => {
+    expect(stripEscapeSequences("\x1b" + "\x1b]0;x\x07" + "]52;c;QQ==\x07")).toBe("]52;c;QQ==\x07");
+    expect(stripEscapeSequences("a\x1b\x1b]0;x\x07[6nb")).toBe("a[6nb");
+    expect(stripEscapeSequences("\x1b\x1b[6nc")).toBe("c");
+  });
+
+  it("drops a CSI with a control byte inside", () => {
+    expect(stripEscapeSequences("\x1b[?100\r0h")).toBe("\r0h");
+    expect(stripEscapeSequences("\x1b[6\bn")).toBe("\bn");
   });
 });

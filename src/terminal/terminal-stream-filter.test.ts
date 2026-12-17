@@ -63,3 +63,32 @@ describe("filterTerminalChunk", () => {
     expect(filterTerminalChunk("", `ok${huge}`)).toEqual({ output: "ok", carry: "" });
   });
 });
+
+describe("single-pass tokenizing (no sequence is formed by what is removed)", () => {
+  const hasEsc = (s: string) => /[\x1b\x9b\x9d]/.test(s);
+
+  it("a stray ESC before a removed sequence never joins what follows it", () => {
+    const osc52 = stripDangerousTerminalSequences("\x1b" + "\x1b]0;x\x07" + "]52;c;QQ==\x07");
+    expect(osc52).toBe("]52;c;QQ==\x07");
+    expect(hasEsc(osc52)).toBe(false);
+    expect(stripDangerousTerminalSequences("a\x1b\x1b]0;x\x07[6nb")).toBe("a[6nb");
+    expect(stripDangerousTerminalSequences("\x1b\x1b[6nc")).toBe("c");
+  });
+
+  it("drops a CSI that holds a control byte instead of passing it", () => {
+    const mouse = stripDangerousTerminalSequences("\x1b[?100\r0h");
+    expect(mouse).toBe("\r0h");
+    const dsr = stripDangerousTerminalSequences("\x1b[6\bn");
+    expect(dsr).toBe("\bn");
+  });
+
+  it("the same strings split across chunks", () => {
+    expect(hasEsc(stream(["\x1b", "\x1b]0;x\x07", "]52;c;QQ==\x07"]))).toBe(false);
+    expect(stream(["a\x1b", "\x1b]0;x\x07[6nb"])).toBe("a[6nb");
+    expect(stream(["\x1b\x1b[6", "nc"])).toBe("c");
+  });
+
+  it("an https link with an escape sequence inside it is dropped", () => {
+    expect(hasEsc(stripDangerousTerminalSequences("\x1b]8;;https://a\x1b[6n\x07x"))).toBe(false);
+  });
+});

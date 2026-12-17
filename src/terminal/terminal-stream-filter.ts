@@ -9,9 +9,14 @@
 // Output arrives in chunks, and a sequence can be cut between two of them.
 // The incomplete tail of a chunk is carried into the next one, so a
 // sequence is always judged whole. Pure: the caller keeps the carry per stream.
+//
+// The output is cut into tokens in one pass (escape-tokens.ts) and only
+// complete, allowed sequences are kept: a stray ESC, a CSI with a control
+// byte inside or without a final byte, and a stray C1 control are dropped, so
+// removing one sequence never joins its neighbours into another.
 // ---------------------------------------------------------------------------
 
-import { ESCAPE_SEQUENCE } from "./safe-text.js";
+import { tokenizeTerminalText, type EscapeToken } from "./escape-tokens.js";
 
 export interface FilteredChunk {
   /** Safe output to draw now. */
@@ -29,11 +34,6 @@ const DRAWING_ANSI_MODES: ReadonlySet<string> = new Set(["4"]);
 /** CSI finals that make the terminal answer (DSR, DA) or act on the window. */
 const REPORTING_CSI_FINALS: ReadonlySet<string> = new Set(["n", "c", "t"]);
 
-/** Every sequence, complete or cut off at the end of the text. */
-const SEQUENCE_OR_UNFINISHED = new RegExp(`${ESCAPE_SEQUENCE.source}|\x1b\\[[0-?]*[ -/]*$|\x9b[0-?]*[ -/]*$|\x1b[ -/]+$`, "g");
-const COMPLETE_SEQUENCE_AT_START =
-  /^(?:\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|\x1b\][\s\S]*?(?:\x07|\x1b\\|\x9c)|\x9d[\s\S]*?(?:\x07|\x9c)|\x1b[PX^_][\s\S]*?(?:\x1b\\|\x9c)|[\x90\x98\x9e\x9f][\s\S]*?\x9c|\x1b[ -/]*(?![[\]PX^_])[0-~])/;
-
 function isOscSequence(seq: string): boolean {
   return seq.startsWith("\x1b]") || seq.startsWith("\x9d");
 }
@@ -46,10 +46,13 @@ function isStringSequence(seq: string): boolean {
   return /^(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])/.test(seq);
 }
 
-/** An OSC 8 hyperlink to https (or the empty link that ends one). */
+/**
+ * An OSC 8 hyperlink to https (or the empty link that ends one), and nothing
+ * else: no control byte anywhere before its terminator.
+ */
 function isSafeLink(seq: string): boolean {
   const body = seq.replace(/^(?:\x1b\]|\x9d)/, "");
-  const match = /^8;[^;]*;([^\x07\x1b\x9c]*)/.exec(body);
+  const match = /^8;[^;\x00-\x1f\x7f-\x9f]*;([^\x00-\x1f\x7f-\x9f]*)(?:\x07|\x1b\\|\x9c)$/.exec(body);
   if (!match) return false;
   const uri = match[1] ?? "";
   return uri === "" || uri.toLowerCase().startsWith("https://");
@@ -70,33 +73,40 @@ function keepCsi(seq: string): boolean {
   return !REPORTING_CSI_FINALS.has(final);
 }
 
-function keepTerminalSequence(seq: string): boolean {
-  if (isOscSequence(seq)) return isSafeLink(seq);
-  if (isStringSequence(seq)) return false;
-  if (isCsiSequence(seq)) return keepCsi(seq);
-  return seq !== "\x1b" && seq !== "\x1bc";
+function keepToken(token: EscapeToken): boolean {
+  switch (token.kind) {
+    case "text":
+      return true;
+    case "osc":
+      return isSafeLink(token.value);
+    case "csi":
+      return keepCsi(token.value);
+    case "esc":
+      return token.value !== "\x1bc";
+    default:
+      return false;
+  }
+}
+
+function joinKept(tokens: readonly EscapeToken[]): string {
+  return tokens
+    .filter(keepToken)
+    .map((token) => token.value)
+    .join("");
 }
 
 /** Complete output with the dangerous sequences removed (an unfinished one at the end is dropped). */
 export function stripDangerousTerminalSequences(text: string): string {
-  return text.replace(ESCAPE_SEQUENCE, (seq) => (keepTerminalSequence(seq) ? seq : ""));
-}
-
-/** Where the unfinished sequence at the end of `text` starts, or -1 when it ends cleanly. */
-export function incompleteTailStart(text: string): number {
-  const last = [...text.matchAll(SEQUENCE_OR_UNFINISHED)].at(-1);
-  if (!last || last.index + last[0].length !== text.length) return -1;
-  return COMPLETE_SEQUENCE_AT_START.test(last[0]) ? -1 : last.index;
+  return joinKept(tokenizeTerminalText(text));
 }
 
 /** Filter the next chunk of one stream, given the carry from the chunk before. */
 export function filterTerminalChunk(carry: string, chunk: string): FilteredChunk {
-  const text = carry + chunk;
-  const tail = incompleteTailStart(text);
-  if (tail < 0) return { output: stripDangerousTerminalSequences(text), carry: "" };
-  const pending = text.slice(tail);
+  const tokens = tokenizeTerminalText(carry + chunk);
+  const last = tokens.at(-1);
+  if (last?.kind !== "unfinished") return { output: joinKept(tokens), carry: "" };
   return {
-    output: stripDangerousTerminalSequences(text.slice(0, tail)),
-    carry: pending.length <= STREAM_CARRY_MAX ? pending : "",
+    output: joinKept(tokens.slice(0, -1)),
+    carry: last.value.length <= STREAM_CARRY_MAX ? last.value : "",
   };
 }
