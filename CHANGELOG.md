@@ -1,5 +1,25 @@
 # flaio
 
+## 1.7.0
+
+### Minor Changes
+
+- cb94c16: Team memory usage tracking: a new `cite_team_memory` MCP tool lets agents say which team notes changed what they did (pre-allowed, like search). Notes returned by `search_team_memory` (local or relay answers) and citations are reported to the platform in batches (`cli_memory_usage`), so each session shows the notes it used. The team memory prompt asks agents to cite notes they acted on.
+- 3208c7e: Automatic session summaries: when your organisation turns session summaries on, a finished session (at least five minutes, or one with a commit, and not handed off) asks its own agent for a five-line summary from its local transcript, with a timeout and a git-facts fallback, and sends it with the session summary. Flaio stores it as a team note. The transcript never leaves your machine.
+- fb2606b: Team notes in agent prompts are layered (repository, product, team, organisation) with their kind, and private team notes are marked and never reused for another session. Agents are asked to add notes (live at once unless the organisation requires approval; propose_memory takes a kind and a visibility and says whether the note is live or pending) and to cite the notes that changed what they did. Each session header shows "Context: N loaded · M used", and Alt+K lists the notes. In Claude Code sessions Flaio did not start (`flaio setup --global`), search_team_memory, propose_memory and cite_team_memory now work through the flaio daemon.
+- dbd8c45: See and answer Claude Code sessions Flaio did not start. `flaio setup --global` installs one Flaio hook per Claude Code event in your user settings (with a timestamped backup; old code-relay and duplicate Flaio hooks, and the old global `npx tsx` hooks, are replaced), registers the user-scope `flaio` MCP server and starts `flaio daemon` as a launchd / systemd user service. The daemon reports those sessions to Flaio as "observed": status, model, cost, a read-only conversation view, and what they need from you. Permission prompts and AskUserQuestion can be answered from the web, and a reply to a question at the end of a turn wakes the idle session. `flaio setup --uninstall` removes it all again and leaves your own hooks alone.
+
+  Fixes: hook timeouts were written in milliseconds (Claude Code reads seconds, so 310000 meant about 86 hours); they are now 600 and 10 and old values are repaired. A `claude` started by hand inside a Flaio tab no longer writes its events into that tab's status. Installing the per-app hooks into empty Claude settings no longer crashes.
+
+- 8b21cee: Sessions now report what they need from you: questions and permission prompts (with the question text and options) are sent to the platform, and an answer from the web is typed into the agent or approves/denies the prompt. The orchestrator also reports its plan (one step per session it starts, with each step's status).
+- 8cca121: Team view in the TUI (Alt+T): "Needs you" lists open questions and permission prompts from your sessions and your teammates' questions, answerable from the keyboard (digits pick an option, y/n approve your own prompts, r replies), with who answered each one. "Live now" lists every live session in the current workspace by person, with orchestrators' plans, and opens a teammate's session read-only (end-to-end encrypted sessions included; nothing typed is sent). The status bar counts what needs you. The orchestrator's plan now shows in the sidebar tree: progress on the ◎ row, each ↳ step's status and title, and closed steps under it. Sessions send the current workspace when they register, and read-only viewers receive the session key but their input is refused.
+
+### Patch Changes
+
+- 757cca4: A second Flaio process on the same machine no longer takes over the first one's hook socket. It uses its own socket next to it, and on exit it removes only the socket it created. Before this, starting a second `flaio` cut the first one's agents off from Flaio's MCP tools ("Invalid or expired Flaio MCP session token") and from hook events.
+- 39005ff: Team view: a teammate's permission prompt no longer appears under "Needs you" (only its owner can approve it; it still shows on their Live now row as "permission: Bash"). Their questions, CI failures and stuck agents stay listed, as on the web home. The Needs you count and the status bar badge match the listed items. When nobody in the workspace has a live session, or the workspace stream is refused, the view shows one empty-state line.
+- 5426972: Session ids now carry a random per-process tag (`session-1-a1b2c3`), so two people running Flaio no longer register the same id on the relay and replace each other's sessions. A session whose id the relay refuses stays local instead of retrying.
+
 ## 1.6.0
 
 ### Minor Changes
