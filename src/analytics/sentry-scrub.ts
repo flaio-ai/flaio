@@ -23,17 +23,38 @@ const SENSITIVE_NAMES: ReadonlySet<string> = new Set([
   "authorization",
   "cookie",
 ]);
-const SENSITIVE_WORD = String.raw`[\w.-]*(?:token|refresh|code|state|verifier|challenge|secret|password)[\w.-]*`;
+/** Key names spelled in any case or separator style: `apiKey`, `x-api-key`, `sessionKey`. */
+const SENSITIVE_KEY_SUFFIXES: readonly string[] = ["apikey", "sessionkey", "accesskey", "privatekey"];
+const SENSITIVE_STEMS = String.raw`token|refresh|code|state|verifier|challenge|secret|password|api[_-]?key|session[_-]?key|access[_-]?key|private[_-]?key`;
+const SENSITIVE_WORD = String.raw`[\w.-]*(?:${SENSITIVE_STEMS})[\w.-]*`;
+/** The colon form's name has no `.`: in `codex-driver.js:12:3` the file name is not a field. */
+const SENSITIVE_COLON_WORD = String.raw`[\w-]*(?:${SENSITIVE_STEMS})[\w-]*`;
 /** `name=value` (query strings, form bodies, log lines). */
 const SENSITIVE_PAIR = new RegExp(String.raw`\b(${SENSITIVE_WORD})=([^&\s#"'<>]*)`, "gi");
 /** `"name": "value"` (JSON bodies quoted into messages). */
 const SENSITIVE_JSON_FIELD = new RegExp(String.raw`"(${SENSITIVE_WORD})"\s*:\s*"(?:[^"\\]|\\.)*"`, "gi");
-/** `name: value` (log lines, object dumps). */
-const SENSITIVE_COLON_PAIR = new RegExp(String.raw`\b(${SENSITIVE_WORD})(\s*:\s*)(?!\[Filtered\])[^\s,;"'}\]]+`, "gi");
-/** `Bearer <token>` / `Basic <credentials>`. */
-const AUTH_SCHEME_VALUE = /\b(Bearer|Basic)\s+[\w.~+/=-]+/gi;
+/**
+ * `name: value` (log lines, object dumps, headers). A short all-digit value
+ * (`statusCode: 502`, `exitCode: 1`, a line number) is not a credential.
+ */
+const SENSITIVE_COLON_PAIR = new RegExp(
+  String.raw`\b(${SENSITIVE_COLON_WORD})(\s*:\s*)(?!\[Filtered\])(?!\d{1,5}(?![^\s,;"'}\]]))[^\s,;"'}\]]+`,
+  "gi",
+);
+/** `Bearer <token>`: whatever follows. */
+const BEARER_VALUE = /\b(Bearer)\s+[\w.~+/=-]+/gi;
+/**
+ * `Basic <credentials>`, `Token <token>`: only when what follows looks like a
+ * credential (8+ characters with a digit or a symbol, or 20+), so "Basic
+ * setup failed" stays.
+ */
+const AUTH_SCHEME_VALUE = /\b(Basic|Token)\s+(?=[\w.~+/=-]*[\d.~+/=_-]|[\w.~+/=-]{20})[\w.~+/=-]{8,}/gi;
 /** A JWT anywhere in a string. */
 const JWT = /\beyJ[\w-]*\.[\w-]+\.[\w-]+/g;
+/** Google and Firebase credentials by their shape: refresh tokens (`AMf-vB…`, `1//…`) and OAuth access tokens (`ya29.…`). */
+const GOOGLE_TOKEN = /(?:\bAMf-vB[\w-]{20,}|(?<![\w/])1\/\/[\w-]{20,}|\bya29\.[\w.-]{20,})/g;
+/** A long unlabelled run of token characters; filtered when it mixes upper case, lower case and digits (not a hex hash). */
+const OPAQUE_CANDIDATE = /(?<![\w-])[\w-]{48,}(?![\w-])/g;
 const URL_QUERY = /((?:\b[a-z][a-z0-9+.-]*:\/\/|(?<![\w.~-])\/)[^\s?#"'<>]*)[?#][^\s"'<>]*/gi;
 /** Attributes that hold a raw query string. */
 const QUERY_FIELDS: ReadonlySet<string> = new Set(["url.query", "http.query", "query_string", "query"]);
@@ -44,15 +65,24 @@ export function scrubText(text: string): string {
     .replace(URL_QUERY, "$1")
     .replace(SENSITIVE_JSON_FIELD, `"$1":"${FILTERED}"`)
     .replace(SENSITIVE_PAIR, `$1=${FILTERED}`)
-    .replace(SENSITIVE_COLON_PAIR, `$1$2${FILTERED}`)
+    .replace(BEARER_VALUE, `$1 ${FILTERED}`)
     .replace(AUTH_SCHEME_VALUE, `$1 ${FILTERED}`)
-    .replace(JWT, FILTERED);
+    .replace(SENSITIVE_COLON_PAIR, `$1$2${FILTERED}`)
+    .replace(JWT, FILTERED)
+    .replace(GOOGLE_TOKEN, FILTERED)
+    .replace(OPAQUE_CANDIDATE, (run) => (looksOpaque(run) ? FILTERED : run));
+}
+
+/** Upper case, lower case and digits mixed: a random token, not a word, a path part or a hex hash. */
+function looksOpaque(run: string): boolean {
+  return /[A-Z]/.test(run) && /[a-z]/.test(run) && /\d/.test(run);
 }
 
 /** A field whose last name segment is a sign-in value (`refresh`, `authToken`, `oauth.state`, ...). */
 export function isSensitiveName(key: string): boolean {
   const last = key.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).at(-1) ?? "";
-  return SENSITIVE_NAMES.has(last) || last.endsWith("token");
+  const joined = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return SENSITIVE_NAMES.has(last) || last.endsWith("token") || SENSITIVE_KEY_SUFFIXES.some((suffix) => joined.endsWith(suffix));
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

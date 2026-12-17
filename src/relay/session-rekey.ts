@@ -6,6 +6,16 @@
 // is not enough: a new content key is made and wrapped only for the viewers
 // that stay (the owner's own browsers, with the KEK and salt they derived),
 // so a teammate who keeps watching can no longer decrypt.
+//
+// A session is rotated when a read-only viewer holds a key now, and also when
+// one EVER got its key (`keyGivenToReadonly`): a teammate who left, or whose
+// entry was cleared on a reconnect, still has the old key.
+//
+// The swap is one synchronous step after the new key exists: the dropped
+// viewers are taken out of the session's own map, the key is replaced and the
+// old one wiped. Only then are the keys wrapped and sent, so a viewer whose
+// key exchange finishes meanwhile is never lost (see wrapForCurrentKey for
+// the exchange that started before the swap).
 // ---------------------------------------------------------------------------
 
 import { generateSessionContentKey, wrapSessionContentKey, type SessionContentKey } from "./relay-crypto.js";
@@ -18,66 +28,24 @@ export interface ViewerKeyState {
   keyDelivered: boolean;
 }
 
+/** The E2E fields of the relay client's session record (changed in place, at the edge). */
 export interface RekeyableSession {
   sessionId: string;
   sck: SessionContentKey | null;
-  viewerKeys: ReadonlyMap<string, ViewerKeyState>;
-}
-
-export interface SessionKeys {
-  sck: SessionContentKey;
   viewerKeys: Map<string, ViewerKeyState>;
+  /** The current key was ever given to a read-only viewer. */
+  keyGivenToReadonly: boolean;
 }
 
-export interface RekeyedSession<T extends RekeyableSession> {
-  session: T;
-  keys: SessionKeys;
-  /** cli_wrapped_key for each viewer that keeps access. */
-  messages: CliToRelayMsg[];
-  previous: SessionContentKey;
-}
+export type IsDropped = (sessionId: string, viewerId: string) => boolean;
 
-type IsDropped = (sessionId: string, viewerId: string) => boolean;
+export interface RekeyDeps {
+  generateKey?: () => Promise<SessionContentKey>;
+  wrap?: (sck: SessionContentKey, kek: CryptoKey) => Promise<string>;
+}
 
 function wrappedKeyMessage(sessionId: string, viewerId: string, salt: string, wrappedKey: string): CliToRelayMsg {
   return { type: "cli_wrapped_key", sessionId, viewerId, wrappedKey, salt };
-}
-
-/** A new content key for `session`, wrapped for the viewers `isDropped` keeps. */
-async function rekeySession<T extends RekeyableSession>(session: T, previous: SessionContentKey, isDropped: IsDropped): Promise<RekeyedSession<T>> {
-  const sck = await generateSessionContentKey();
-  const kept = [...session.viewerKeys].filter(([viewerId]) => !isDropped(session.sessionId, viewerId));
-  const messages = await Promise.all(
-    kept.map(async ([viewerId, state]) =>
-      wrappedKeyMessage(session.sessionId, viewerId, state.salt, await wrapSessionContentKey(sck, state.kek)),
-    ),
-  );
-  return { session, keys: { sck, viewerKeys: new Map(kept) }, messages, previous };
-}
-
-function needsRekey(session: RekeyableSession, isDropped: IsDropped): boolean {
-  return session.sck !== null && [...session.viewerKeys.keys()].some((viewerId) => isDropped(session.sessionId, viewerId));
-}
-
-/** New keys for every session some dropped viewer holds a key of. A session that fails is left out (logged). */
-export async function rekeySessionsWithout<T extends RekeyableSession>(
-  sessions: readonly T[],
-  isDropped: IsDropped,
-  log: (line: string) => void,
-): Promise<RekeyedSession<T>[]> {
-  const results = await Promise.all(
-    sessions
-      .filter((session) => needsRekey(session, isDropped))
-      .map((session) =>
-        session.sck
-          ? rekeySession(session, session.sck, isDropped).catch((err: unknown) => {
-              log(`relay: rotating the key of ${session.sessionId} failed: ${err instanceof Error ? err.message : String(err)}`);
-              return null;
-            })
-          : Promise.resolve(null),
-      ),
-  );
-  return results.filter((r): r is RekeyedSession<T> => r !== null);
 }
 
 /** Zero a replaced key's raw bytes (encryption uses its CryptoKey, not these). */
@@ -85,22 +53,93 @@ export function wipeKeyBytes(sck: SessionContentKey): void {
   sck.rawBytes.fill(0);
 }
 
+/** The session must get a new key: a dropped viewer holds the current one, or a read-only viewer ever did. */
+export function needsRekey(session: RekeyableSession, isDropped: IsDropped): boolean {
+  if (session.sck === null) return false;
+  return session.keyGivenToReadonly || [...session.viewerKeys.keys()].some((viewerId) => isDropped(session.sessionId, viewerId));
+}
+
+/** Install `sck` in one synchronous step: drop the dropped viewers, replace and wipe the old key. */
+function swapKey(session: RekeyableSession, sck: SessionContentKey, isDropped: IsDropped): void {
+  const previous = session.sck;
+  [...session.viewerKeys.keys()]
+    .filter((viewerId) => isDropped(session.sessionId, viewerId))
+    // eslint-disable-next-line functional/immutable-data -- edge state of the relay connection: dropped viewers leave the session's key map
+    .forEach((viewerId) => session.viewerKeys.delete(viewerId));
+  // eslint-disable-next-line functional/immutable-data -- edge state of the relay connection: the session's E2E key is replaced in its record
+  Object.assign(session, { sck, keyGivenToReadonly: false });
+  if (previous) wipeKeyBytes(previous);
+}
+
+/** cli_wrapped_key for every viewer the session keeps, with the key it has now. */
+async function wrappedKeysForViewers(session: RekeyableSession, sck: SessionContentKey, wrap: NonNullable<RekeyDeps["wrap"]>): Promise<CliToRelayMsg[]> {
+  return Promise.all(
+    [...session.viewerKeys].map(async ([viewerId, state]) =>
+      wrappedKeyMessage(session.sessionId, viewerId, state.salt, await wrap(sck, state.kek)),
+    ),
+  );
+}
+
+/** Rotate one session's key; resolves to the key messages for the viewers that stay. */
+export async function rotateSessionKey(session: RekeyableSession, isDropped: IsDropped, deps: RekeyDeps = {}): Promise<CliToRelayMsg[]> {
+  const sck = await (deps.generateKey ?? generateSessionContentKey)();
+  swapKey(session, sck, isDropped);
+  return wrappedKeysForViewers(session, sck, deps.wrap ?? wrapSessionContentKey);
+}
+
+export interface RevokeOptions<T extends RekeyableSession> extends RekeyDeps {
+  send: (msg: CliToRelayMsg) => void;
+  log: (line: string) => void;
+  /** After a session's new key went to the viewers that stay (e.g. resend its replay buffer). */
+  onRotated?: (session: T) => void;
+}
+
 /**
- * Rotate the key of every session a dropped viewer holds, install the new keys
- * in the relay client's session records, wipe the old ones and send the new
- * key to the viewers that stay. Never rejects.
+ * Rotate the key of every session a dropped viewer holds (or a read-only
+ * viewer ever held), send the new key to the viewers that stay, then call
+ * `onRotated`. A session that fails is logged and left out. Never rejects.
  */
 export async function revokeDroppedViewerKeys<T extends RekeyableSession>(
   sessions: readonly T[],
   isDropped: IsDropped,
-  send: (msg: CliToRelayMsg) => void,
-  log: (line: string) => void,
+  opts: RevokeOptions<T>,
 ): Promise<void> {
-  const rekeyed = await rekeySessionsWithout(sessions, isDropped, log);
-  rekeyed.forEach(({ session, keys, messages, previous }) => {
-    // eslint-disable-next-line functional/immutable-data -- edge state of the relay connection: the session's E2E keys are replaced in its record
-    Object.assign(session, keys);
-    wipeKeyBytes(previous);
-    messages.forEach(send);
-  });
+  await Promise.all(
+    sessions
+      .filter((session) => needsRekey(session, isDropped))
+      .map((session) =>
+        rotateSessionKey(session, isDropped, opts)
+          .then((messages) => {
+            messages.forEach(opts.send);
+            opts.onRotated?.(session);
+          })
+          .catch((err: unknown) => {
+            opts.log(`relay: rotating the key of ${session.sessionId} failed: ${err instanceof Error ? err.message : String(err)}`);
+          }),
+      ),
+  );
+}
+
+/** A viewer got the session key: remember its KEK, and whether a read-only viewer ever had this key. */
+export function recordViewerKey(session: RekeyableSession, viewerId: string, state: ViewerKeyState, readonly: boolean): void {
+  // eslint-disable-next-line functional/immutable-data -- edge state of the relay connection: the session's viewer key map
+  session.viewerKeys.set(viewerId, state);
+  // eslint-disable-next-line functional/immutable-data -- edge state of the relay connection: set once, cleared by the next rotation
+  if (readonly) Object.assign(session, { keyGivenToReadonly: true });
+}
+
+/**
+ * A viewer's key wrapped with the session's CURRENT key. A rotation that
+ * swapped the key while the wrap ran makes it wrap again with the new one,
+ * so a viewer whose exchange overlapped a rotation never keeps the old key.
+ */
+export async function wrapForCurrentKey(
+  session: Pick<RekeyableSession, "sck">,
+  kek: CryptoKey,
+  wrap: NonNullable<RekeyDeps["wrap"]> = wrapSessionContentKey,
+): Promise<string | null> {
+  const sck = session.sck;
+  if (!sck) return null;
+  const wrapped = await wrap(sck, kek);
+  return session.sck === sck ? wrapped : wrapForCurrentKey(session, kek, wrap);
 }

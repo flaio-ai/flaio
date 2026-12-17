@@ -50,7 +50,6 @@ import {
   generateSessionContentKey,
   importPeerPublicKey,
   deriveKeyEncryptionKey,
-  wrapSessionContentKey,
   encryptData,
   decryptData,
   type SessionKeyPair,
@@ -63,7 +62,7 @@ import { RelaySessionIds, toLocalSessionIds, toRelaySessionIds } from "./relay-s
 import { RateLimiter } from "./rate-limiter.js";
 import { createRelayLiveWork, teamSharingClaim, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
 import { mayShareKeyWith, ViewerAccess } from "./viewer-access.js";
-import { revokeDroppedViewerKeys, type ViewerKeyState } from "./session-rekey.js";
+import { recordViewerKey, revokeDroppedViewerKeys, wrapForCurrentKey, type ViewerKeyState } from "./session-rekey.js";
 import { applyWebAnswer } from "./web-answer.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
@@ -73,6 +72,9 @@ import * as Sentry from "@sentry/node";
 import type { Span } from "@sentry/node";
 
 const debugLog = makeDebugLog("relay");
+
+/** How long the owner's browsers get to unwrap a rotated key before the replay buffer is sent again. */
+const REKEY_REPLAY_DELAY_MS = 1_500;
 
 // ---------------------------------------------------------------------------
 // Per-session tracking
@@ -88,6 +90,8 @@ interface TrackedSession {
   sck: SessionContentKey | null;
   /** Per-viewer KEK state */
   viewerKeys: Map<string, ViewerKeyState>;
+  /** The current SCK was ever given to a read-only viewer: turning terminal sharing off rotates it. */
+  keyGivenToReadonly: boolean;
   /** Monotonic sequence counter for encrypted PTY data ordering */
   encryptSeq: number;
   /** Throttle timer for metadata sends */
@@ -637,7 +641,7 @@ export class RelayClient extends EventEmitter {
         // A read-only teammate gets the key too (output only): the relay lets a
         // read-only viewer offer a key for itself alone, and input stays refused.
         this.viewerAccess.note(msg.sessionId, msg.viewerId, msg.readonly);
-        if (mayShareKeyWith(msg.readonly, teamSharingClaim().shareTerminalWithTeam)) this.handleViewerPublicKey(msg.sessionId, msg.viewerId, msg.publicKey);
+        if (mayShareKeyWith(msg.readonly, teamSharingClaim().shareTerminalWithTeam)) this.handleViewerPublicKey(msg.sessionId, msg.viewerId, msg.publicKey, msg.readonly === true);
         break;
 
       case "relay_encrypted_input":
@@ -1305,6 +1309,7 @@ export class RelayClient extends EventEmitter {
     sessionId: string,
     viewerId: string,
     peerPubKeyBase64: string,
+    readonly: boolean,
   ): Promise<void> {
     const tracked = this.trackedSessions.get(sessionId);
     if (!tracked?.keyPair || !tracked.sck) {
@@ -1323,10 +1328,13 @@ export class RelayClient extends EventEmitter {
         peerPubKeyBase64,
       );
 
-      // Wrap SCK for this viewer
-      const wrappedKey = await wrapSessionContentKey(tracked.sck, kek);
+      // Wrap the SCK the session has once the wrap is done (a rotation may replace it meanwhile)
+      const wrappedKey = await wrapForCurrentKey(tracked, kek);
+      if (wrappedKey === null) return;
+      // Sharing may have been turned off while the key was being derived.
+      if (!mayShareKeyWith(readonly, teamSharingClaim().shareTerminalWithTeam)) return;
 
-      tracked.viewerKeys.set(viewerId, { kek, salt, keyDelivered: true });
+      recordViewerKey(tracked, viewerId, { kek, salt, keyDelivered: true }, readonly);
 
       // Send wrapped SCK + salt to viewer (via relay)
       this.send({
@@ -1583,6 +1591,7 @@ export class RelayClient extends EventEmitter {
       keyPair,
       sck,
       viewerKeys: new Map(),
+      keyGivenToReadonly: false,
       encryptSeq: 0,
       metadataTimer: null,
     };
@@ -1915,7 +1924,22 @@ export class RelayClient extends EventEmitter {
     this.registerAllSessions();
     if (teamSharingClaim().shareTerminalWithTeam) return;
     const isReadonly = (sessionId: string, viewerId: string) => this.viewerAccess.isReadonly(sessionId, viewerId);
-    void revokeDroppedViewerKeys([...this.trackedSessions.values()], isReadonly, (msg) => this.send(msg), debugLog);
+    void revokeDroppedViewerKeys([...this.trackedSessions.values()], isReadonly, {
+      send: (msg) => this.send(msg),
+      log: debugLog,
+      onRotated: (tracked) => this.resendReplayAfterRotation(tracked),
+    });
+  }
+
+  /**
+   * The owner's browsers drop output while they unwrap a rotated key: once
+   * they have had time to, send the replay buffer again under the new key.
+   */
+  private resendReplayAfterRotation(tracked: TrackedSession): void {
+    setTimeout(() => {
+      if (this.trackedSessions.get(tracked.sessionId) !== tracked) return;
+      void this.sendEncryptedReplay(tracked);
+    }, REKEY_REPLAY_DELAY_MS);
   }
 
   public sendUserSettings(worktreeDefaults: Partial<{ planning: boolean; interactivePlanning: boolean; implementation: boolean }>): void {

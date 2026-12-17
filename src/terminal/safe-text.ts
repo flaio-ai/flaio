@@ -11,14 +11,18 @@
 // terminal-stream-filter.ts.
 // ---------------------------------------------------------------------------
 
-export const ESCAPE_SEQUENCE =
-  /\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|\x1b\][\s\S]*?(?:\x07|\x1b\\|\x9c|$)|\x9d[\s\S]*?(?:\x07|\x9c|$)|\x1b[PX^_][\s\S]*?(?:\x1b\\|\x9c|$)|[\x90\x98\x9e\x9f][\s\S]*?(?:\x9c|$)|\x1b[ -/]*(?![[\]PX^_])[0-~]|\x1b$/g;
+import { textOnly } from "./escape-tokens.js";
+
 const CONTROL_EXCEPT_NEWLINE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
 const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
-/** `text` without escape sequences (CSI, OSC, DCS, APC, PM, SOS, two-byte ESC), control characters left as they are. */
+/**
+ * `text` without escape sequences (CSI, OSC, DCS, APC, PM, SOS, two-byte ESC),
+ * broken or unfinished ones and C1 controls, judged in one pass (see
+ * escape-tokens.ts); C0 controls other than ESC are left as they are.
+ */
 export function stripEscapeSequences(text: string): string {
-  return text.replace(ESCAPE_SEQUENCE, "");
+  return textOnly(text);
 }
 
 /** Multi-line display text: no escape sequences or control characters; line breaks kept. */

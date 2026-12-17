@@ -29,8 +29,13 @@ export type TeammateAnswerVerdict =
   | { ok: false; error: TeammateAnswerError };
 
 const CONTROL_CHARS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
-/** Invisible format characters (zero-width space, word joiner, BOM, bidi overrides, ...). */
-const FORMAT_CHARS = /\p{Cf}/gu;
+/**
+ * Invisible format characters (zero-width space, word joiner, BOM, bidi
+ * overrides, ...), except the zero-width joiner and non-joiner: emoji
+ * sequences and Persian or Indic text need them. At the start they are
+ * removed with the command prefix (LEADING_COMMAND_PREFIX).
+ */
+const FORMAT_CHARS = /(?![\u200c\u200d])\p{Cf}/gu;
 /**
  * `!` runs a shell command, `/` a slash command, `#` saves a memory, `&`
  * backgrounds a task. Whitespace and format characters in front of one are

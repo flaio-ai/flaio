@@ -582,7 +582,7 @@
   },
   "src/relay/relay-client.ts": {
     "functional/immutable-data": {
-      "count": 38
+      "count": 37
     },
     "functional/no-let": {
       "count": 15
