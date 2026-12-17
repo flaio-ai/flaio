@@ -96,7 +96,9 @@ describe("TUI rendering", () => {
         width={COLS}
         height={ROWS}
       />,
-      { ...options, stdout: stdout as unknown as NodeJS.WriteStream, patchConsole: false },
+      // interactive: Ink renders only the final frame when it detects CI (the CI env var), so
+      // force the live, frame-by-frame mode a user's terminal gets.
+      { ...options, stdout: stdout as unknown as NodeJS.WriteStream, patchConsole: false, interactive: true },
     );
     await tick();
     return { session, stdout };
