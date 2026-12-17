@@ -1,76 +1,54 @@
-import React, { useState, useCallback, useEffect, useSyncExternalStore } from "react";
+import React, { useState, useCallback, useEffect } from "react";
 import { Box, Text } from "ink";
 import { Shell } from "./ui/layout/shell.js";
 import { NewSessionDialog } from "./ui/components/new-session-dialog.js";
 import { SettingsPanel } from "./ui/components/settings-panel.js";
 import { HelpModal } from "./ui/components/help-modal.js";
+import { ActiveContextPanel } from "./ui/components/active-context-panel.js";
+import { useContextDetailOpen } from "./ui/hooks/use-session-context.js";
+import { useAppStore } from "./ui/hooks/use-app-store.js";
+import { useAppServices } from "./ui/hooks/use-app-services.js";
+import { paneLayout } from "./ui/pane-layout.js";
 import { AdoptAgentDialog } from "./ui/components/adopt-agent-dialog.js";
+import { TeamView } from "./ui/components/team-view.js";
 import { HandoffDialog } from "./handoff/handoff-dialog.js";
 import type { DetectedAgent } from "./agents/agent-detector.js";
 import { useTerminalSize } from "./ui/hooks/use-terminal-size.js";
 import { useKeybindings } from "./ui/hooks/use-keybindings.js";
 import { useRawInput } from "./ui/hooks/use-raw-input.js";
 import { usePortalConnected } from "./ui/hooks/use-portal-connected.js";
-import { appStore, getSessionInstance, startAgentDetector, stopAgentDetector } from "./store/app-store.js";
-import { settingsStore } from "./store/settings-store.js";
-import { startConnectors, stopConnectors } from "./store/connector-store.js";
-
-function useAppStore<T>(selector: (state: ReturnType<typeof appStore.getState>) => T): T {
-  return useSyncExternalStore(
-    appStore.subscribe,
-    () => selector(appStore.getState()),
-  );
-}
+import { appStore, getSessionInstance } from "./store/app-store.js";
 
 export function App(): React.ReactElement {
   const [showNewSession, setShowNewSession] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showAdoptDialog, setShowAdoptDialog] = useState(false);
+  const [showTeam, setShowTeam] = useState(false);
   const [handoffSourceId, setHandoffSourceId] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sessionStartError, setSessionStartError] = useState<string | null>(null);
   const { columns, rows: rawRows } = useTerminalSize();
   // Reserve 1 row: Ink appends a trailing newline after the last line,
   // which scrolls the alt-screen buffer and pushes the first row off-screen.
   const rows = rawRows - 1;
 
-  useEffect(() => {
-    settingsStore.getState().load();
-  }, []);
-
-  useEffect(() => {
-    startAgentDetector();
-    return () => stopAgentDetector();
-  }, []);
-
-  useEffect(() => {
-    startConnectors().catch((err) => {
-      setErrorMessage(`Connector initialization failed: ${err instanceof Error ? err.message : String(err)}`);
-    });
-    return () => { stopConnectors().catch(() => {}); };
-  }, []);
+  const errorMessage = useAppServices();
 
   const sessions = useAppStore((s) => s.sessions);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const sidebarVisible = useAppStore((s) => s.sidebarVisible);
   const detectedAgents = useAppStore((s) => s.detectedAgents);
+  const switchSession = useAppStore((s) => s.switchSession);
 
   const activeInstance = activeSessionId
     ? getSessionInstance(activeSessionId)
     : null;
 
   const portalConnected = usePortalConnected(activeSessionId);
+  const contextOpen = useContextDetailOpen() && activeSessionId !== null;
 
   const toggleHelp = useCallback(() => setShowHelp((v) => !v), []);
   const closeHandoff = useCallback(() => setHandoffSourceId(null), []);
-
-  // Auto-dismiss the connector error banner after 5 seconds
-  useEffect(() => {
-    if (!errorMessage) return;
-    const timer = setTimeout(() => setErrorMessage(null), 5000);
-    return () => clearTimeout(timer);
-  }, [errorMessage]);
 
   useKeybindings({
     onNewSession: useCallback(() => setShowNewSession(true), []),
@@ -82,24 +60,16 @@ export function App(): React.ReactElement {
     onToggleHelp: toggleHelp,
     onAdoptAgent: useCallback(() => setShowAdoptDialog(true), []),
     onHandoff: useCallback(() => setHandoffSourceId(appStore.getState().activeSessionId), []),
+    onToggleTeam: useCallback(() => setShowTeam((v) => !v), []),
+    plainKeysTaken: showTeam,
   });
 
-  // Compute actual pane dimensions for the PTY/xterm
-  const SIDEBAR_WIDTH = 24;
-  const useTopTabs = columns < 100;
-  const showSidebar = sidebarVisible && !useTopTabs;
-  const paneWidth = (showSidebar ? columns - SIDEBAR_WIDTH : columns) - 2;
-  // statusBar(1) + mainPaneHeader(3, bordered) + topTabs(conditional 3 for bordered tabs)
-  const chromeRows = 1 + 3 + (sidebarVisible && useTopTabs ? 3 : 0);
-  const paneRows = rows - chromeRows;
-
-  // Chrome before the pane: sidebar on the left; top tabs + pane header above
-  const paneLeft = showSidebar ? SIDEBAR_WIDTH : 0;
-  const paneTop = chromeRows - 1;
+  // Actual pane dimensions for the PTY/xterm, and the chrome before it
+  const { width: paneWidth, rows: paneRows, left: paneLeft, top: paneTop } = paneLayout(columns, rows, sidebarVisible);
 
   useRawInput(
     activeInstance,
-    !showNewSession && !showSettings && !showHelp && !showAdoptDialog && !handoffSourceId,
+    !showNewSession && !showSettings && !showHelp && !showAdoptDialog && !handoffSourceId && !showTeam && !contextOpen,
     paneWidth,
     paneRows,
     paneLeft,
@@ -150,11 +120,23 @@ export function App(): React.ReactElement {
     <Box flexDirection="column" width={columns} height={rows} overflow="hidden">
       {showHelp ? (
         <HelpModal onClose={() => setShowHelp(false)} />
+      ) : contextOpen && activeSessionId !== null ? (
+        <ActiveContextPanel sessionId={activeSessionId} columns={columns} rows={rows} />
       ) : showAdoptDialog ? (
         <AdoptAgentDialog
           agents={detectedAgents}
           onAdopt={handleAdoptAgent}
           onCancel={() => setShowAdoptDialog(false)}
+        />
+      ) : showTeam ? (
+        <TeamView
+          columns={columns}
+          rows={rows}
+          onClose={() => setShowTeam(false)}
+          onOpenLocal={(sessionId) => {
+            switchSession(sessionId);
+            setShowTeam(false);
+          }}
         />
       ) : handoffSourceId ? (
         <Box flexDirection="column" alignItems="center" justifyContent="center" width={columns} height={rows}>

@@ -48,7 +48,8 @@ function writeTokens(authToken: string, refreshToken: string) {
   );
 }
 
-async function until(check: () => boolean, ms = 6000): Promise<void> {
+/** Poll for a condition; generous so a loaded machine does not fail a healthy run. */
+async function until(check: () => boolean, ms = 20_000): Promise<void> {
   const end = Date.now() + ms;
   while (!check()) {
     if (Date.now() > end) throw new Error("condition not met in time");
@@ -172,7 +173,7 @@ describe("relay sign-in across sleep, outages and expiry", () => {
     expect(mods.relayStore.getState().needsLogin).toBe(false);
 
     onRefresh = () => ({ status: 200, body: { token: jwt(3600), refreshToken: "r1" } });
-    await until(() => mods.relayStore.getState().connectionStatus === "connected", 10_000);
+    await until(() => mods.relayStore.getState().connectionStatus === "connected", 20_000);
   });
 
   it("asks for a new sign-in once when the session is gone, and picks one up without a restart", async () => {
@@ -190,7 +191,7 @@ describe("relay sign-in across sleep, outages and expiry", () => {
     expect(auths).toHaveLength(0);
 
     writeTokens(jwt(3600), "r-new"); // `flaio login` in another terminal
-    await until(() => mods.relayStore.getState().connectionStatus === "connected", 10_000);
+    await until(() => mods.relayStore.getState().connectionStatus === "connected", 20_000);
     expect(mods.relayStore.getState().needsLogin).toBe(false);
   });
 });

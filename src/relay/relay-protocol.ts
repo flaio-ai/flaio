@@ -8,8 +8,10 @@ import type {
   TicketAgentSession,
   TicketEvent,
 } from "../contracts/agent-loop.js";
-import type { PlatformEvent, SessionSummary, TeamMemoryItem, TeamMemoryScope } from "../contracts/supervisor.js";
+import type { PlatformEvent, SessionSummary, TeamMemoryItem } from "../contracts/supervisor.js";
 import type { SessionLineage } from "../contracts/session-lineage.js";
+import type * as Live from "./relay-protocol-live.js";
+export type * from "./relay-protocol-live.js";
 
 // ---------------------------------------------------------------------------
 // WebSocket protocol message types for CLI ↔ Relay ↔ Browser communication
@@ -21,7 +23,7 @@ import type { SessionLineage } from "../contracts/session-lineage.js";
 
 export type ShareMode = "read-only" | "read-write";
 
-export interface RelaySessionInfo {
+export interface RelaySessionInfo extends SessionLineage, Live.RelaySessionLiveFields {
   sessionId: string;
   driverName: string;
   displayName: string;
@@ -63,7 +65,7 @@ export interface CliAuthMsg {
 }
 
 /** Lineage fields (kind, parentSessionId, jobId, ticketId, driver, agentLabel, runnerId) are optional; older relays ignore them. */
-export interface CliRegisterSessionMsg extends SessionLineage {
+export interface CliRegisterSessionMsg extends SessionLineage, Live.CliRegisterSessionLiveFields {
   type: "cli_register_session";
   sessionId: string;
   driverName: string;
@@ -370,25 +372,6 @@ export interface CliMemorySearchMsg {
   limit?: number;
 }
 
-/**
- * Propose a team memory entry (propose_memory tool). The relay stores it as a
- * TeamMemoryEntry with status "pending"; a human approves it on the platform.
- * Answered by relay_memory_propose_result with the same requestId.
- */
-export interface CliMemoryProposeMsg {
-  type: "cli_memory_propose";
-  requestId: string;
-  /** Flaio session the proposal comes from (TeamMemoryEntry.sourceSessionId). */
-  sessionId: string | null;
-  /** "owner/name" of the session's repository, when the CLI knows it. */
-  repoFullName: string | null;
-  /** Agent-written: the platform shows it as a proposal, never as approved text. */
-  title: string;
-  /** Agent-written, see title. */
-  body: string;
-  scope: TeamMemoryScope;
-}
-
 export type CliToRelayMsg =
   | CliAuthMsg
   | CliRegisterSessionMsg
@@ -419,7 +402,8 @@ export type CliToRelayMsg =
   | CliJobUsageMsg
   | CliSessionSummaryMsg
   | CliMemorySearchMsg
-  | CliMemoryProposeMsg;
+  | Live.CliMemoryProposeMsg
+  | Live.CliToRelayLiveMsg;
 
 // ---------------------------------------------------------------------------
 // Browser → Relay messages
@@ -501,7 +485,8 @@ export type BrowserToRelayMsg =
   | WebPongMsg
   | WebViewerPublicKeyMsg
   | WebEncryptedInputMsg
-  | WebBrowseDirMsg;
+  | WebBrowseDirMsg
+  | Live.BrowserToRelayLiveMsg;
 
 // ---------------------------------------------------------------------------
 // Relay → CLI messages
@@ -531,7 +516,7 @@ export interface RelayResizeMsg {
   rows: number;
 }
 
-export interface RelayViewerJoinedMsg {
+export interface RelayViewerJoinedMsg extends Live.ReadonlyViewerFlag {
   type: "relay_viewer_joined";
   sessionId: string;
   viewerId: string;
@@ -553,7 +538,7 @@ export interface RelayPingMsg {
   type: "relay_ping";
 }
 
-export interface RelayViewerPublicKeyMsg {
+export interface RelayViewerPublicKeyMsg extends Live.ReadonlyViewerFlag {
   type: "relay_viewer_public_key";
   sessionId: string;
   viewerId: string;
@@ -650,7 +635,7 @@ export interface RelayRequestGitInfoMsg {
   cwd: string;
 }
 
-export interface RelayRepoDetectedMsg {
+export interface RelayRepoDetectedMsg extends Live.SessionSummariesFlag {
   type: "relay_repo_detected";
   sessionId: string;
   orgId: string;
@@ -757,16 +742,8 @@ export interface RelayMemorySearchResultMsg {
   error: string | null;
 }
 
-/** Reply to cli_memory_propose. */
-export interface RelayMemoryProposeResultMsg {
-  type: "relay_memory_propose_result";
-  requestId: string;
-  /** Id of the pending TeamMemoryEntry; null on error. */
-  proposalId: string | null;
-  error: string | null;
-}
-
 export type RelayToCliMsg =
+  | Live.RelayToCliLiveMsg
   | RelayAuthOkMsg
   | RelayAuthFailMsg
   | RelayInputMsg
@@ -794,13 +771,13 @@ export type RelayToCliMsg =
   | RelayPlatformEventMsg
   | RelayTeamMemoryMsg
   | RelayMemorySearchResultMsg
-  | RelayMemoryProposeResultMsg;
+  | Live.RelayMemoryProposeResultMsg;
 
 // ---------------------------------------------------------------------------
 // Relay → Browser messages
 // ---------------------------------------------------------------------------
 
-export interface RelayWebAuthOkMsg {
+export interface RelayWebAuthOkMsg extends Live.WebAuthOkFields {
   type: "relay_web_auth_ok";
 }
 
@@ -908,7 +885,8 @@ export type RelayToBrowserMsg =
   | RelaySessionPublicKeyMsg
   | RelayWrappedKeyMsg
   | RelayEncryptedPtyDataMsg
-  | RelayBrowseDirResultMsg;
+  | RelayBrowseDirResultMsg
+  | Live.RelayToBrowserLiveMsg;
 
 // ---------------------------------------------------------------------------
 // Constants

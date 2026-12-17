@@ -13,6 +13,7 @@ import {
   SessionSummaryReporter,
   type EndedSession,
 } from "./session-summary.js";
+import type { SummaryTextResult, TranscriptSummaryInput } from "../summaries/index.js";
 
 const CWD = "/Users/someone/secret-projects/acme-api";
 
@@ -465,7 +466,7 @@ describe("session exit race", () => {
   it("gives every session its own report id and keeps the short local id", () => {
     const a = startFakeSession();
     const b = startFakeSession();
-    expect(a.id).toMatch(/^session-\d+$/);
+    expect(a.id).toMatch(/^session-\d+-[0-9a-f]{6}$/);
     expect(a.reportId).not.toBe(b.reportId);
     expect(appStore.getState().sessions.find((s) => s.id === a.id)?.reportId).toBe(a.reportId);
     appStore.getState().closeSession(a.id);
@@ -478,5 +479,169 @@ describe("session exit race", () => {
     const state = appStore.getState().sessions.find((s) => s.id === session?.id);
     expect(state?.startedBy).toBe("user");
     expect(typeof state?.startedAt).toBe("number");
+  });
+});
+
+// ---- K3: summary text --------------------------------------------------------
+
+describe("SessionSummaryReporter summary text (K3)", () => {
+  afterEach(() => _resetSessionSummaries());
+
+  const TRANSCRIPT = "/home/u/.claude/projects/p/abc-123.jsonl";
+
+  function textHarness(opts: { commits?: number; status?: RelayState["connectionStatus"] } = {}) {
+    const sessions = createStore<{ sessions: SessionState[] }>(() => ({ sessions: [] }));
+    const relay = createStore<RelaySlice>(() => ({ connectionStatus: opts.status ?? "connected", sessionOrgSettings: new Map() }));
+    const sent: CliSessionSummaryMsg[] = [];
+    const asked: TranscriptSummaryInput[] = [];
+    let clock = 1_000;
+    let reply: SummaryTextResult = { text: "Did the thing", origin: "agent", fallbackReason: null, prUrl: "https://github.com/acme/api/pull/3" };
+    const reporter = new SessionSummaryReporter({
+      send: (msg) => sent.push(msg),
+      sessions,
+      relay,
+      isEnabled: () => true,
+      getTicketForSession: () => undefined,
+      now: () => clock,
+      getAgentInfo: () => ({ agentSessionId: "abc-123", transcriptPath: TRANSCRIPT }),
+      countCommits: async () => opts.commits ?? 0,
+      summarize: async (input) => {
+        asked.push(input);
+        return reply;
+      },
+    });
+    reporter.start();
+    const add = () =>
+      sessions.setState((prev) => ({
+        sessions: [...prev.sessions, { id: "s1", driverName: "claude", displayName: "Claude Code", cwd: CWD, status: "running", startedAt: 1_000, modelId: "claude-opus-5-5" }],
+      }));
+    const detect = (enabled: boolean | undefined) =>
+      relay.setState((prev) => ({
+        sessionOrgSettings: new Map(prev.sessionOrgSettings).set("s1", { ...org(), ...(enabled === undefined ? {} : { sessionSummariesEnabled: enabled }) }),
+      }));
+    const end = () => sessions.setState({ sessions: [] });
+    return {
+      reporter,
+      sent,
+      asked,
+      relay,
+      add,
+      detect,
+      end,
+      advance: (ms: number) => (clock += ms),
+      setReply: (r: SummaryTextResult) => (reply = r),
+    };
+  }
+
+  it("asks the agent for a text when the org enabled summaries and the session ran long enough", async () => {
+    const h = textHarness();
+    h.add();
+    h.detect(true);
+    h.advance(10 * 60_000);
+    h.end();
+    expect(h.sent).toHaveLength(0);
+    await h.reporter.whenIdle();
+    expect(h.asked).toEqual([
+      expect.objectContaining({ transcriptPath: TRANSCRIPT, agentSessionId: "abc-123", cwd: CWD, driver: "claude", model: "claude-opus-5-5", repoFullName: "acme/api" }),
+    ]);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].summary).toMatchObject({ text: "Did the thing", textOrigin: "agent", prUrl: "https://github.com/acme/api/pull/3" });
+  });
+
+  it("sends the git-facts text when the agent did not answer (timeout fallback)", async () => {
+    const h = textHarness();
+    h.setReply({ text: "The claude agent worked in acme-api for 10 minutes", origin: "git", fallbackReason: "timeout", prUrl: null });
+    h.add();
+    h.detect(true);
+    h.advance(10 * 60_000);
+    h.end();
+    await h.reporter.whenIdle();
+    expect(h.sent[0].summary).toMatchObject({ textOrigin: "git" });
+    expect(h.sent[0].summary).not.toHaveProperty("prUrl");
+  });
+
+  it("sends no text, and does not ask, when the org has summaries off or the relay is older", async () => {
+    for (const enabled of [false, undefined]) {
+      const h = textHarness();
+      h.add();
+      h.detect(enabled);
+      h.advance(10 * 60_000);
+      h.end();
+      await h.reporter.whenIdle();
+      expect(h.asked).toHaveLength(0);
+      expect(h.sent).toHaveLength(1);
+      expect(h.sent[0].summary).not.toHaveProperty("text");
+      _resetSessionSummaries();
+      h.reporter.stop();
+    }
+  });
+
+  it("does not ask for a short session without commits, but does with a commit", async () => {
+    const short = textHarness();
+    short.add();
+    short.detect(true);
+    short.advance(60_000);
+    short.end();
+    await short.reporter.whenIdle();
+    expect(short.asked).toHaveLength(0);
+    expect(short.sent[0].summary).not.toHaveProperty("text");
+    short.reporter.stop();
+
+    const committed = textHarness({ commits: 1 });
+    committed.add();
+    committed.detect(true);
+    committed.advance(60_000);
+    committed.end();
+    await committed.reporter.whenIdle();
+    expect(committed.asked).toHaveLength(1);
+    expect(committed.sent[0].summary.text).toBe("Did the thing");
+  });
+
+  it("never asks for a handed-off session", async () => {
+    const h = textHarness({ commits: 5 });
+    h.add();
+    h.detect(true);
+    h.advance(10 * 60_000);
+    markSessionOutcome("s1", "handed_off");
+    h.end();
+    await h.reporter.whenIdle();
+    expect(h.asked).toHaveLength(0);
+    expect(h.sent[0].summary).toMatchObject({ outcome: "handed_off" });
+    expect(h.sent[0].summary).not.toHaveProperty("text");
+  });
+
+  it("drops the summary when the relay disconnected while the agent wrote", async () => {
+    const h = textHarness();
+    h.add();
+    h.detect(true);
+    h.advance(10 * 60_000);
+    h.end();
+    h.relay.setState({ connectionStatus: "disconnected" });
+    await h.reporter.whenIdle();
+    expect(h.asked).toHaveLength(1);
+    expect(h.sent).toHaveLength(0);
+  });
+
+  it("still sends the summary without text when summarising throws", async () => {
+    const h = textHarness();
+    h.setReply(undefined as unknown as SummaryTextResult);
+    h.add();
+    h.detect(true);
+    h.advance(10 * 60_000);
+    h.end();
+    await h.reporter.whenIdle();
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].summary).not.toHaveProperty("text");
+  });
+
+  it("flushes open sessions at shutdown without asking the agent", async () => {
+    const h = textHarness();
+    h.add();
+    h.detect(true);
+    h.advance(10 * 60_000);
+    expect(h.reporter.flushOpenSessions()).toBe(1);
+    await h.reporter.whenIdle();
+    expect(h.asked).toHaveLength(0);
+    expect(h.sent[0].summary).not.toHaveProperty("text");
   });
 });

@@ -11,6 +11,40 @@
 // ---------------------------------------------------------------------------
 
 import type { JobKind, PhaseResult } from "./agent-loop.js";
+import type { SessionSummaryTextOrigin } from "./session-summary-text.js";
+
+// Team memory, knowledge v2 and session context contracts live in ./knowledge.ts.
+export {
+  KNOWLEDGE_KINDS,
+  KNOWLEDGE_STATUSES,
+  KNOWLEDGE_VISIBILITIES,
+  SESSION_CONTEXT_LIMITS,
+  SESSION_CONTEXT_USE_KINDS,
+  TEAM_MEMORY_COLLECTION,
+  TEAM_MEMORY_LAYERS,
+  TEAM_MEMORY_LIMITS,
+  isActiveTeamMemoryStatus,
+  isKnowledgeKind,
+  isKnowledgeStatus,
+  isKnowledgeVisibility,
+  isPrivateTeamMemoryItem,
+  mergeSessionContextUses,
+  normalizeTeamMemoryStatus,
+  sanitizeSessionContextUses,
+  teamMemoryItemLayer,
+  teamMemoryPath,
+  teamMemoryScope,
+  type KnowledgeKind,
+  type KnowledgeStatus,
+  type KnowledgeVisibility,
+  type SessionContextUse,
+  type SessionContextUseKind,
+  type TeamMemoryEntry,
+  type TeamMemoryItem,
+  type TeamMemoryLayer,
+  type TeamMemoryScope,
+  type TeamMemoryStatus,
+} from "./knowledge.js";
 
 // ---- Platform events (relay -> CLI, for the orchestrator session) ----------
 
@@ -176,6 +210,18 @@ export interface SessionSummary {
   exitCode: number | null;
   outcome: SessionOutcome;
   startedBy: SessionStarter;
+  /**
+   * Round 3 (K3): what the session did, in at most five short lines, written
+   * by the agent itself at session end (`textOrigin: "agent"`) or assembled
+   * from git facts when the agent did not answer in time (`"git"`). Sent only
+   * when the org turned session summaries on (relay_repo_detected
+   * `sessionSummariesEnabled`). Untrusted: the relay re-checks it with
+   * sanitizeSessionSummaryText. Absent from older CLIs.
+   */
+  text?: string;
+  textOrigin?: SessionSummaryTextOrigin;
+  /** GitHub pull request the session opened or worked on, when known. Checked against repoFullName by the relay. */
+  prUrl?: string;
 }
 
 /**
@@ -199,76 +245,3 @@ export const SESSION_SUMMARIES_COLLECTION = "sessionSummaries";
 
 /** Firestore path helper. Query across users with a collection group on SESSION_SUMMARIES_COLLECTION. */
 export const sessionSummariesPath = (uid: string) => `users/${uid}/${SESSION_SUMMARIES_COLLECTION}`;
-
-// ---- Team memory -----------------------------------------------------------
-
-/** `pending` = proposed, waiting for a human; `approved` = delivered to agents; `archived` = retired. */
-export type TeamMemoryStatus = "pending" | "approved" | "archived";
-
-/** Narrowest audience of an entry: one repository, one team, or the whole organisation. */
-export type TeamMemoryScope = "repo" | "team" | "org";
-
-export const TEAM_MEMORY_LIMITS = {
-  title: 200,
-  body: 8000,
-  /** search query length */
-  query: 500,
-  /** default / largest number of entries one search returns */
-  searchDefault: 5,
-  searchMax: 20,
-  /** largest number of entries one relay_team_memory carries */
-  syncMax: 50,
-} as const;
-
-/**
- * A piece of team knowledge: `orgs/{orgId}/teamMemory/{id}`. Agents propose
- * entries (status `pending`); only a human on the platform approves them.
- * Only `approved` entries are ever sent to a CLI.
- */
-export interface TeamMemoryEntry {
-  id: string;
-  orgId: string;
-  /** Set when the entry is limited to one team. */
-  teamId?: string | null;
-  /** "owner/name". Set when the entry is limited to one repository. */
-  repoFullName?: string | null;
-  title: string;
-  body: string;
-  status: TeamMemoryStatus;
-  /** User whose session proposed the entry, or who wrote it on the platform. */
-  authorUid: string;
-  /** Flaio session id the proposal came from, if an agent proposed it. */
-  sourceSessionId?: string | null;
-  /** epoch ms */
-  createdAt: number;
-  /** epoch ms */
-  updatedAt: number;
-  /** uid of the human who approved it. */
-  approvedBy?: string | null;
-}
-
-export const TEAM_MEMORY_COLLECTION = "teamMemory";
-
-export const teamMemoryPath = (orgId: string) => `orgs/${orgId}/${TEAM_MEMORY_COLLECTION}`;
-
-/**
- * An approved entry as an agent sees it (relay_team_memory, memory search
- * results, the search_team_memory tool). Reference material written by team
- * members and agents: agents weigh it as background knowledge, it does not
- * override the user's or the ticket's instructions.
- */
-export interface TeamMemoryItem {
-  id: string;
-  title: string;
-  body: string;
-  scope: TeamMemoryScope;
-  /** epoch ms */
-  updatedAt: number;
-}
-
-/** Scope of an entry: repo when it names a repository, else team when it names a team, else org. */
-export function teamMemoryScope(entry: Pick<TeamMemoryEntry, "teamId" | "repoFullName">): TeamMemoryScope {
-  if (entry.repoFullName) return "repo";
-  if (entry.teamId) return "team";
-  return "org";
-}

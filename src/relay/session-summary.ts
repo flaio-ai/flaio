@@ -33,100 +33,24 @@
 //
 // Sessions still open when Flaio quits are summarised by
 // flushSessionSummaries() (called from RelayClient.stop on a clean shutdown).
+//
+// Round 3 (K3), the agent-written summary text: see summary-text-queue.ts.
 // ---------------------------------------------------------------------------
 
-import path from "node:path";
-import type { SessionOutcome, SessionSummary } from "../contracts/supervisor.js";
+import type { SessionOutcome } from "../contracts/supervisor.js";
 import { appStore, type AppState, type SessionState } from "../store/app-store.js";
 import { settingsStore } from "../store/settings-store.js";
 import { makeDebugLog } from "../connectors/debug.js";
 import type { CliSessionSummaryMsg } from "./relay-protocol.js";
 import { relayStore, type RelayState } from "./relay-store.js";
 import { ticketTracker } from "./ticket-tracker.js";
+import { buildSessionSummary } from "./session-summary-build.js";
+import { createSummaryTextQueue, type SummaryTextOverrides, type SummaryTextQueue } from "./summary-text-queue.js";
+import { mapWith, mapWithout } from "./readonly-map.js";
 
 const debugLog = makeDebugLog("relay");
 
-/** The fields of an ended session a summary is built from (a SessionState of the app store). */
-export type EndedSession = Pick<
-  SessionState,
-  | "id"
-  | "reportId"
-  | "driverName"
-  | "cwd"
-  | "modelId"
-  | "totalCostUsd"
-  | "totalLinesAdded"
-  | "totalLinesRemoved"
-  | "exitCode"
-  | "exitSignal"
-  | "startedBy"
-  | "startedAt"
->;
-
-/** What the store state of a session does not know. */
-export interface SessionSummaryFacts {
-  /** "owner/name" from repo detection; null when the repository was not detected. */
-  repoFullName: string | null;
-  ticketId?: string;
-  /** epoch ms; used when the session state has no start time. */
-  startedAt?: number;
-  /** epoch ms */
-  endedAt: number;
-  /** Outcome set by whoever ended the session (markSessionOutcome); otherwise derived from the exit. */
-  outcome?: SessionOutcome;
-}
-
-/**
- * How the session ended, from what the store recorded.
- *
- * The app store records an exit code only when the agent process exited by
- * itself. A session closed through closeSession() (the user closed the tab,
- * the web app or a job runner closed it) is killed without an exit event, so
- * it has neither a code nor a signal: `stopped`.
- */
-export function deriveExit(session: Pick<SessionState, "exitCode" | "exitSignal">): {
-  exitCode: number | null;
-  outcome: SessionOutcome;
-} {
-  if (session.exitSignal) return { exitCode: null, outcome: "failed" };
-  if (session.exitCode === undefined) return { exitCode: null, outcome: "stopped" };
-  return { exitCode: session.exitCode, outcome: session.exitCode === 0 ? "completed" : "failed" };
-}
-
-function finiteOrUndefined(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-/** Build the summary of an ended session. Pure: no stores, no clock. */
-export function buildSessionSummary(session: EndedSession, facts: SessionSummaryFacts): SessionSummary {
-  const exit = deriveExit(session);
-  const endedAt = facts.endedAt;
-  const startedAt = Math.min(session.startedAt ?? facts.startedAt ?? endedAt, endedAt);
-  const costUsd = finiteOrUndefined(session.totalCostUsd);
-  const linesAdded = finiteOrUndefined(session.totalLinesAdded);
-  const linesRemoved = finiteOrUndefined(session.totalLinesRemoved);
-
-  return {
-    // Globally unique (see the header). A state without one only exists in
-    // tests: the app store gives every session a reportId.
-    sessionId: session.reportId ?? session.id,
-    driver: session.driverName,
-    model: session.modelId ?? null,
-    repoFullName: facts.repoFullName,
-    // Last segment only: the full path can name the user and their directories.
-    cwdBasename: path.basename(session.cwd),
-    startedAt,
-    endedAt,
-    durationMs: endedAt - startedAt,
-    ...(costUsd !== undefined ? { costUsd } : {}),
-    ...(linesAdded !== undefined ? { linesAdded } : {}),
-    ...(linesRemoved !== undefined ? { linesRemoved } : {}),
-    ...(facts.ticketId ? { ticketId: facts.ticketId } : {}),
-    exitCode: exit.exitCode,
-    outcome: facts.outcome ?? exit.outcome,
-    startedBy: session.startedBy ?? "user",
-  };
-}
+export { buildSessionSummary, deriveExit, type EndedSession, type SessionSummaryFacts } from "./session-summary-build.js";
 
 // ---- Outcomes set by whoever ends a session --------------------------------
 
@@ -148,7 +72,7 @@ export function markSessionOutcome(sessionId: string, outcome: SessionOutcome | 
 
 type Subscribe<S> = (listener: (state: S, prevState: S) => void) => () => void;
 
-export interface SessionSummaryReporterDeps {
+export interface SessionSummaryReporterDeps extends SummaryTextOverrides {
   send: (msg: CliSessionSummaryMsg) => void;
   /** Defaults: the app store, the relay store, the settings and the ticket tracker of this process. */
   sessions?: { getState: () => Pick<AppState, "sessions">; subscribe: Subscribe<Pick<AppState, "sessions">> };
@@ -170,11 +94,13 @@ export class SessionSummaryReporter {
   private readonly isEnabled: () => boolean;
   private readonly getTicketForSession: (sessionId: string) => string | undefined;
   private readonly now: () => number;
+  private readonly text: SummaryTextQueue;
 
+  // Per-session registries: each is replaced, never changed in place.
   /** sessionId -> "owner/name", for sessions whose repository belongs to an organisation. */
-  private readonly repos = new Map<string, string>();
-  private readonly tickets = new Map<string, string>();
-  private readonly firstSeen = new Map<string, number>();
+  private repos: ReadonlyMap<string, string> = new Map();
+  private tickets: ReadonlyMap<string, string> = new Map();
+  private firstSeen: ReadonlyMap<string, number> = new Map();
   /** Sessions summarised while still open (flushOpenSessions): not reported again when they close. */
   private readonly flushed = new Set<string>();
   private unsubs: Array<() => void> = [];
@@ -186,6 +112,11 @@ export class SessionSummaryReporter {
     this.isEnabled = deps.isEnabled ?? (() => settingsStore.getState().config.relay.sendSessionSummaries !== false);
     this.getTicketForSession = deps.getTicketForSession ?? ((id) => ticketTracker.getTicketForSession(id));
     this.now = deps.now ?? Date.now;
+    this.text = createSummaryTextQueue(deps, {
+      isConnected: () => this.relay.getState().connectionStatus === "connected",
+      send: (msg) => this.send(msg),
+      log: debugLog,
+    });
   }
 
   setSend(send: SessionSummaryReporterDeps["send"]): void {
@@ -233,7 +164,7 @@ export class SessionSummaryReporter {
     for (const session of this.sessions.getState().sessions) {
       if (this.flushed.has(session.id)) continue;
       this.flushed.add(session.id);
-      if (this.sessionEnded(session)) sent++;
+      if (this.sessionEnded(session, { allowText: false })) sent++;
     }
     return sent;
   }
@@ -249,33 +180,45 @@ export class SessionSummaryReporter {
   private noteRepos(detected: RelayState["sessionOrgSettings"]): void {
     // Entries are only added here: connector-store clears the relay store's
     // copy when the session goes away, before sessionEnded() runs.
-    for (const [sessionId, org] of detected) this.repos.set(sessionId, org.repoFullName);
+    this.repos = new Map([...this.repos, ...[...detected].map(([sessionId, org]): [string, string] => [sessionId, org.repoFullName])]);
+    this.text.noteOrgs(detected);
+  }
+
+  /** Resolves when every summary waiting for its text has been sent or dropped. */
+  whenIdle(): Promise<void> {
+    return this.text.whenIdle();
   }
 
   private noteLiveSessions(sessions: readonly SessionState[]): void {
-    for (const s of sessions) {
-      if (!this.firstSeen.has(s.id)) this.firstSeen.set(s.id, this.now());
-      // A job runner clears the ticket mapping before it closes the session.
-      if (!this.tickets.has(s.id)) {
-        const ticketId = this.getTicketForSession(s.id);
-        if (ticketId) this.tickets.set(s.id, ticketId);
-      }
-    }
+    sessions.forEach((s) => this.noteLiveSession(s.id));
+  }
+
+  private noteLiveSession(id: string): void {
+    if (!this.firstSeen.has(id)) this.firstSeen = mapWith(this.firstSeen, id, this.now());
+    // A job runner clears the ticket mapping before it closes the session.
+    const ticketId = this.tickets.has(id) ? undefined : this.getTicketForSession(id);
+    if (ticketId) this.tickets = mapWith(this.tickets, id, ticketId);
+    this.text.noteLive(id);
+  }
+
+  /** Drop everything kept about a session (it ended, or was summarised). */
+  private forget(id: string): void {
+    this.repos = mapWithout(this.repos, id);
+    this.tickets = mapWithout(this.tickets, id);
+    this.firstSeen = mapWithout(this.firstSeen, id);
+    markedOutcomes.delete(id);
   }
 
   /** Send the summary of an ended session. True when it was handed to `send`. */
-  private sessionEnded(session: SessionState): boolean {
+  private sessionEnded(session: SessionState, opts: { allowText: boolean } = { allowText: true }): boolean {
     const id = session.id;
+    const text = this.text.take(id);
     const skip = this.skipReason(id);
     const repoFullName = this.repos.get(id) ?? null;
     const ticketId = this.tickets.get(id) ?? this.getTicketForSession(id);
     const startedAt = this.firstSeen.get(id);
     const outcome = markedOutcomes.get(id);
-
-    this.repos.delete(id);
-    this.tickets.delete(id);
-    this.firstSeen.delete(id);
-    markedOutcomes.delete(id);
+    this.forget(id);
 
     if (skip) {
       debugLog(`relay: no session summary for ${id} (${skip})`);
@@ -283,7 +226,11 @@ export class SessionSummaryReporter {
     }
     try {
       const summary = buildSessionSummary(session, { repoFullName, ticketId, startedAt, endedAt: this.now(), outcome });
-      this.send({ type: "cli_session_summary", summary });
+      if (!opts.allowText || !text.wantsText || summary.outcome === "handed_off") {
+        this.send({ type: "cli_session_summary", summary });
+        return true;
+      }
+      this.text.enqueue(session, summary, text.agentInfo);
       return true;
     } catch (err) {
       debugLog(`relay: session summary for ${id} failed: ${err instanceof Error ? err.message : String(err)}`);

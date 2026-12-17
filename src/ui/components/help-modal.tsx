@@ -17,6 +17,8 @@ const KEYBINDINGS: Array<[string, string]> = [
   ["Alt+A", "Adopt standalone agent"],
   ["Alt+H", "Hand off session to another agent"],
   ["Alt+L", "Orchestrator activity"],
+  ["Alt+T", "Team: needs you, live sessions"],
+  ["Alt+K", "Team notes loaded / used"],
   ["PageUp / Shift+Up", "Scroll up"],
   ["PageDown / Shift+Down", "Scroll down"],
   ["Mouse Wheel", "Scroll up/down"],

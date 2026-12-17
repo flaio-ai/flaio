@@ -1,0 +1,41 @@
+#!/bin/sh
+# relay-hook.sh <Event> (Flaio). Never blocks or fails Claude: always exits 0.
+hook="$1"
+[ -z "$hook" ] && exit 0
+[ "$FLAIO_SUMMARY_RUN" = "1" ] && exit 0
+# Support both new and legacy env var names
+dir="${FLAIO_SIDEBAND_DIR:-$CODE_RELAY_SIDEBAND_DIR}"
+if [ -n "$dir" ] && [ -d "$dir" ]; then
+  owner=""
+  [ -f "$dir/owner.pid" ] && owner=$(cat "$dir/owner.pid" 2>/dev/null)
+  if [ -z "$owner" ] && [ "$hook" = "SessionStart" ] && [ -n "$CLAUDE_PID" ]; then
+    printf '%s\n' "$CLAUDE_PID" > "$dir/owner.pid"
+    owner="$CLAUDE_PID"
+  fi
+  if [ -z "$owner" ] || [ "$owner" = "$CLAUDE_PID" ]; then
+    input=$(cat)
+    [ -z "$input" ] && exit 0
+    # Inject the hook event name at the start of the JSON object.
+    # Uses printf instead of sed to avoid shell injection via $hook.
+    printf '{"hook":"%s",%s\n' "$hook" "${input#\{}" >> "$dir/events.jsonl"
+    exit 0
+  fi
+fi
+# Not this Flaio tab's own agent: hand the event to the observer daemon, if one is listening.
+sock="${FLAIO_DAEMON_SOCKET:-$HOME/.config/flaio/run/daemon.sock}"
+[ -S "$sock" ] || exit 0
+input=$(cat | tr -d '\r\n')
+[ -z "$input" ] && exit 0
+pid=$(printf '%s' "$CLAUDE_PID" | tr -cd '0-9')
+[ -z "$pid" ] && pid=0
+hk=$(printf '%s' "$hook" | tr -cd 'A-Za-z0-9_')
+entry=$(printf '%s' "$CLAUDE_CODE_ENTRYPOINT" | tr -cd 'A-Za-z0-9._-')
+parent=$(printf '%s' "$FLAIO_SESSION_ID" | tr -cd 'A-Za-z0-9._-')
+line=$(printf '{"v":1,"type":"event","hook":"%s","claudePid":%s,"entrypoint":"%s","flaioParentSessionId":"%s","payload":%s}' "$hk" "$pid" "$entry" "$parent" "$input")
+if command -v nc >/dev/null 2>&1; then
+  printf '%s\n' "$line" | nc -U -w 1 "$sock" >/dev/null 2>&1
+else
+  rpc="$(dirname "$0")/relay-hook-rpc.mjs"
+  [ -f "$rpc" ] && printf '%s\n' "$line" | node "$rpc" forward >/dev/null 2>&1
+fi
+exit 0

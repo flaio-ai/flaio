@@ -1,0 +1,1010 @@
+{
+  "src/account/workspace-commands.ts": {
+    "functional/no-let": {
+      "count": 2
+    }
+  },
+  "src/account/workspace-selection.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/agents/agent-detector.ts": {
+    "functional/immutable-data": {
+      "count": 4
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 4
+    }
+  },
+  "src/agents/agent-registry.ts": {
+    "functional/immutable-data": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/agents/agent-session.ts": {
+    "functional/immutable-data": {
+      "count": 2
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/agents/drivers/claude-driver.ts": {
+    "functional/immutable-data": {
+      "count": 21
+    },
+    "functional/no-let": {
+      "count": 1
+    }
+  },
+  "src/agents/drivers/codex-driver.ts": {
+    "functional/immutable-data": {
+      "count": 2
+    }
+  },
+  "src/agents/drivers/copilot-driver.ts": {
+    "functional/immutable-data": {
+      "count": 4
+    }
+  },
+  "src/agents/drivers/gemini-driver.ts": {
+    "functional/immutable-data": {
+      "count": 9
+    }
+  },
+  "src/agents/drivers/opencode-driver.ts": {
+    "functional/immutable-data": {
+      "count": 21
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 3
+    }
+  },
+  "src/agents/session-metadata.ts": {
+    "functional/immutable-data": {
+      "count": 3
+    }
+  },
+  "src/agents/sideband/hook-scripts.ts": {
+    "functional/immutable-data": {
+      "count": 9
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 6
+    }
+  },
+  "src/agents/sideband/sideband-receiver.ts": {
+    "functional/immutable-data": {
+      "count": 15
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/analytics/crash-recovery.ts": {
+    "functional/no-let": {
+      "count": 2
+    }
+  },
+  "src/analytics/posthog.ts": {
+    "functional/no-let": {
+      "count": 3
+    }
+  },
+  "src/analytics/resource-monitor.ts": {
+    "functional/immutable-data": {
+      "count": 2
+    },
+    "functional/no-let": {
+      "count": 9
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/analytics/sentry.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "no-param-reassign": {
+      "count": 1
+    }
+  },
+  "src/api/ticket-client.ts": {
+    "functional/no-let": {
+      "count": 2
+    }
+  },
+  "src/api/workspace-client.ts": {
+    "functional/no-let": {
+      "count": 2
+    }
+  },
+  "src/app.tsx": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "src/cli-utils.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/cli.tsx": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/connectors/adapters/slack-adapter.ts": {
+    "functional/immutable-data": {
+      "count": 24
+    },
+    "functional/no-let": {
+      "count": 3
+    },
+    "functional/no-loop-statements": {
+      "count": 5
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/connectors/connector-manager.ts": {
+    "functional/immutable-data": {
+      "count": 4
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/connectors/debug.ts": {
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/connectors/sender-allowlist.ts": {
+    "functional/immutable-data": {
+      "count": 5
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/handoff/brief.ts": {
+    "functional/immutable-data": {
+      "count": 8
+    }
+  },
+  "src/handoff/handoff-dialog.tsx": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/handoff/handoff.ts": {
+    "functional/immutable-data": {
+      "count": 12
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/handoff/note-builder.ts": {
+    "functional/immutable-data": {
+      "count": 8
+    },
+    "functional/no-let": {
+      "count": 6
+    },
+    "functional/no-loop-statements": {
+      "count": 5
+    }
+  },
+  "src/handoff/note-format.ts": {
+    "functional/immutable-data": {
+      "count": 3
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/handoff/runtime.ts": {
+    "functional/no-let": {
+      "count": 1
+    }
+  },
+  "src/hooks/hook-server.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "functional/no-let": {
+      "count": 3
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/hooks/hook.ts": {
+    "functional/no-let": {
+      "count": 2
+    }
+  },
+  "src/hooks/install.ts": {
+    "functional/immutable-data": {
+      "count": 6
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 3
+    },
+    "no-param-reassign": {
+      "count": 3
+    }
+  },
+  "src/hooks/notification-hook.ts": {
+    "functional/no-let": {
+      "count": 2
+    }
+  },
+  "src/hooks/post-tool-hook.ts": {
+    "functional/no-let": {
+      "count": 2
+    }
+  },
+  "src/hooks/stop-hook.ts": {
+    "functional/no-let": {
+      "count": 3
+    }
+  },
+  "src/main.tsx": {
+    "functional/immutable-data": {
+      "count": 12
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 4
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "no-restricted-imports": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 40
+    }
+  },
+  "src/mcp/server.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/mcp/session-registry.ts": {
+    "functional/immutable-data": {
+      "count": 9
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/mcp/spawn-config.ts": {
+    "functional/immutable-data": {
+      "count": 10
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/mcp/tool-registry.ts": {
+    "functional/immutable-data": {
+      "count": 3
+    }
+  },
+  "src/memory/index.ts": {
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/memory/memory-store.ts": {
+    "functional/immutable-data": {
+      "count": 9
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/memory/pending-requests.ts": {
+    "functional/immutable-data": {
+      "count": 3
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/memory/session-spawn.ts": {
+    "functional/immutable-data": {
+      "count": 14
+    }
+  },
+  "src/node-env.ts": {
+    "functional/immutable-data": {
+      "count": 3
+    }
+  },
+  "src/orchestrator/activity-log.ts": {
+    "functional/immutable-data": {
+      "count": 6
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/orchestrator/events.ts": {
+    "functional/immutable-data": {
+      "count": 5
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/orchestrator/inbox.ts": {
+    "functional/immutable-data": {
+      "count": 14
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 7
+    }
+  },
+  "src/orchestrator/index.ts": {
+    "functional/immutable-data": {
+      "count": 5
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/orchestrator/paths.ts": {
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/orchestrator/prompt.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    }
+  },
+  "src/orchestrator/sources.ts": {
+    "functional/immutable-data": {
+      "count": 16
+    },
+    "functional/no-loop-statements": {
+      "count": 4
+    },
+    "no-param-reassign": {
+      "count": 1
+    }
+  },
+  "src/orchestrator/supervisor.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "functional/no-let": {
+      "count": 3
+    }
+  },
+  "src/orchestrator/tools.ts": {
+    "functional/immutable-data": {
+      "count": 5
+    },
+    "functional/no-let": {
+      "count": 3
+    },
+    "functional/no-loop-statements": {
+      "count": 4
+    }
+  },
+  "src/portal/ansi-renderer.ts": {
+    "functional/immutable-data": {
+      "count": 7
+    },
+    "functional/no-let": {
+      "count": 4
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/portal/portal-client.ts": {
+    "functional/immutable-data": {
+      "count": 4
+    },
+    "functional/no-let": {
+      "count": 9
+    },
+    "functional/no-loop-statements": {
+      "count": 4
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/portal/portal-server.ts": {
+    "functional/immutable-data": {
+      "count": 19
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 5
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "no-param-reassign": {
+      "count": 13
+    }
+  },
+  "src/relay/jobs/job-prompts.ts": {
+    "functional/immutable-data": {
+      "count": 21
+    }
+  },
+  "src/relay/jobs/job-runner.ts": {
+    "functional/immutable-data": {
+      "count": 64
+    },
+    "functional/no-let": {
+      "count": 8
+    },
+    "functional/no-loop-statements": {
+      "count": 10
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "no-param-reassign": {
+      "count": 23
+    }
+  },
+  "src/relay/jobs/job-seams.ts": {
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/relay/jobs/pr-job-prompts.ts": {
+    "functional/immutable-data": {
+      "count": 4
+    }
+  },
+  "src/relay/jobs/pr-job-runner.ts": {
+    "functional/immutable-data": {
+      "count": 36
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 7
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "no-param-reassign": {
+      "count": 18
+    }
+  },
+  "src/relay/jobs/ticket-git.ts": {
+    "functional/immutable-data": {
+      "count": 8
+    },
+    "functional/no-let": {
+      "count": 8
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/relay/pr-checkout.ts": {
+    "functional/immutable-data": {
+      "count": 25
+    },
+    "functional/no-let": {
+      "count": 16
+    },
+    "functional/no-loop-statements": {
+      "count": 14
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/relay/rate-limiter.ts": {
+    "functional/immutable-data": {
+      "count": 7
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/relay/relay-auth.ts": {
+    "functional/no-let": {
+      "count": 4
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/relay/relay-client.ts": {
+    "functional/immutable-data": {
+      "count": 38
+    },
+    "functional/no-let": {
+      "count": 15
+    },
+    "functional/no-loop-statements": {
+      "count": 14
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "no-param-reassign": {
+      "count": 6
+    }
+  },
+  "src/relay/relay-message-schemas.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/relay/relay-protocol.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/relay/relay-store.ts": {
+    "functional/immutable-data": {
+      "count": 9
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/relay/runner-info.ts": {
+    "functional/no-let": {
+      "count": 2
+    }
+  },
+  "src/relay/safe-git.ts": {
+    "functional/immutable-data": {
+      "count": 16
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 7
+    }
+  },
+  "src/relay/session-lineage.ts": {
+    "functional/immutable-data": {
+      "count": 4
+    }
+  },
+  "src/relay/session-summary.ts": {
+    "functional/immutable-data": {
+      "count": 7
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 3
+    }
+  },
+  "src/relay/ticket-cleanup.ts": {
+    "functional/immutable-data": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/relay/ticket-tracker.ts": {
+    "functional/immutable-data": {
+      "count": 16
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 4
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "no-param-reassign": {
+      "count": 1
+    }
+  },
+  "src/relay/worktree-manager.ts": {
+    "functional/immutable-data": {
+      "count": 7
+    },
+    "functional/no-let": {
+      "count": 4
+    },
+    "functional/no-loop-statements": {
+      "count": 3
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/runner/cloud-runner.ts": {
+    "functional/immutable-data": {
+      "count": 8
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/runner/command.ts": {
+    "functional/immutable-data": {
+      "count": 4
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/runner/relay-link.ts": {
+    "functional/immutable-data": {
+      "count": 2
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/runner/runner-config.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "no-param-reassign": {
+      "count": 1
+    }
+  },
+  "src/runner/usage.ts": {
+    "functional/immutable-data": {
+      "count": 2
+    },
+    "functional/no-let": {
+      "count": 6
+    },
+    "functional/no-loop-statements": {
+      "count": 4
+    }
+  },
+  "src/store/app-store.ts": {
+    "functional/immutable-data": {
+      "count": 9
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/store/connector-store.ts": {
+    "functional/immutable-data": {
+      "count": 18
+    },
+    "functional/no-let": {
+      "count": 16
+    },
+    "functional/no-loop-statements": {
+      "count": 4
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/store/notice-store.ts": {
+    "functional/no-let": {
+      "count": 1
+    }
+  },
+  "src/terminal/clipboard.ts": {
+    "functional/no-let": {
+      "count": 1
+    }
+  },
+  "src/terminal/mouse-routing.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/terminal/pty-manager.ts": {
+    "functional/immutable-data": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/terminal/screen-buffer.ts": {
+    "functional/immutable-data": {
+      "count": 11
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 3
+    }
+  },
+  "src/terminal/selection.ts": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "functional/no-let": {
+      "count": 5
+    },
+    "functional/no-loop-statements": {
+      "count": 5
+    }
+  },
+  "src/terminal/span-ansi.ts": {
+    "functional/no-let": {
+      "count": 11
+    },
+    "functional/no-loop-statements": {
+      "count": 3
+    }
+  },
+  "src/terminal/xterm-bridge.ts": {
+    "functional/immutable-data": {
+      "count": 35
+    },
+    "functional/no-let": {
+      "count": 12
+    },
+    "functional/no-loop-statements": {
+      "count": 10
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/ui/components/agents-settings-content.tsx": {
+    "functional/no-let": {
+      "count": 5
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "no-restricted-imports": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/ui/components/new-session-dialog.tsx": {
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/ui/components/orchestrator-feed.tsx": {
+    "functional/immutable-data": {
+      "count": 4
+    },
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    },
+    "no-restricted-imports": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/ui/components/path-input.tsx": {
+    "functional/no-let": {
+      "count": 2
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/ui/components/settings-panel.tsx": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "no-restricted-imports": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "src/ui/components/terminal-view.tsx": {
+    "functional/immutable-data": {
+      "count": 1
+    },
+    "functional/no-let": {
+      "count": 1
+    },
+    "functional/no-loop-statements": {
+      "count": 2
+    }
+  },
+  "src/ui/hooks/use-git-info.ts": {
+    "functional/no-let": {
+      "count": 3
+    }
+  },
+  "src/ui/hooks/use-keybindings.ts": {
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/ui/hooks/use-raw-input.ts": {
+    "functional/immutable-data": {
+      "count": 5
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/ui/hooks/use-update-check.ts": {
+    "functional/no-let": {
+      "count": 2
+    },
+    "functional/no-loop-statements": {
+      "count": 1
+    }
+  },
+  "src/ui/layout/status-bar.tsx": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/ui/session-rows.ts": {
+    "functional/immutable-data": {
+      "count": 3
+    },
+    "functional/no-loop-statements": {
+      "count": 3
+    }
+  },
+  "src/workspace/ticket-workspace.ts": {
+    "functional/immutable-data": {
+      "count": 7
+    },
+    "functional/no-let": {
+      "count": 3
+    },
+    "functional/no-loop-statements": {
+      "count": 3
+    }
+  }
+}

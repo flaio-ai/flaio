@@ -7,8 +7,9 @@
 //     propose_memory), when the relay is connected: drivers with
 //     ticketCapabilities.mcpConfig that also honour an MCP config in
 //     buildSpawnArgs (sessionSpawnCapabilities.mcpConfig);
-//   - the approved entries as appended system prompt, each one delimited as
-//     reference material and inside a size budget: drivers with
+//   - the active entries as appended system prompt, layered narrowest
+//     first, each one delimited as reference material and inside a size
+//     budget: drivers with
 //     appendSystemPrompt in both capability sets.
 // A driver that supports neither gets nothing, and the reason is recorded
 // (getMemoryDelivery, debug log).
@@ -38,15 +39,21 @@ import { makeDebugLog } from "../connectors/debug.js";
 import { disposeMcpSpawnConfig, getSessionMcpSpawnConfig, type McpSpawnConfig } from "../mcp/spawn-config.js";
 import { buildMemoryPrompt } from "./memory-prompt.js";
 import type { TeamMemoryStore } from "./memory-store.js";
+import type { ContextTrackerStore } from "./context-tracker.js";
 
 const debugLog = makeDebugLog("memory");
 
 /**
- * Search only reads approved notes, so the agent may call it without a
- * permission prompt. propose_memory sends agent-written text to the platform
- * and keeps the agent's normal permission flow.
+ * Search only reads approved notes and a citation only records which notes
+ * the session acted on (ids it already has, one capped sentence), so the
+ * agent may call them without a permission prompt. propose_memory sends
+ * agent-written text that other agents will read and keeps the agent's
+ * normal permission flow.
  */
-export const MEMORY_AUTO_ALLOWED_TOOLS = [`mcp__${FLAIO_MCP_SERVER_NAME}__search_team_memory`];
+export const MEMORY_AUTO_ALLOWED_TOOLS = [
+  `mcp__${FLAIO_MCP_SERVER_NAME}__search_team_memory`,
+  `mcp__${FLAIO_MCP_SERVER_NAME}__cite_team_memory`,
+];
 
 export type MemorySkipReason =
   /** config memory.enabled is false */
@@ -80,6 +87,8 @@ export interface MemorySpawnDeps {
   isRelayConnected: () => boolean;
   getSpawnConfig?: typeof getSessionMcpSpawnConfig;
   disposeSpawnConfig?: (cfg: McpSpawnConfig) => void;
+  /** Notes written into the prompt count as loaded for the session (TUI context indicator). */
+  tracker?: ContextTrackerStore;
 }
 
 const deliveries = new Map<string, MemoryDelivery>();
@@ -154,12 +163,16 @@ export function createMemorySpawnExtender(deps: MemorySpawnDeps): SessionSpawnEx
         extras.appendSystemPrompt = prompt.text;
         delivery.promptEntries = prompt.included;
         delivery.promptOmitted = prompt.omitted;
+        const included = new Set(prompt.includedIds);
+        const entries = (remembered?.entries ?? []).filter((e) => included.has(e.id));
+        if (entries.length > 0) deps.tracker?.getState().addLoaded(id, entries);
       } else {
         delivery.promptSkipped = "nothing_to_say";
       }
     }
 
     record(delivery);
+    if (delivery.mcp || extras.appendSystemPrompt) deps.tracker?.getState().touch(id);
     return extras.mcpConfigPath || extras.appendSystemPrompt ? extras : null;
   };
 }

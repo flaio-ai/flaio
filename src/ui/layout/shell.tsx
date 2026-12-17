@@ -9,6 +9,8 @@ import { ROLE_MARKERS, orderSessionRows, sessionOriginLabel } from "../session-r
 import type { AgentSession } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
 import type { DetectedAgent } from "../../agents/agent-detector.js";
+import { useLocalLive } from "../hooks/use-team.js";
+import { activePlanLabel } from "../session-plan.js";
 
 interface ShellProps {
   sessions: SessionState[];
@@ -59,6 +61,8 @@ export function Shell({
 }: ShellProps): React.ReactElement {
   const statusBarHeight = 1;
   const activeSessionState = sessions.find((s) => s.id === activeSessionId);
+  const { plan } = useLocalLive();
+  const planLabel = activePlanLabel(activeSessionState, plan);
 
   // Responsive: if terminal is narrow, use top tabs instead of sidebar
   const useTopTabs = columns < 100;
@@ -82,6 +86,7 @@ export function Shell({
             activeSessionId={activeSessionId}
             width={SIDEBAR_WIDTH}
             detectedAgents={detectedAgents}
+            plan={plan}
           />
         )}
 
@@ -91,7 +96,7 @@ export function Shell({
           width={mainWidth}
           height={mainHeight}
           portalConnected={portalConnected}
-          originLabel={activeSessionState ? sessionOriginLabel(activeSessionState, sessions) : null}
+          originLabel={planLabel ?? (activeSessionState ? sessionOriginLabel(activeSessionState, sessions) : null)}
         />
       </Box>
 

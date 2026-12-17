@@ -21,6 +21,9 @@ import type { SessionMetadata } from "../session-metadata.js";
  *   "hook"     (event: HookEvent)
  *   "metadata" (data: SessionMetadata)
  */
+/** File in the sideband dir naming the claude pid that owns it (written by relay-hook.sh). */
+export const OWNER_PID_FILE = "owner.pid";
+
 export class SidebandReceiver extends EventEmitter {
   private dir: string | null = null;
   private eventsWatcher: fs.FSWatcher | null = null;
@@ -62,9 +65,28 @@ export class SidebandReceiver extends EventEmitter {
     const metadataPath = path.join(this.dir, "metadata.json");
     await fsp.writeFile(eventsPath, "");
     await fsp.writeFile(metadataPath, "");
+    // The agent about to spawn claims the dir on its first SessionStart
+    // (relay-hook.sh writes owner.pid); never inherit a previous agent's claim.
+    await this.resetOwner();
 
     this.watchEvents(eventsPath);
     this.watchMetadata(metadataPath);
+  }
+
+  /**
+   * Forget which claude process owns this sideband dir. relay-hook.sh treats
+   * a session as this tab's own agent only when owner.pid is missing or holds
+   * its CLAUDE_PID, so nested claudes (started inside the tab) go to the
+   * observer daemon instead of corrupting this tab's status. Call before every
+   * (re)spawn of the agent.
+   */
+  async resetOwner(): Promise<void> {
+    if (!this.dir) return;
+    try {
+      await fsp.rm(path.join(this.dir, OWNER_PID_FILE), { force: true });
+    } catch {
+      // Best effort: a stale claim only routes events to the daemon.
+    }
   }
 
   /** Stop watching and clean up the temp directory. */
@@ -180,7 +202,7 @@ export class SidebandReceiver extends EventEmitter {
  * Claude Code's stdin JSON uses snake_case (tool_name, session_id),
  * while our HookEvent interface uses camelCase (toolName, sessionId).
  */
-function normalizeHookEvent(raw: Record<string, unknown>): HookEvent {
+export function normalizeHookEvent(raw: Record<string, unknown>): HookEvent {
   return {
     hook: raw.hook as string,
     sessionId: (raw.sessionId ?? raw.session_id) as string | undefined,

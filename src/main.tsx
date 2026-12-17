@@ -43,6 +43,8 @@ import {
 import { currentWorkspace } from "./account/workspace-selection.js";
 import { appStore } from "./store/app-store.js";
 import { getAllDrivers } from "./agents/agent-registry.js";
+import { registerDaemonCommand, registerSetupCommand } from "./commands/observed-sessions-commands.js";
+import { registerRunnerCommand } from "./commands/runner-command.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf-8"));
@@ -310,20 +312,9 @@ program
     process.exit(0);
   });
 
-program
-  .command("runner")
-  .description("Headless cloud runner: run the one job named by FLAIO_JOB_ID, then exit (no TUI)")
-  .option("--once", "Run exactly one job and exit (required)")
-  .action(async (opts: { once?: boolean }) => {
-    if (!opts.once) {
-      process.stderr.write("flaio runner: only --once is supported\n");
-      process.exit(2);
-    }
-    const { runCloudRunnerOnce } = await import("./runner/command.js");
-    const code = await runCloudRunnerOnce();
-    await shutdownAnalytics().catch(() => {});
-    process.exit(code);
-  });
+registerRunnerCommand(program);
+registerSetupCommand(program);
+registerDaemonCommand(program);
 
 // ── helpers ──────────────────────────────────────────────────────────
 function ensureLoaded() {

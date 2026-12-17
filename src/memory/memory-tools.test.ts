@@ -5,8 +5,8 @@ import { handleMcpToolCall } from "../mcp/bridge.js";
 import { _clearMcpSessions, registerMcpSession } from "../mcp/session-registry.js";
 import { handleToolCall, ToolInputError, ToolNotAllowedError, type ToolContext } from "../mcp/tool-handlers.js";
 import { _clearToolHandlers, servableTools } from "../mcp/tool-registry.js";
-import type { CliMemoryProposeMsg, CliMemorySearchMsg } from "../relay/relay-protocol.js";
-import { registerMemoryToolHandlers } from "./memory-tools.js";
+import type { CliMemoryProposeMsg, CliMemorySearchMsg, CliMemoryUsageMsg } from "../relay/relay-protocol.js";
+import { attachAll, registerMemoryToolHandlers } from "./memory-tools.js";
 import { RELAY_NOT_CONNECTED_MESSAGE, TeamMemory } from "./team-memory.js";
 
 function item(id: string, title: string): TeamMemoryItem {
@@ -14,7 +14,7 @@ function item(id: string, title: string): TeamMemoryItem {
 }
 
 let memory: TeamMemory;
-let sent: Array<CliMemorySearchMsg | CliMemoryProposeMsg>;
+let sent: Array<CliMemorySearchMsg | CliMemoryProposeMsg | CliMemoryUsageMsg>;
 let connected: boolean;
 let detach: () => void;
 
@@ -40,6 +40,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  memory.dispose();
   detach();
   _clearToolHandlers();
   _clearMcpSessions();
@@ -49,7 +50,7 @@ describe("team memory tools", () => {
   it("are no longer pending and are offered to the toolsets that include them", () => {
     expect(FLAIO_MCP_PENDING_TOOLS).not.toContain("search_team_memory");
     expect(FLAIO_MCP_PENDING_TOOLS).not.toContain("propose_memory");
-    expect(offeredTools("session").sort()).toEqual(["propose_memory", "search_team_memory"]);
+    expect(offeredTools("session").sort()).toEqual(["cite_team_memory", "propose_memory", "search_team_memory"]);
     expect(offeredTools("ticket")).toEqual(expect.arrayContaining(["search_team_memory", "propose_memory"]));
     expect(offeredTools("pr_review")).not.toContain("search_team_memory");
     expect(offeredTools("pr_fix")).not.toContain("propose_memory");
@@ -94,7 +95,7 @@ describe("team memory tools", () => {
       },
     ]);
     memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p1", error: null });
-    await expect(pending).resolves.toEqual({ proposalId: "p1" });
+    await expect(pending).resolves.toMatchObject({ proposalId: "p1", status: "unknown" });
   });
 
   it("a ticket session is resolved through its ticket when the binding names no session", async () => {
@@ -115,7 +116,7 @@ describe("team memory tools", () => {
     await Promise.resolve();
     expect(sent[0]).toMatchObject({ type: "cli_memory_propose", sessionId: null, repoFullName: null, scope: "org" });
     memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p2", error: null });
-    await expect(pending).resolves.toEqual({ proposalId: "p2" });
+    await expect(pending).resolves.toMatchObject({ proposalId: "p2" });
   });
 
   it("rejects invalid input before anything is sent", async () => {
@@ -139,7 +140,7 @@ describe("team memory tools", () => {
 
   it("is offered to new agents only while team memory is enabled, and never by a process without the handlers", () => {
     // Attached without an enabled check (as above): offered.
-    expect(servableTools("session")).toEqual(["search_team_memory", "propose_memory"]);
+    expect(servableTools("session")).toEqual(["search_team_memory", "propose_memory", "cite_team_memory"]);
     expect(servableTools("ticket")).toEqual(expect.arrayContaining(["complete_phase", "search_team_memory", "propose_memory"]));
     expect(servableTools("pr_review")).not.toContain("search_team_memory");
 
@@ -156,7 +157,7 @@ describe("team memory tools", () => {
       "complete_phase",
     ]);
     enabled = true;
-    expect(servableTools("session")).toEqual(["search_team_memory", "propose_memory"]);
+    expect(servableTools("session")).toEqual(["search_team_memory", "propose_memory", "cite_team_memory"]);
 
     // A process that never attached them (the cloud runner, `flaio mcp`).
     detach();
@@ -168,5 +169,54 @@ describe("team memory tools", () => {
     detach();
     // Registering again must not throw "already registered".
     detach = registerMemoryToolHandlers(memory, { getSessionForTicket: () => undefined });
+  });
+
+  it("cite_team_memory records citations of delivered notes and reports them in a batch", async () => {
+    memory.handleTeamMemory({ type: "relay_team_memory", sessionId: "s1", orgId: "org1", repoFullName: "acme/api", entries: [item("d1", "Deploys")] });
+    const out = await handleToolCall(sessionCtx, "cite_team_memory", { ids: ["d1", "made-up"], why: "Ran the deploy workflow instead of a script." });
+    expect(out).toEqual({ recorded: ["d1"], unknown: ["made-up"] });
+    expect(sent).toEqual([]);
+    memory.relayConnected();
+    expect(sent).toEqual([
+      { type: "cli_memory_usage", sessionId: "s1", uses: [{ id: "d1", how: "cited", at: expect.any(Number), why: "Ran the deploy workflow instead of a script." }] },
+    ]);
+  });
+
+  it("cite_team_memory rejects an empty reason or no ids", async () => {
+    await expect(handleToolCall(sessionCtx, "cite_team_memory", { ids: [], why: "x" })).rejects.toBeInstanceOf(ToolInputError);
+    await expect(handleToolCall(sessionCtx, "cite_team_memory", { ids: ["a"], why: "   " })).rejects.toBeInstanceOf(ToolInputError);
+    await expect(handleToolCall(sessionCtx, "cite_team_memory", { ids: ["a"] })).rejects.toBeInstanceOf(ToolInputError);
+  });
+
+  it("cite_team_memory is not offered to pull request agents", async () => {
+    const prCtx: ToolContext = { ticketId: "t1", jobId: "j1", sessionId: null, worktreePath: "/w", toolset: "pr_review" };
+    await expect(handleToolCall(prCtx, "cite_team_memory", { ids: ["a"], why: "x" })).rejects.toBeInstanceOf(ToolNotAllowedError);
+  });
+});
+
+describe("attachAll", () => {
+  it("attaches in order and detaches in reverse order", () => {
+    const log: string[] = [];
+    const reg = (name: string) => () => {
+      log.push(`+${name}`);
+      return () => log.push(`-${name}`);
+    };
+    const detach = attachAll([reg("a"), reg("b"), reg("c")]);
+    detach();
+    expect(log).toEqual(["+a", "+b", "+c", "-c", "-b", "-a"]);
+  });
+
+  it("detaches what was attached and rethrows when a registration fails; an empty list is a no-op", () => {
+    const log: string[] = [];
+    const ok = (name: string) => () => {
+      log.push(`+${name}`);
+      return () => log.push(`-${name}`);
+    };
+    const failing = () => {
+      throw new Error("taken");
+    };
+    expect(() => attachAll([ok("a"), ok("b"), failing, ok("c")])).toThrow("taken");
+    expect(log).toEqual(["+a", "+b", "-b", "-a"]);
+    expect(() => attachAll([])()).not.toThrow();
   });
 });

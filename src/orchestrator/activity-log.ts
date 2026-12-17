@@ -140,6 +140,6 @@ const SHORT_ACTIONS: Record<string, string> = {
 export function describeEntry(entry: ActivityEntry): string {
   const action = SHORT_ACTIONS[entry.action] ?? entry.action;
   const mark = entry.outcome === "refused" ? " ✗" : entry.outcome === "error" ? " !" : "";
-  const detail = entry.detail ? ` ${entry.detail.replace(/\bsession-(\d+)\b/g, "#$1")}` : "";
+  const detail = entry.detail ? ` ${entry.detail.replace(/\bsession-(\d+)(?:-[a-z0-9]+)?\b/g, "#$1")}` : "";
   return `${action}${mark}${detail}`;
 }

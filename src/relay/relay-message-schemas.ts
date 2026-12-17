@@ -1,5 +1,13 @@
 import { z } from "zod";
 import { PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
+import {
+  RelayAnswerAttentionSchema,
+  RelayMemoryProposeResultSchema,
+  RelaySessionRegisterRefusedSchema,
+  TeamMemoryItemSchema,
+} from "./relay-message-schemas-live.js";
+
+export { AttentionAnswerSchema, TeamMemoryItemSchema } from "./relay-message-schemas-live.js";
 
 // ---------------------------------------------------------------------------
 // Zod schemas for runtime validation of Relay → CLI messages.
@@ -33,6 +41,7 @@ const RelayViewerJoinedSchema = z.object({
   type: z.literal("relay_viewer_joined"),
   sessionId: z.string(),
   viewerId: z.string(),
+  readonly: z.boolean().optional(),
 });
 
 const RelayViewerLeftSchema = z.object({
@@ -56,6 +65,7 @@ const RelayViewerPublicKeySchema = z.object({
   sessionId: z.string(),
   viewerId: z.string(),
   publicKey: z.string(),
+  readonly: z.boolean().optional(),
 });
 
 const RelayEncryptedInputSchema = z.object({
@@ -166,6 +176,7 @@ const RelayRepoDetectedSchema = z.object({
     model: z.boolean().optional(),
     worktree: z.boolean().optional(),
   }),
+  sessionSummariesEnabled: z.boolean().optional(),
 });
 
 const RelayUserSettingsSchema = z.object({
@@ -376,14 +387,6 @@ const RelayPlatformEventSchema = z.object({
   event: PlatformEventSchema,
 });
 
-export const TeamMemoryItemSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().max(TEAM_MEMORY_LIMITS.title),
-  body: z.string().max(TEAM_MEMORY_LIMITS.body),
-  scope: z.enum(["repo", "team", "org"]),
-  updatedAt: z.number(),
-});
-
 const RelayTeamMemorySchema = z.object({
   type: z.literal("relay_team_memory"),
   sessionId: z.string(),
@@ -396,13 +399,6 @@ const RelayMemorySearchResultSchema = z.object({
   type: z.literal("relay_memory_search_result"),
   requestId: z.string(),
   entries: z.array(TeamMemoryItemSchema).max(TEAM_MEMORY_LIMITS.searchMax),
-  error: z.string().nullable(),
-});
-
-const RelayMemoryProposeResultSchema = z.object({
-  type: z.literal("relay_memory_propose_result"),
-  requestId: z.string(),
-  proposalId: z.string().nullable(),
   error: z.string().nullable(),
 });
 
@@ -427,6 +423,7 @@ export const RelayToCliMsgSchema = z.discriminatedUnion("type", [
   RelayRequestGitInfoSchema,
   RelayListDriversSchema,
   RelayRepoDetectedSchema,
+  RelaySessionRegisterRefusedSchema,
   RelayUserSettingsSchema,
   RelayRunJobSchema,
   RelayCancelJobSchema,
@@ -434,4 +431,5 @@ export const RelayToCliMsgSchema = z.discriminatedUnion("type", [
   RelayTeamMemorySchema,
   RelayMemorySearchResultSchema,
   RelayMemoryProposeResultSchema,
+  RelayAnswerAttentionSchema,
 ]);

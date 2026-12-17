@@ -79,6 +79,7 @@ describe("Stage 0 contracts", () => {
     expect(offeredTools("ticket").sort()).toEqual(
       [
         "ask_question",
+        "cite_team_memory",
         "complete_phase",
         "get_ticket_context",
         "propose_memory",

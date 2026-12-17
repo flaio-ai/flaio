@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import React from "react";
 import { render } from "ink";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BaseDriver, type AgentStatus, type ModelInfo, type SpawnConfig } from "../agents/drivers/base-driver.js";
 import { HandoffError, type HandoffResult } from "./handoff.js";
 import { HandoffDialog } from "./handoff-dialog.js";
@@ -69,7 +69,12 @@ class FakeStdin extends EventEmitter {
   }
 }
 
-const tick = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Wait for Ink to have handled the input (a frame, a callback). Polled, not a
+ * fixed sleep: on a loaded machine a key can still be queued after 30-80 ms,
+ * and Ink holds a lone Esc briefly to tell it from an escape sequence.
+ */
+const settle = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 5000, interval: 10 });
 
 function mount(props: Partial<React.ComponentProps<typeof HandoffDialog>> = {}) {
   const stdout = new FakeStdout();
@@ -108,33 +113,27 @@ function mount(props: Partial<React.ComponentProps<typeof HandoffDialog>> = {}) 
 describe("HandoffDialog", () => {
   it("picks an installed agent and a model, warns about the shared tree, and hands off", async () => {
     const { app, stdout, stdin, calls, closed } = mount();
-    await tick();
+    const see = (text: string) => settle(() => expect(stdout.last).toContain(text));
+    await see("Claude Code (not installed)"); // the install checks have resolved
     expect(stdout.last).toContain("Hand off to…");
-    expect(stdout.last).toContain("Claude Code (not installed)");
     expect(stdout.last).toContain("▸ Codex CLI");
 
     stdin.press("\r");
-    await tick();
-    expect(stdout.last).toContain("▸ Agent default");
+    await see("▸ Agent default");
     stdin.press("\x1b[B");
-    await tick();
-    expect(stdout.last).toContain("▸ GPT X");
+    await see("▸ GPT X");
     stdin.press("\r");
-    await tick();
-    expect(stdout.last).toContain("[ ] Stop this session after the handoff");
-    expect(stdout.last).toContain("uncommitted changes");
+    await see("[ ] Stop this session after the handoff");
+    await see("uncommitted changes");
     stdin.press(" ");
-    await tick();
-    expect(stdout.last).toContain("[x] Stop this session after the handoff");
+    await see("[x] Stop this session after the handoff");
 
     stdin.press("\r");
-    await tick();
+    await see("Handed off. The new session is open.");
     expect(calls).toEqual([{ driver: "codex", model: "gpt-x", stopSource: true }]);
-    expect(stdout.last).toContain("Handed off. The new session is open.");
     expect(closed()).toBe(0);
     stdin.press("\r");
-    await tick();
-    expect(closed()).toBe(1);
+    await settle(() => expect(closed()).toBe(1));
     app.unmount();
   });
 
@@ -142,11 +141,9 @@ describe("HandoffDialog", () => {
     const { app, stdout, stdin, calls, closed } = mount({
       preflight: async () => ({ refusal: "source_waiting_permission", dirty: false, agentCanWriteNote: false }),
     });
-    await tick();
-    expect(stdout.last).toContain("waiting for a permission decision");
+    await settle(() => expect(stdout.last).toContain("waiting for a permission decision"));
     stdin.press("\x1b");
-    await tick(80);
-    expect(closed()).toBe(1);
+    await settle(() => expect(closed()).toBe(1));
     expect(calls).toEqual([]);
     app.unmount();
   });
@@ -162,18 +159,17 @@ describe("HandoffDialog", () => {
           });
         }),
     });
-    await tick();
+    const see = (text: string) => settle(() => expect(stdout.last).toContain(text));
+    await see("Claude Code (not installed)");
     stdin.press("\r");
-    await tick();
+    await see("▸ Agent default");
     stdin.press("\r");
-    await tick();
+    await see("Stop this session after the handoff");
     stdin.press("\r");
-    await tick();
-    expect(stdout.last).toContain("Preparing the handoff note");
+    await see("Preparing the handoff note");
     stdin.press("\x1b");
-    await tick(80);
-    expect(aborted).toBe(true);
-    expect(closed()).toBe(1);
+    await settle(() => expect(aborted).toBe(true));
+    await settle(() => expect(closed()).toBe(1));
     app.unmount();
   });
 });

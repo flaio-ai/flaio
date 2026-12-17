@@ -4,12 +4,15 @@
 // cli_register_session; every field is optional, so older relays ignore them
 // and older CLIs simply omit them.
 
-export const SESSION_KINDS = ["orchestrator", "worker", "interactive"] as const;
+export const SESSION_KINDS = ["orchestrator", "worker", "interactive", "observed"] as const;
 
 /**
  * orchestrator: the pinned supervisor session (it starts and steers others).
  * worker: started by an orchestrator or a job, not by the user.
  * interactive: started by the user (the default when absent).
+ * observed: a Claude Code session Flaio did not start (plain terminal, IDE,
+ *   desktop app), reported by the local flaio daemon through hooks. Its
+ *   terminal is not available; viewers get a read-only conversation view.
  */
 export type SessionKind = (typeof SESSION_KINDS)[number];
 
@@ -49,6 +52,7 @@ const KIND_SUFFIX: Record<SessionKind, string | null> = {
   orchestrator: "orchestrator",
   worker: "worker",
   interactive: null,
+  observed: "observed",
 };
 
 /** "Claude Code · orchestrator"; just "Claude Code" for an interactive session. */

@@ -16,21 +16,23 @@ const HOOKS = [
     event: "PermissionRequest",
     script: resolve(__dirname, "hook.ts"),
     marker: "hooks/hook.ts",
-    timeout: 310000,
+    // Claude Code hook timeouts are in SECONDS. 600 is its own default for
+    // command hooks; hook.ts gives up after 300 s and falls back to the dialog.
+    timeout: 600,
     matcher: "",
   },
   {
     event: "PostToolUse",
     script: resolve(__dirname, "post-tool-hook.ts"),
     marker: "hooks/post-tool-hook.ts",
-    timeout: 15000,
+    timeout: 10,
     matcher: "",
   },
   {
     event: "Notification",
     script: resolve(__dirname, "notification-hook.ts"),
     marker: "hooks/notification-hook.ts",
-    timeout: 15000,
+    timeout: 10,
     matcher: "",
   },
 ];
@@ -85,56 +87,108 @@ export interface InstallOptions {
   silent?: boolean;
 }
 
+type HookSpec = (typeof HOOKS)[number];
+
+/** One hook command in a settings entry, as read from the user's JSON. */
+interface SettingsHook {
+  command?: string;
+  timeout?: number;
+  [key: string]: unknown;
+}
+
+/** One entry of an event's hook list, as read from the user's JSON. */
+interface SettingsEntry {
+  hooks?: SettingsHook[];
+  [key: string]: unknown;
+}
+
+function isOurHookCommand(h: SettingsHook, hook: HookSpec): boolean {
+  return Boolean(h.command && h.command.includes(hook.marker));
+}
+
+function hasOurHook(entries: SettingsEntry[], hook: HookSpec): boolean {
+  return entries.some((entry) => entry.hooks && entry.hooks.some((h) => isOurHookCommand(h, hook)));
+}
+
+/** Older releases wrote these timeouts in milliseconds (310000 s is about 86 hours). */
+function needsTimeoutRepair(h: SettingsHook, hook: HookSpec): boolean {
+  return isOurHookCommand(h, hook) && h.timeout !== hook.timeout;
+}
+
+function repairEntryTimeouts(entry: SettingsEntry, hook: HookSpec): { entry: SettingsEntry; repaired: number } {
+  const hooks = [...(entry.hooks ?? [])];
+  const repaired = hooks.filter((h) => needsTimeoutRepair(h, hook)).length;
+  if (repaired === 0) return { entry, repaired };
+  const fixed = hooks.map((h) => (needsTimeoutRepair(h, hook) ? { ...h, timeout: hook.timeout } : h));
+  return { entry: { ...entry, hooks: fixed }, repaired };
+}
+
+function newHookEntry(hook: HookSpec): SettingsEntry {
+  return {
+    matcher: hook.matcher,
+    hooks: [
+      {
+        type: "command",
+        command: `npx tsx ${hook.script}`,
+        timeout: hook.timeout,
+      },
+    ],
+  };
+}
+
+interface InstallProgress {
+  hooks: Record<string, SettingsEntry[]>;
+  installed: number;
+  repaired: number;
+  lines: string[];
+}
+
+/** Add one hook, or repair the timeouts of the copy already there. */
+function installHook(progress: InstallProgress, hook: HookSpec): InstallProgress {
+  const entries = progress.hooks[hook.event] || [];
+  if (hasOurHook(entries, hook)) {
+    const repairs = entries.map((entry) => repairEntryTimeouts(entry, hook));
+    return {
+      ...progress,
+      hooks: { ...progress.hooks, [hook.event]: repairs.map((r) => r.entry) },
+      repaired: progress.repaired + repairs.reduce((sum, r) => sum + r.repaired, 0),
+      lines: [...progress.lines, `  ${hook.event} hook already installed, skipping.`],
+    };
+  }
+  return {
+    ...progress,
+    hooks: { ...progress.hooks, [hook.event]: [...entries, newHookEntry(hook)] },
+    installed: progress.installed + 1,
+    lines: [...progress.lines, `  ${hook.event} hook installed -> ${hook.script}`],
+  };
+}
+
+/** A falsy `hooks` value counts as none: it is dropped (and added back last, like a fresh one). */
+function withoutEmptyHooksKey<T extends { hooks?: unknown }>(settings: T): T | Omit<T, "hooks"> {
+  if (settings.hooks) return settings;
+  const { hooks: _hooks, ...rest } = settings;
+  return rest;
+}
+
 export function installHooks(opts?: InstallOptions): void {
   const silent = opts?.silent ?? false;
   const log = silent ? () => {} : console.log.bind(console);
 
-  const settings = readSettings();
-  if (!settings.hooks) settings.hooks = {};
+  const settings = withoutEmptyHooksKey(readSettings());
 
-  // Remove legacy hooks that bypass IPC
+  // Remove legacy hooks that bypass IPC (drops the hooks object when it ends up empty).
   const legacyRemoved = removeLegacyHooks(settings);
-  if (legacyRemoved > 0) {
-    log(`  Removed ${legacyRemoved} legacy hook(s).`);
-    if (!settings.hooks) settings.hooks = {};
-  }
+  if (legacyRemoved > 0) log(`  Removed ${legacyRemoved} legacy hook(s).`);
+  const base = settings.hooks ? settings : { ...settings, hooks: {} };
 
-  let installed = 0;
-  for (const hook of HOOKS) {
-    if (!settings.hooks[hook.event]) settings.hooks[hook.event] = [];
+  const progress = HOOKS.reduce(installHook, { hooks: base.hooks, installed: 0, repaired: 0, lines: [] });
+  progress.lines.forEach((line) => log(line));
 
-    const exists = settings.hooks[hook.event].some(
-      (entry: any) =>
-        entry.hooks &&
-        entry.hooks.some(
-          (h: any) => h.command && h.command.includes(hook.marker),
-        ),
-    );
+  writeSettings({ ...base, hooks: progress.hooks });
 
-    if (exists) {
-      log(`  ${hook.event} hook already installed, skipping.`);
-      continue;
-    }
-
-    settings.hooks[hook.event].push({
-      matcher: hook.matcher,
-      hooks: [
-        {
-          type: "command",
-          command: `npx tsx ${hook.script}`,
-          timeout: hook.timeout,
-        },
-      ],
-    });
-
-    log(`  ${hook.event} hook installed -> ${hook.script}`);
-    installed++;
-  }
-
-  writeSettings(settings);
-
-  if (installed > 0 || legacyRemoved > 0) {
-    log(`\nDone! ${installed} hook(s) installed, ${legacyRemoved} legacy hook(s) removed.`);
+  if (progress.repaired > 0) log(`  Repaired ${progress.repaired} hook timeout(s) (seconds, not milliseconds).`);
+  if (progress.installed > 0 || legacyRemoved > 0) {
+    log(`\nDone! ${progress.installed} hook(s) installed, ${legacyRemoved} legacy hook(s) removed.`);
   } else {
     log("\nAll hooks were already installed.");
   }

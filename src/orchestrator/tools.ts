@@ -23,6 +23,7 @@ import type { ToolContext } from "../mcp/tool-handlers.js";
 import type { SessionState } from "../store/app-store.js";
 import type { ActivityLog } from "./activity-log.js";
 import { resolveAllowedCwd } from "./paths.js";
+import { recordPlanStepTitle } from "./plan.js";
 import { sanitizeTypedText, typeIntoSession } from "./type-text.js";
 
 /** The tools this slice implements. */
@@ -279,6 +280,7 @@ export function createOrchestratorTools(deps: OrchestratorToolDeps): Handlers {
         const session = deps.createSession(driver.name, cwd.path);
         if (!session) throw new Error(`Could not create a ${input.driver} session`);
         started.add(session.id);
+        recordPlanStepTitle(session.id, prompt);
         try {
           await session.start({ prompt, model: input.model });
         } catch (err) {

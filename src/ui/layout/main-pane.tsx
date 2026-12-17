@@ -6,6 +6,8 @@ import { useGitInfo } from "../hooks/use-git-info.js";
 import type { AgentSession } from "../../agents/agent-session.js";
 import type { SessionState } from "../../store/app-store.js";
 import { ORCHESTRATOR_GLYPH } from "../session-rows.js";
+import { ContextIndicator } from "../components/context-indicator.js";
+import { useSessionContext } from "../hooks/use-session-context.js";
 
 const AGENT_ICONS: Record<string, string> = {
   claude: "◈",
@@ -47,6 +49,7 @@ export function MainPane({
   const headerHeight = 3; // 1 content + 2 border rows
   const termHeight = height - headerHeight;
   const gitInfo = useGitInfo(sessionState?.cwd ?? null);
+  const context = useSessionContext(sessionState?.id);
 
   // The orchestrator keeps its own glyph and colour everywhere (sidebar, tab, header).
   const icon = sessionState?.isOrchestrator
@@ -76,7 +79,8 @@ export function MainPane({
               {originLabel && <Text color="magenta" wrap="truncate-end">  {originLabel}</Text>}
               <Text dimColor wrap="truncate-start">  {shortenPath(sessionState.cwd)}</Text>
             </Box>
-            <Box>
+            <Box flexShrink={0}>
+              <ContextIndicator view={context} />
               {gitInfo && (
                 <>
                   <Text color="#F78166"> {gitInfo.branch}</Text>

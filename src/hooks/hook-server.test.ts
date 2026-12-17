@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { HookServer, defaultHookSocketDir, ensurePrivateSocketDir, getHookSocketPath } from "./hook-server.js";
+import net from "node:net";
+import { HookServer, defaultHookSocketDir, ensurePrivateSocketDir, getHookSocketPath, isSocketLive, perProcessSocketPath } from "./hook-server.js";
 
 const posix = process.platform !== "win32" && typeof process.getuid === "function";
 
@@ -114,5 +115,166 @@ describe.skipIf(!posix)("hook socket path (per user)", () => {
     } finally {
       await server.stop();
     }
+  });
+});
+
+/** Send one "stop" hook message and resolve with the parsed reply (null on error or timeout). */
+function ping(socketPath: string): Promise<unknown> {
+  return new Promise((resolve) => {
+    const conn = net.createConnection(socketPath, () => conn.write(JSON.stringify({ type: "stop", payload: {} }) + "\n"));
+    let buf = "";
+    const timer = setTimeout(() => { conn.destroy(); resolve(null); }, 2000);
+    conn.on("data", (d) => {
+      buf += d.toString();
+      const i = buf.indexOf("\n");
+      if (i >= 0) { clearTimeout(timer); conn.end(); resolve(JSON.parse(buf.slice(0, i))); }
+    });
+    conn.on("error", () => { clearTimeout(timer); resolve(null); });
+  });
+}
+
+describe.skipIf(!posix)("two Flaio processes on one hook socket path", () => {
+  const servers: HookServer[] = [];
+  const saved = process.env.FLAIO_HOOK_SOCKET;
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await s.stop();
+    if (saved === undefined) delete process.env.FLAIO_HOOK_SOCKET;
+    else process.env.FLAIO_HOOK_SOCKET = saved;
+  });
+  const start = async (socketPath: string, exportEnv = false) => {
+    const s = new HookServer({ socketPath, exportEnv });
+    servers.push(s);
+    await s.start();
+    return s;
+  };
+
+  it("perProcessSocketPath puts the pid before the extension, in the same dir", () => {
+    expect(perProcessSocketPath("/run/flaio/hooks.sock", 42)).toBe("/run/flaio/hooks-42.sock");
+    expect(perProcessSocketPath("/run/flaio/hooks", 42)).toBe("/run/flaio/hooks-42.sock");
+  });
+
+  it("isSocketLive: true for a listening server, false for a missing path or a plain file", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    expect(await isSocketLive(p)).toBe(false);
+    fs.writeFileSync(path.join(tmp, "plain"), "x");
+    expect(await isSocketLive(path.join(tmp, "plain"))).toBe(false);
+    await start(p);
+    expect(await isSocketLive(p)).toBe(true);
+  });
+
+  it("a second server next to a live one takes a per-process path and leaves the first one serving", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    const first = await start(p);
+    const second = await start(p, true);
+    expect(first.socketPath).toBe(p);
+    expect(second.socketPath).toBe(perProcessSocketPath(p));
+    // The second exports its own path, so its agents and hooks reach it.
+    expect(process.env.FLAIO_HOOK_SOCKET).toBe(second.socketPath);
+    expect(await ping(p)).toEqual({ type: "ack", payload: {} });
+    expect(await ping(second.socketPath)).toEqual({ type: "ack", payload: {} });
+  });
+
+  it("stopping the second server does not remove the first one's socket", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    await start(p);
+    const second = await start(p);
+    await second.stop();
+    servers.splice(servers.indexOf(second), 1);
+    expect(fs.existsSync(second.socketPath)).toBe(false);
+    expect(fs.existsSync(p)).toBe(true);
+    expect(await ping(p)).toEqual({ type: "ack", payload: {} });
+  });
+
+  it("replaces a stale socket file that nobody serves", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    fs.writeFileSync(p, "");
+    const s = await start(p);
+    expect(s.socketPath).toBe(p);
+    expect(await ping(p)).toEqual({ type: "ack", payload: {} });
+  });
+
+  it("on stop, leaves a file another process put at the path since", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    const s = await start(p);
+    fs.unlinkSync(p);
+    fs.writeFileSync(p, "someone else's");
+    await s.stop();
+    servers.splice(servers.indexOf(s), 1);
+    expect(fs.readFileSync(p, "utf8")).toBe("someone else's");
+  });
+
+  it("on stop, removes its own socket file", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    const s = await start(p);
+    await s.stop();
+    servers.splice(servers.indexOf(s), 1);
+    expect(fs.existsSync(p)).toBe(false);
+  });
+});
+
+describe.skipIf(!posix)("hook socket self-healing", () => {
+  const servers: HookServer[] = [];
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await s.stop();
+  });
+  const start = async (socketPath: string, healIntervalMs = 0) => {
+    const s = new HookServer({ socketPath, exportEnv: false, healIntervalMs });
+    servers.push(s);
+    await s.start();
+    return s;
+  };
+
+  it("reports ok while its socket file is intact", async () => {
+    const s = await start(path.join(tmp, "hooks.sock"));
+    expect(await s.checkSocket()).toBe("ok");
+  });
+
+  it("rebinds the same path after its socket file is deleted", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    const s = await start(p);
+    fs.unlinkSync(p);
+    expect(await ping(p)).toBeNull();
+    expect(await s.checkSocket()).toBe("rebound");
+    expect(s.socketPath).toBe(p);
+    expect(await ping(p)).toEqual({ type: "ack", payload: {} });
+  });
+
+  it("heals on its own on the periodic check", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    await start(p, 40);
+    fs.unlinkSync(p);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await ping(p)).toEqual({ type: "ack", payload: {} });
+  });
+
+  it("moves to a per-process path, without unlinking it, when another process now serves the path", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    const first = await start(p);
+    fs.unlinkSync(p);
+    const other = await start(p); // nobody answers at p any more, so it takes p
+    expect(other.socketPath).toBe(p);
+    expect(await first.checkSocket()).toBe("moved");
+    expect(first.socketPath).toBe(perProcessSocketPath(p));
+    expect(await ping(p)).toEqual({ type: "ack", payload: {} });
+    expect(await ping(first.socketPath)).toEqual({ type: "ack", payload: {} });
+    await first.stop();
+    servers.splice(servers.indexOf(first), 1);
+    expect(await ping(p)).toEqual({ type: "ack", payload: {} });
+  });
+
+  it("concurrent checks share one rebind", async () => {
+    const p = path.join(tmp, "hooks.sock");
+    const s = await start(p);
+    fs.unlinkSync(p);
+    const [a, b] = await Promise.all([s.checkSocket(), s.checkSocket()]);
+    expect([a, b]).toEqual(["rebound", "rebound"]);
+    expect(await ping(p)).toEqual({ type: "ack", payload: {} });
+  });
+
+  it("does nothing once stopped", async () => {
+    const s = await start(path.join(tmp, "hooks.sock"));
+    await s.stop();
+    servers.splice(servers.indexOf(s), 1);
+    expect(await s.checkSocket()).toBe("not_running");
   });
 });

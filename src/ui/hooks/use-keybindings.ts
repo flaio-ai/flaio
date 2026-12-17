@@ -3,6 +3,7 @@ import { appStore } from "../../store/app-store.js";
 import { orchestratorStore } from "../../orchestrator/orchestrator-store.js";
 import { relayStore } from "../../relay/relay-store.js";
 import { signInAgain } from "../../store/connector-store.js";
+import { contextTracker } from "../../memory/context-tracker.js";
 
 // macOS Option key sends Unicode chars instead of ESC prefix (US English layout)
 // Option+1 through Option+9:
@@ -17,6 +18,10 @@ interface KeybindingActions {
   onToggleHelp: () => void;
   onAdoptAgent: () => void;
   onHandoff?: () => void;
+  /** Alt+T: the Team view (needs you, everyone's live sessions). */
+  onToggleTeam?: () => void;
+  /** A view that reads plain keys (the Team view) is open: "?" is not help then. */
+  plainKeysTaken?: boolean;
 }
 
 export function useKeybindings(actions: KeybindingActions): void {
@@ -89,7 +94,7 @@ export function useKeybindings(actions: KeybindingActions): void {
     }
 
     // Ctrl+G or ? (when no session): Toggle help
-    if ((key.ctrl && input === "g") || (input === "?" && !store.activeSessionId)) {
+    if ((key.ctrl && input === "g") || (input === "?" && !store.activeSessionId && !actions.plainKeysTaken)) {
       actions.onToggleHelp();
       return;
     }
@@ -106,9 +111,21 @@ export function useKeybindings(actions: KeybindingActions): void {
       return;
     }
 
+    // Alt+T: Team view (ESC prefix or macOS Option+T = †)
+    if ((key.meta && input === "t") || input === "†") {
+      actions.onToggleTeam?.();
+      return;
+    }
+
     // Alt+L: Toggle the orchestrator activity feed (ESC prefix or macOS Option+L = ¬)
     if ((key.meta && input === "l") || input === "¬") {
       orchestratorStore.getState().toggleFeed();
+      return;
+    }
+
+    // Alt+K: the active session's team memory context (ESC prefix or macOS Option+K = ˚)
+    if (((key.meta && input === "k") || input === "˚") && store.activeSessionId) {
+      contextTracker.getState().toggleDetail();
       return;
     }
 

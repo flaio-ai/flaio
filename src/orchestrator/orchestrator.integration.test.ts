@@ -200,11 +200,14 @@ afterAll(() => {
   if (root) fs.rmSync(root, { recursive: true, force: true });
 });
 
-describe("orchestrator tools over the MCP bridge with a session-bound token", () => {
+// Ordered: the last test audits the activity log the earlier calls wrote, so
+// this suite is never shuffled, even under --sequence.shuffle.
+describe("orchestrator tools over the MCP bridge with a session-bound token", { shuffle: false }, () => {
   it("offers exactly the implemented tools and keeps the schedule tools pending", () => {
     // This build: the session tools, handoff (src/handoff) and team memory (src/memory).
     expect(offeredTools("orchestrator").sort()).toEqual(
       [
+        "cite_team_memory",
         "handoff_session",
         "list_sessions",
         "notify_user",

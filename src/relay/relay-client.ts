@@ -59,6 +59,9 @@ import {
 import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
 import { RateLimiter } from "./rate-limiter.js";
+import { createRelayLiveWork, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
+import { ViewerAccess } from "./viewer-access.js";
+import { applyWebAnswer } from "./web-answer.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
 import { sessionMetadataStore } from "../agents/session-metadata.js";
@@ -211,6 +214,8 @@ export class RelayClient extends EventEmitter {
   private trackedSessions = new Map<string, TrackedSession>();
   /** Lineage key each session was last registered with (re-register when it changes). */
   private registeredLineage = new Map<string, string>();
+  /** Sessions the relay refused to register (id held by another user): kept local. */
+  private refusedSessions: ReadonlySet<string> = new Set();
   private replayBuffer: ReplayBuffer;
   private storeUnsub: (() => void) | null = null;
 
@@ -251,6 +256,17 @@ export class RelayClient extends EventEmitter {
   private inputLimiter = new RateLimiter(30, 30); // 30 inputs/sec per key
   private browseLimiter = new RateLimiter(10, 10); // 10 browse requests/sec
   private createSessionLimiter = new RateLimiter(1, 0.2); // 1 per 5 seconds
+  private answerLimiter = new RateLimiter(5, 1); // 5 answers burst, 1/sec per session
+
+  // Teammates watching read-only: they get the E2E key, never input
+  private viewerAccess = new ViewerAccess();
+
+  // Attention items, orchestrator plan and answers from the web
+  private liveWork = createRelayLiveWork({
+    send: (msg) => this.send(msg),
+    allowAnswer: (sessionId) => this.answerLimiter.allow(sessionId),
+    log: (line) => debugLog(line),
+  });
 
   // Cached driver list (avoids re-checking installed status on every poll)
   private cachedDriversResult: Array<{ name: string; displayName: string; installed: boolean; models: any[] }> | null = null;
@@ -493,6 +509,7 @@ export class RelayClient extends EventEmitter {
         }
 
         // Clear viewer keys on disconnect — viewers must re-handshake
+        this.viewerAccess.clear();
         for (const tracked of this.trackedSessions.values()) {
           tracked.viewerKeys.clear();
         }
@@ -567,6 +584,10 @@ export class RelayClient extends EventEmitter {
         break;
 
       case "relay_input":
+        if (!this.viewerAccess.mayInput(msg.sessionId, msg.viewerId)) {
+          debugLog(`relay: refusing input from read-only viewer ${msg.viewerId} on ${msg.sessionId}`);
+          break;
+        }
         this.handleRelayInput(msg.sessionId, msg.data);
         break;
 
@@ -575,13 +596,15 @@ export class RelayClient extends EventEmitter {
         break;
 
       case "relay_viewer_joined":
-        debugLog(`relay: viewer ${msg.viewerId} joined session ${msg.sessionId}`);
+        debugLog(`relay: viewer ${msg.viewerId} joined session ${msg.sessionId}${msg.readonly ? " (read-only)" : ""}`);
+        this.viewerAccess.note(msg.sessionId, msg.viewerId, msg.readonly);
         updateViewerCount(msg.sessionId, 1);
         break;
 
       case "relay_viewer_left":
         debugLog(`relay: viewer ${msg.viewerId} left session ${msg.sessionId}`);
         updateViewerCount(msg.sessionId, -1);
+        this.viewerAccess.leave(msg.sessionId, msg.viewerId);
         this.cleanupViewerCrypto(msg.sessionId, msg.viewerId);
         this.browseLimiter.removeKey(msg.viewerId);
         this.inputLimiter.removeKey(msg.viewerId);
@@ -611,10 +634,17 @@ export class RelayClient extends EventEmitter {
         break;
 
       case "relay_viewer_public_key":
+        // A read-only teammate gets the key too (output only): the relay lets a
+        // read-only viewer offer a key for itself alone, and input stays refused.
+        this.viewerAccess.note(msg.sessionId, msg.viewerId, msg.readonly);
         this.handleViewerPublicKey(msg.sessionId, msg.viewerId, msg.publicKey);
         break;
 
       case "relay_encrypted_input":
+        if (!this.viewerAccess.mayInput(msg.sessionId, msg.viewerId)) {
+          debugLog(`relay: refusing encrypted input from read-only viewer ${msg.viewerId} on ${msg.sessionId}`);
+          break;
+        }
         this.handleEncryptedInput(msg.sessionId, msg.viewerId, msg.data);
         break;
 
@@ -663,6 +693,10 @@ export class RelayClient extends EventEmitter {
         this.handleRepoDetected(msg);
         break;
 
+      case "relay_session_register_refused":
+        this.handleRegisterRefused(msg.sessionId);
+        break;
+
       case "relay_team_memory":
         teamMemory.handleTeamMemory(msg);
         break;
@@ -673,6 +707,10 @@ export class RelayClient extends EventEmitter {
 
       case "relay_memory_propose_result":
         teamMemory.handleProposeResult(msg);
+        break;
+
+      case "relay_answer_attention":
+        void applyWebAnswer(msg, webAnswerDeps(this.liveWork));
         break;
     }
   }
@@ -855,6 +893,7 @@ export class RelayClient extends EventEmitter {
       repoFullName: msg.repoFullName,
       settings: msg.settings,
       enforced: msg.enforced,
+      sessionSummariesEnabled: msg.sessionSummariesEnabled === true,
     });
 
     this.emit("repo_detected", {
@@ -1460,6 +1499,7 @@ export class RelayClient extends EventEmitter {
         const known = this.registeredLineage.get(s.id);
         if (known !== undefined && known !== lineageKey(this.lineageFor(s))) this.registerSession(s.id);
       }
+      this.liveWork.sessionsChanged();
 
       // Fast path: same length and same IDs in order → no add/remove
       if (
@@ -1502,6 +1542,7 @@ export class RelayClient extends EventEmitter {
           }
           this.replayBuffer.remove(id);
           this.registeredLineage.delete(id);
+          this.answerLimiter.removeKey(id);
           setSessionEncryptionStatus(id, "none");
           this.send({ type: "cli_unregister_session", sessionId: id });
         }
@@ -1605,8 +1646,10 @@ export class RelayClient extends EventEmitter {
       }
     };
     session.on("metadata", onMetadata);
+    const detachAttention = this.liveWork.attach(sessionId, session);
 
     tracked.statusUnsub = () => {
+      detachAttention();
       session.removeListener("status", onStatus);
       session.removeListener("metadata", onMetadata);
       if (tracked.metadataTimer) {
@@ -1619,6 +1662,7 @@ export class RelayClient extends EventEmitter {
   }
 
   private untrackSession(tracked: TrackedSession): void {
+    this.viewerAccess.forgetSession(tracked.sessionId);
     if (tracked.rawDataUnsub) {
       tracked.rawDataUnsub();
       tracked.rawDataUnsub = null;
@@ -1656,7 +1700,20 @@ export class RelayClient extends EventEmitter {
     }
   }
 
+  /**
+   * The relay holds another user's session under this id. It refuses rather
+   * than replacing it, so this session stays local: it is not re-registered
+   * on reconnect or lineage changes, which would only be refused again.
+   */
+  private handleRegisterRefused(sessionId: string): void {
+    this.refusedSessions = new Set([...this.refusedSessions, sessionId]);
+    // eslint-disable-next-line functional/immutable-data -- edge registry of the relay connection: lineage last registered per session
+    this.registeredLineage.delete(sessionId);
+    debugLog(`relay: session ${sessionId} not shared, its id is in use by another user on the relay`);
+  }
+
   private registerSession(sessionId: string): void {
+    if (this.refusedSessions.has(sessionId)) return;
     const sessionState = appStore.getState().sessions.find((s) => s.id === sessionId);
     const instance = getSessionInstance(sessionId);
     if (!sessionState || !instance) return;
@@ -1678,7 +1735,9 @@ export class RelayClient extends EventEmitter {
       interactive: sessionState.interactive,
       command: sessionState.command,
       ...lineage,
+      ...workspaceClaim(),
     });
+    this.liveWork.afterRegister(sessionId);
 
     // Send metadata if available (e.g. on reconnect)
     const meta = sessionMetadataStore.get(sessionId);

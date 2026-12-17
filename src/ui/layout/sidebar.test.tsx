@@ -6,6 +6,8 @@ import { orchestratorStore } from "../../orchestrator/orchestrator-store.js";
 import type { SessionState } from "../../store/app-store.js";
 import { stripAnsi } from "../../strip-ansi.js";
 import { Sidebar } from "./sidebar.js";
+import { planLineFor } from "../session-plan.js";
+import type { OrchestratorPlan } from "../../contracts/live-sessions.js";
 
 /** A stdout Ink can render into; keeps the last frame. */
 class FakeStdout extends EventEmitter {
@@ -33,9 +35,13 @@ const session = (id: string, patch: Partial<SessionState> = {}): SessionState =>
 
 let unmount: (() => void) | null = null;
 
-async function draw(sessions: SessionState[], activeSessionId: string | null = null): Promise<FakeStdout> {
+async function draw(
+  sessions: SessionState[],
+  activeSessionId: string | null = null,
+  plan: { sessionId: string; plan: OrchestratorPlan } | null = null,
+): Promise<FakeStdout> {
   const stdout = new FakeStdout();
-  const instance = render(<Sidebar sessions={sessions} activeSessionId={activeSessionId} width={24} detectedAgents={[]} />, {
+  const instance = render(<Sidebar sessions={sessions} activeSessionId={activeSessionId} width={24} detectedAgents={[]} plan={plan} />, {
     stdout: stdout as unknown as NodeJS.WriteStream,
     debug: true,
     exitOnCtrlC: false,
@@ -147,5 +153,42 @@ describe("Sidebar", () => {
     expect(frame).toMatch(/Orchestrator\s+error/);
     expect(frame).toMatch(/The gemini driver/);
     expect(frame).toMatch(/cannot run the/);
+  });
+
+  it("shows the orchestrator's plan in the tree: progress on ◎, the step on ↳, closed steps under them", async () => {
+    const plan: OrchestratorPlan = {
+      steps: [
+        { id: "session-3", title: "Add login form", status: "running", childSessionId: "session-3" },
+        { id: "session-4", title: "Fix flaky test", status: "blocked", childSessionId: "session-4" },
+        { id: "gone", title: "Write docs", status: "done" },
+      ],
+      updatedAt: 1,
+    };
+    const out = await draw(
+      [
+        session("session-1", { cwd: "/work/site" }),
+        session("session-2", { isOrchestrator: true, cwd: "/cfg/orchestrator/workspace" }),
+        session("session-3", { cwd: "/work/api", startedBy: "orchestrator", parentSessionId: "session-2", status: "running" }),
+        session("session-4", { cwd: "/work/web", startedBy: "orchestrator", parentSessionId: "session-2", status: "waiting_permission" }),
+      ],
+      null,
+      { sessionId: "session-2", plan },
+    );
+    const frame = out.last();
+    const pos = (text: string) => frame.indexOf(text);
+    expect(frame).toContain("▰▱▱▱ 1/3 · 1 blocked");
+    expect(frame).toContain("▸ Add login form");
+    expect(frame).toContain("! Fix flaky test");
+    expect(pos("✓ Write docs")).toBeGreaterThan(pos("! Fix flaky test"));
+    expect(pos("✓ Write docs")).toBeLessThan(pos("1 site"));
+    for (const line of frame.split("\n")) expect(line.trimEnd().length).toBeLessThanOrEqual(24);
+  });
+
+  it("keeps agent · activity when there is no plan, or for sessions outside it", () => {
+    const plan: OrchestratorPlan = { steps: [{ id: "a", title: "t", status: "done", childSessionId: "a" }], updatedAt: 1 };
+    expect(planLineFor("x", "plain", { sessionId: "o", plan })).toBeNull();
+    expect(planLineFor("o", "orchestrator", null)).toBeNull();
+    expect(planLineFor("o", "orchestrator", { sessionId: "o", plan: { steps: [], updatedAt: 1 } })).toBeNull();
+    expect(planLineFor("b", "child", { sessionId: "o", plan })).toBeNull();
   });
 });

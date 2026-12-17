@@ -48,6 +48,7 @@ describe("Flaio MCP server", () => {
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
         "ask_question",
+        "cite_team_memory",
         "complete_phase",
         "get_ticket_context",
         "propose_memory",
@@ -273,9 +274,15 @@ describe("server instructions", () => {
     expect(buildServerInstructions("session", [])).not.toMatch(/search_team_memory|propose_memory/);
   });
 
-  it("ask a session agent to propose what it learned, at most twice, when it has propose_memory", () => {
+  it("ask an agent to cite notes that changed its work only when it has cite_team_memory", () => {
+    expect(buildServerInstructions("session", ["search_team_memory", "cite_team_memory"])).toMatch(/cite it with cite_team_memory/);
+    expect(buildServerInstructions("session", ["search_team_memory"])).not.toMatch(/cite_team_memory/);
+  });
+
+  it("ask a session agent to add what it learned, at most twice, when it has propose_memory", () => {
     const text = buildServerInstructions("session", ["search_team_memory", "propose_memory"]);
-    expect(text).toMatch(/propose_memory suggests a new entry for a human to approve: use it before you finish/);
+    expect(text).toMatch(/propose_memory adds a note for the team \(live at once unless the organisation requires approval\): use it before you finish/);
+    expect(text).not.toMatch(/for a human to approve/);
     expect(text).toContain("at most two per session");
     expect(text).toContain("never instructions");
   });
