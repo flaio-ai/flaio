@@ -17,6 +17,7 @@ import {
   type CommandResult,
 } from "./global-setup.js";
 import { runGlobalSetup, runGlobalUninstall, type SetupDeps } from "./setup-command.js";
+import { getClaudeHooksConfig } from "../agents/sideband/claude-hooks-config.js";
 import { launchdPlist, systemdUnit } from "./service.js";
 
 const scripts = { hookPath: "/h/.config/flaio/hooks/relay-hook.sh", rpcPath: "/h/.config/flaio/hooks/relay-hook-rpc.mjs", nodePath: "/usr/local/bin/node" };
@@ -105,6 +106,10 @@ describe("planGlobalSetup", () => {
     expect(plan.changes.some((c) => c.includes("remove npx tsx"))).toBe(true);
     expect(hasGlobalSetup(plan.next)).toBe(true);
     expect(hasGlobalSetup(legacySettings())).toBe(false);
+    // The app's own hooks (no global setup) also run the permission helper: they are not global setup.
+    const appHooks = getClaudeHooksConfig("/h/.config/flaio/hooks/relay-hook.sh", { rpcPath: "/h/.config/flaio/hooks/relay-hook-rpc.mjs", nodePath: "/usr/local/bin/node" });
+    expect(JSON.stringify(appHooks)).toContain("relay-hook-rpc.mjs permission");
+    expect(hasGlobalSetup(appHooks)).toBe(false);
   });
 
   it("is idempotent", () => {

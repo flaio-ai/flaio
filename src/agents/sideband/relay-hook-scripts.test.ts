@@ -244,6 +244,50 @@ describe("relay-hook-rpc.mjs", () => {
     expect(daemon.received).toEqual([]);
   });
 
+  it("notification in a Flaio tab goes to the app's hooks.sock, as the old notification-hook.ts did; elsewhere it does nothing", async () => {
+    const dir = path.join(root, "sb");
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "owner.pid"), "4242\n");
+    const appSock = path.join(root, "a.sock");
+    const app = fakeDaemon(appSock, (_m, s) => s.end(JSON.stringify({ type: "ack", payload: {} }) + "\n"));
+    await app;
+    const payload = JSON.stringify({ session_id: "s-1", cwd: "/w", message: "Done: tests pass", title: "Claude" });
+    const r = await run(process.execPath, [rpcPath, "notification"], payload, baseEnv({ FLAIO_SIDEBAND_DIR: dir, FLAIO_HOOK_SOCKET: appSock }));
+    expect(r).toMatchObject({ code: 0, stdout: "" });
+    expect(app.received).toEqual([
+      { type: "notification", payload: { sessionId: "s-1", cwd: "/w", message: "Done: tests pass", title: "Claude" } },
+    ]);
+
+    const outside = await run(process.execPath, [rpcPath, "notification"], payload, baseEnv({ FLAIO_HOOK_SOCKET: appSock }));
+    expect(outside).toMatchObject({ code: 0, stdout: "" });
+    expect(app.received).toHaveLength(1);
+  });
+
+  it.skipIf(typeof process.getuid !== "function")(
+    "without FLAIO_HOOK_SOCKET, uses the default app socket only when its directory is private",
+    async () => {
+      const tmp = path.join(root, "tmp");
+      const sockDir = path.join(tmp, `flaio-${process.getuid?.()}`);
+      fs.mkdirSync(sockDir, { recursive: true, mode: 0o755 });
+      fs.chmodSync(sockDir, 0o755);
+      const dir = path.join(root, "sb");
+      fs.mkdirSync(dir);
+      const app = fakeDaemon(path.join(sockDir, "hooks.sock"), (_m, s) =>
+        s.end(JSON.stringify({ type: "permission_reply", payload: { allowed: true } }) + "\n"),
+      );
+      await app;
+      const env = baseEnv({ FLAIO_SIDEBAND_DIR: dir, TMPDIR: tmp });
+      const open = await run(process.execPath, [rpcPath, "permission"], START, env);
+      expect(open).toMatchObject({ code: 0, stdout: "" });
+      expect(app.received).toEqual([]);
+
+      fs.chmodSync(sockDir, 0o700);
+      const owned = await run(process.execPath, [rpcPath, "permission"], START, env);
+      expect(JSON.parse(owned.stdout).hookSpecificOutput.decision).toEqual({ behavior: "allow" });
+      expect(app.received).toHaveLength(1);
+    },
+  );
+
   it("await-reply exits 2 with the prefixed reply on stderr (wakes the session)", async () => {
     const daemon = fakeDaemon(sockPath, (_m, s) => s.end(JSON.stringify({ v: 1, type: "reply", text: "Blue." }) + "\n"));
     await daemon;

@@ -48,7 +48,7 @@ vi.mock("../../../terminal/pty-manager.js", async () => {
 
 const saved = {
   HOME: process.env.HOME,
-  RELAY_URL: process.env.RELAY_URL,
+  FLAIO_RELAY_URL: process.env.FLAIO_RELAY_URL,
   FLAIO_HOOK_SOCKET: process.env.FLAIO_HOOK_SOCKET,
 };
 
@@ -184,7 +184,7 @@ beforeAll(async () => {
     });
   });
   const { port } = wss.address() as { port: number };
-  process.env.RELAY_URL = `ws://127.0.0.1:${port}`;
+  process.env.FLAIO_RELAY_URL = `ws://127.0.0.1:${port}`;
 
   app = {
     RelayClient: (await import("../../relay-client.js")).RelayClient,

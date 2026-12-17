@@ -66,6 +66,12 @@
             "type": "command",
             "command": "/h/.config/flaio/hooks/relay-hook.sh Notification",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs notification",
+            "timeout": 10,
+            "async": true
           }
         ]
       }
@@ -255,6 +261,12 @@
             "type": "command",
             "command": "\"/Users/a b/relay-hook.sh\" Notification",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" notification",
+            "timeout": 10,
+            "async": true
           }
         ]
       }
@@ -446,6 +458,12 @@
                 "type": "command",
                 "command": "/h/.config/flaio/hooks/relay-hook.sh Notification",
                 "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs notification",
+                "timeout": 10,
+                "async": true
               }
             ]
           }
@@ -571,6 +589,7 @@
     },
     "changes": [
       "Notification: add /h/.config/flaio/hooks/relay-hook.sh Notification",
+      "Notification: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs notification",
       "PermissionDenied: add /h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
       "PermissionRequest: add /h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
       "PermissionRequest: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
@@ -610,6 +629,12 @@
                 "type": "command",
                 "command": "/h/.config/flaio/hooks/relay-hook.sh Notification",
                 "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs notification",
+                "timeout": 10,
+                "async": true
               }
             ]
           }
@@ -818,6 +843,7 @@
     "changes": [
       "Notification: remove npx tsx /Users/u/code-relay/src/hooks/notification-hook.ts",
       "Notification: add /h/.config/flaio/hooks/relay-hook.sh Notification",
+      "Notification: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs notification",
       "PermissionDenied: add /h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
       "PermissionRequest: add /h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
       "PermissionRequest: add /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",
@@ -862,6 +888,12 @@
                 "type": "command",
                 "command": "/h/.config/flaio/hooks/relay-hook.sh Notification",
                 "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "/usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs notification",
+                "timeout": 10,
+                "async": true
               }
             ]
           }
@@ -1089,6 +1121,12 @@
                 "type": "command",
                 "command": "\"/Users/a b/relay-hook.sh\" Notification",
                 "timeout": 5
+              },
+              {
+                "type": "command",
+                "command": "\"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" notification",
+                "timeout": 10,
+                "async": true
               }
             ]
           }
@@ -1296,7 +1334,9 @@
     },
     "changes": [
       "Notification: remove /h/.config/flaio/hooks/relay-hook.sh Notification",
+      "Notification: remove /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs notification",
       "Notification: add \"/Users/a b/relay-hook.sh\" Notification",
+      "Notification: add \"/opt/my node/node\" \"/Users/a \\$b/relay-hook-rpc.mjs\" notification",
       "PermissionDenied: remove /h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
       "PermissionDenied: add \"/Users/a b/relay-hook.sh\" PermissionDenied",
       "PermissionRequest: remove /h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
@@ -1428,6 +1468,7 @@
     },
     "changes": [
       "Notification: remove /h/.config/flaio/hooks/relay-hook.sh Notification",
+      "Notification: remove /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs notification",
       "PermissionDenied: remove /h/.config/flaio/hooks/relay-hook.sh PermissionDenied",
       "PermissionRequest: remove /h/.config/flaio/hooks/relay-hook.sh PermissionRequest",
       "PermissionRequest: remove /usr/local/bin/node /h/.config/flaio/hooks/relay-hook-rpc.mjs permission",

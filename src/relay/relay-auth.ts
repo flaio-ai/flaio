@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getConfigDir } from "../config/config.js";
 import { settingsStore } from "../store/settings-store.js";
+import { authEndpoint, tokenEndpoint } from "./endpoints.js";
 import {
   identifyCliUser,
   clearCliUser,
@@ -20,8 +21,8 @@ import { CLI_CLIENT_HEADER, cliExchangeUrl, type LoginTokens } from "./login-exc
 export async function login(
   opts: { quiet?: boolean } = {},
 ): Promise<{ success: boolean; error?: string }> {
-  const authBaseUrl = process.env.AUTH_URL || settingsStore.getState().config.relay.authUrl;
-  const exchangeUrl = cliExchangeUrl(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL);
+  const authBaseUrl = authEndpoint(settingsStore.getState().config.relay.authUrl);
+  const exchangeUrl = cliExchangeUrl(tokenEndpoint());
   if (!exchangeUrl) return { success: false, error: "The token URL must end in /cli-token." };
   const outcome = await runBrowserLogin({
     authBaseUrl,
@@ -71,7 +72,7 @@ export function logout(): Promise<void> {
     refreshToken: undefined,
   });
   if (!refreshToken) return Promise.resolve();
-  return fetch(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL, {
+  return fetch(tokenEndpoint(), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ grant_type: "revoke", refresh_token: refreshToken }),
@@ -97,9 +98,6 @@ export function getAuthToken(): string | null {
   const { config } = settingsStore.getState();
   return config.relay.authToken ?? null;
 }
-
-/** Base URL for the CLI token endpoint. */
-const CLI_TOKEN_URL = "https://flaio.ai/api/auth/cli-token";
 
 export type RefreshResult =
   | { ok: true; token: string }
@@ -182,7 +180,7 @@ async function doRefresh(): Promise<RefreshResult> {
 
     let res: Response;
     try {
-      res = await fetch(process.env.CLI_TOKEN_URL || CLI_TOKEN_URL, {
+      res = await fetch(tokenEndpoint(), {
         method: "POST",
         // Opts into refresh-token rotation: the reply carries a new refresh token, stored below.
         headers: { "Content-Type": "application/json", ...CLI_CLIENT_HEADER },

@@ -16,6 +16,7 @@ import {
 } from "./relay-protocol.js";
 import { ticketTracker } from "./ticket-tracker.js";
 import { createWorktree, autoSaveAllWorktrees, pruneStaleEntries } from "./worktree-manager.js";
+import { relayEndpoint } from "./endpoints.js";
 import {
   setRelayConnectionStatus,
   setRelayNeedsLogin,
@@ -462,7 +463,7 @@ export class RelayClient extends EventEmitter {
       // Dynamic import — ws is a dependency we expect to be available
       const { default: WebSocket } = await import("ws");
 
-      const relayUrl = process.env.RELAY_URL || settingsStore.getState().config.relay.relayUrl;
+      const relayUrl = relayEndpoint(settingsStore.getState().config.relay.relayUrl);
       this.ws = new WebSocket(relayUrl);
 
       this.ws.on("open", () => {

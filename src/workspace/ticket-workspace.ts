@@ -17,6 +17,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { PR_WORKSPACE_FILES, TICKET_WORKSPACE_DIR, TICKET_WORKSPACE_FILES } from "../contracts/mcp-tools.js";
+import { isSymlinkSync } from "./no-symlink.js";
 
 export type TicketWorkspaceFile = keyof typeof TICKET_WORKSPACE_FILES;
 
@@ -145,14 +146,6 @@ export class WorkspacePathError extends Error {
   constructor(readonly target: string) {
     super(`Refusing to use Flaio ticket workspace path ${target}: it is a symlink`);
     this.name = "WorkspacePathError";
-  }
-}
-
-function isSymlinkSync(p: string): boolean {
-  try {
-    return fs.lstatSync(p).isSymbolicLink();
-  } catch {
-    return false;
   }
 }
 

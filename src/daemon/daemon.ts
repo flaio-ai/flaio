@@ -21,6 +21,7 @@ import { readTranscriptFrom } from "./transcript.js";
 import { isUserMcpRegistered } from "./global-setup.js";
 import { DaemonMcpBridge } from "./mcp-bridge.js";
 import { TeamMemory } from "../memory/team-memory.js";
+import { relayEndpoint } from "../relay/endpoints.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -78,7 +79,7 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
   // Its callbacks reach `sessions` and `memory`, which exist before `relay.start()` runs.
   const relay = new DaemonRelayConnection({
     connect: connectRelay,
-    relayUrl: () => process.env.RELAY_URL || settingsStore.getState().config.relay.relayUrl,
+    relayUrl: () => relayEndpoint(settingsStore.getState().config.relay.relayUrl),
     getToken: storedToken,
     refreshToken: async () => {
       const r = await refreshAuthTokenDetailed();

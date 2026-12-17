@@ -83,13 +83,10 @@
   },
   "src/agents/sideband/hook-scripts.ts": {
     "functional/immutable-data": {
-      "count": 9
-    },
-    "functional/no-let": {
       "count": 2
     },
     "functional/no-loop-statements": {
-      "count": 6
+      "count": 2
     }
   },
   "src/agents/sideband/sideband-receiver.ts": {
@@ -264,35 +261,6 @@
       "count": 3
     },
     "functional/no-loop-statements": {
-      "count": 2
-    }
-  },
-  "src/hooks/hook.ts": {
-    "functional/no-let": {
-      "count": 2
-    }
-  },
-  "src/hooks/install.ts": {
-    "functional/immutable-data": {
-      "count": 6
-    },
-    "functional/no-let": {
-      "count": 1
-    },
-    "functional/no-loop-statements": {
-      "count": 3
-    },
-    "no-param-reassign": {
-      "count": 3
-    }
-  },
-  "src/hooks/notification-hook.ts": {
-    "functional/no-let": {
-      "count": 2
-    }
-  },
-  "src/hooks/post-tool-hook.ts": {
-    "functional/no-let": {
       "count": 2
     }
   },

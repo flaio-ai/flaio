@@ -1,9 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
-import os from "node:os";
 import * as Sentry from "@sentry/node";
+import { readHeartbeatFile, removeHeartbeatFile, writeHeartbeatFile } from "./heartbeat-file.js";
 
-const HEARTBEAT_PATH = path.join(os.tmpdir(), "flaio-cli-heartbeat.json");
 const HEARTBEAT_INTERVAL_MS = 30_000; // 30s
 
 interface HeartbeatData {
@@ -22,8 +19,9 @@ let startTime = 0;
 /** Call on startup AFTER initSentry — detects previous unclean shutdown */
 export function checkPreviousCrash(): void {
   try {
-    if (!fs.existsSync(HEARTBEAT_PATH)) return;
-    const raw = JSON.parse(fs.readFileSync(HEARTBEAT_PATH, "utf-8")) as HeartbeatData;
+    const text = readHeartbeatFile();
+    if (text === null) return;
+    const raw = JSON.parse(text) as HeartbeatData;
     // If PID is still alive, another instance is running — don't report
     try {
       process.kill(raw.pid, 0);
@@ -44,11 +42,11 @@ export function checkPreviousCrash(): void {
         startedAt: new Date(raw.startedAt).toISOString(),
       },
     });
-    fs.unlinkSync(HEARTBEAT_PATH);
+    removeHeartbeatFile();
   } catch {
     // Best effort — don't block startup
     try {
-      fs.unlinkSync(HEARTBEAT_PATH);
+      removeHeartbeatFile();
     } catch {}
   }
 }
@@ -68,7 +66,7 @@ export function stopHeartbeat(): void {
     heartbeatTimer = null;
   }
   try {
-    fs.unlinkSync(HEARTBEAT_PATH);
+    removeHeartbeatFile();
   } catch {}
 }
 
@@ -84,6 +82,6 @@ function writeHeartbeat(getSessionCount: () => number): void {
     uptimeHours: Math.round(((Date.now() - startTime) / 3600000) * 100) / 100,
   };
   try {
-    fs.writeFileSync(HEARTBEAT_PATH, JSON.stringify(data), "utf-8");
+    writeHeartbeatFile(JSON.stringify(data));
   } catch {}
 }

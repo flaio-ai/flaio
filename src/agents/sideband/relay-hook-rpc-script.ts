@@ -14,6 +14,9 @@
 //                                      wait for a free-text reply from the
 //                                      web; print it to stderr and exit 2,
 //                                      which wakes the idle session.
+//   relay-hook-rpc.mjs notification    Notification, registered async: a Flaio
+//                                      tab's notification goes to the app's
+//                                      hooks.sock (Slack); nothing otherwise.
 //   relay-hook-rpc.mjs forward         Fallback for relay-hook.sh when `nc` is
 //                                      missing: send one stdin line as is.
 //
@@ -22,9 +25,12 @@
 // exist; do nothing for summary runs (FLAIO_SUMMARY_RUN=1).
 //
 // Managed sessions (started by a Flaio tab; same owner.pid rule as
-// relay-hook.sh) keep the Flaio app's own path: their PermissionRequest goes to
-// the app's hooks.sock (what the old global hooks/hook.ts did), and the other
-// modes do nothing.
+// relay-hook.sh) keep the Flaio app's own path: their PermissionRequest and
+// Notification go to the app's hooks.sock (what the old `npx tsx` hooks/hook.ts
+// and notification-hook.ts did), and the other modes do nothing. Without
+// FLAIO_HOOK_SOCKET, the default socket is only used when its directory is
+// owned by this user and closed to others (on Linux it is under the shared
+// /tmp); otherwise the app's fallback under ~/.config/flaio/run is tried.
 //
 // The script is plain JavaScript kept in a String.raw template: it must not
 // contain a backtick or a dollar-brace sequence. relay-hook-rpc-script.test.ts
@@ -45,6 +51,7 @@ const daemonSocket = env.FLAIO_DAEMON_SOCKET || path.join(os.homedir(), ".config
 const SESSION_START_BUDGET_MS = Number(env.FLAIO_HOOK_SESSION_START_MS) || 3000;
 const PERMISSION_BUDGET_MS = Number(env.FLAIO_HOOK_PERMISSION_MS) || 590000;
 const REPLY_BUDGET_MS = Number(env.FLAIO_HOOK_REPLY_MS) || 3590000;
+const NOTIFICATION_BUDGET_MS = 5000;
 const REPLY_PREFIX = "[Flaio reply from the user] ";
 
 function quit(code) {
@@ -175,16 +182,28 @@ function decisionFrom(msg, requestId) {
   return "local";
 }
 
+function isPrivateDir(dir) {
+  if (typeof process.getuid !== "function") return true;
+  try {
+    const st = fs.lstatSync(dir);
+    return st.isDirectory() && st.uid === process.getuid() && (st.mode & 0o077) === 0;
+  } catch {
+    return false;
+  }
+}
+
 function appHookSocket() {
   if (env.FLAIO_HOOK_SOCKET) return env.FLAIO_HOOK_SOCKET;
   const tag = typeof process.getuid === "function" ? String(process.getuid()) : "user";
-  return path.join(os.tmpdir(), "flaio-" + tag, "hooks.sock");
+  const dirs = [path.join(os.tmpdir(), "flaio-" + tag), path.join(os.homedir(), ".config", "flaio", "run")];
+  const dir = dirs.find((d) => isPrivateDir(d) && socketExists(path.join(d, "hooks.sock")));
+  return dir ? path.join(dir, "hooks.sock") : "";
 }
 
 // The Flaio app's own permission path for its tabs (Slack and web approvals).
 function managedPermission(payload) {
   const sock = appHookSocket();
-  if (!socketExists(sock)) quit(0);
+  if (!sock || !socketExists(sock)) quit(0);
   const message = {
     type: "permission_request",
     payload: {
@@ -201,6 +220,18 @@ function managedPermission(payload) {
     process.stdout.write(permissionOutput(allowed ? { behavior: "allow" } : { behavior: "deny", message: text }));
     return true;
   }, () => quit(0));
+}
+
+// A Flaio tab's notification, for the app to post to Slack (as the old notification-hook.ts did).
+function notification(payload) {
+  if (!isManaged()) quit(0);
+  const sock = appHookSocket();
+  if (!sock || !socketExists(sock)) quit(0);
+  const message = {
+    type: "notification",
+    payload: { sessionId: payload.session_id, cwd: payload.cwd, message: payload.message, title: payload.title },
+  };
+  request(sock, message, NOTIFICATION_BUDGET_MS, () => true, () => quit(0));
 }
 
 function permission(payload) {
@@ -258,6 +289,7 @@ function main() {
   if (mode === "session-start") return sessionStart(payload);
   if (mode === "permission") return permission(payload);
   if (mode === "await-reply") return awaitReply(payload);
+  if (mode === "notification") return notification(payload);
   quit(0);
 }
 

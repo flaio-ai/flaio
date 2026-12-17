@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WebSocketServer } from "ws";
 
-const saved = { HOME: process.env.HOME, RELAY_URL: process.env.RELAY_URL };
+const saved = { HOME: process.env.HOME, FLAIO_RELAY_URL: process.env.FLAIO_RELAY_URL };
 
 let home: string;
 let settingsFile: string;
@@ -87,14 +87,14 @@ beforeAll(async () => {
     });
   });
   await new Promise((r) => wss.once("listening", r));
-  process.env.RELAY_URL = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`;
+  process.env.FLAIO_RELAY_URL = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`;
 });
 
 afterAll(async () => {
   await new Promise((r) => wss.close(r));
   process.env.HOME = saved.HOME;
-  if (saved.RELAY_URL === undefined) delete process.env.RELAY_URL;
-  else process.env.RELAY_URL = saved.RELAY_URL;
+  if (saved.FLAIO_RELAY_URL === undefined) delete process.env.FLAIO_RELAY_URL;
+  else process.env.FLAIO_RELAY_URL = saved.FLAIO_RELAY_URL;
 });
 
 beforeEach(() => {

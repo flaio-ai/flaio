@@ -169,10 +169,10 @@ export function AgentsSettingsContent({ isActive }: AgentsSettingsContentProps):
     ));
     setHooksError(null);
     try {
-      const { hookPath, statusLinePath } = await installHookScripts();
+      const { hookPath, statusLinePath, rpcPath } = await installHookScripts();
 
       const claudeSettingsPath = path.join(os.homedir(), ".claude", "settings.json");
-      const hooksCfg = getClaudeHooksConfig(hookPath);
+      const hooksCfg = getClaudeHooksConfig(hookPath, { rpcPath, nodePath: process.execPath });
       const statusLineCfg = getClaudeStatusLineConfig(statusLinePath);
       await mergeSettingsFile(claudeSettingsPath, { ...hooksCfg, ...statusLineCfg });
 

@@ -63,6 +63,7 @@ export const HOOK_TIMEOUTS = {
   observe: 5,
   sessionStart: 5,
   permission: 600,
+  notification: 10,
   awaitReply: 3600,
 } as const;
 
@@ -103,6 +104,11 @@ const LEGACY_MARKERS = ["src/hook.js", "src/stop-hook.js", "src/post-tool-hook.j
 export function isFlaioHookCommand(command: string): boolean {
   if (FLAIO_DIR_RE.test(command) && FLAIO_SCRIPT_RE.test(command)) return true;
   if (/relay-hook-rpc\.mjs/.test(command) && /flaio/.test(command)) return true;
+  return isLegacyFlaioHookCommand(command);
+}
+
+/** True for the old per-app hooks (`npx tsx …/hooks/hook.ts` and older `src/*.js` paths) Flaio no longer installs. */
+export function isLegacyFlaioHookCommand(command: string): boolean {
   if (LEGACY_TS_HOOK_RE.test(command)) return true;
   return LEGACY_MARKERS.some((m) => command.includes(m) && /code-relay|flaio/.test(command));
 }
@@ -115,20 +121,25 @@ function commandOf(hook: unknown): string | null {
   return isRecord(hook) && typeof hook.command === "string" ? hook.command : null;
 }
 
-/** True when `flaio setup --global` hooks are in these settings (the permission helper is the marker). */
+/**
+ * True when `flaio setup --global` hooks are in these settings. The marker is
+ * the Stop `await-reply` helper, which only global setup writes (the app's own
+ * hooks also run the permission helper, so that one can't tell them apart).
+ */
 export function hasGlobalSetup(settings: ClaudeSettings): boolean {
   const hooks = settings.hooks;
   if (!isRecord(hooks)) return false;
-  const entries = hooks.PermissionRequest;
+  const entries = hooks.Stop;
   if (!Array.isArray(entries)) return false;
   return entries.some(
-    (e) => isRecord(e) && Array.isArray(e.hooks) && e.hooks.some((h) => /relay-hook-rpc\.mjs["']?\s+permission/.test(commandOf(h) ?? "")),
+    (e) => isRecord(e) && Array.isArray(e.hooks) && e.hooks.some((h) => /relay-hook-rpc\.mjs["']?\s+await-reply/.test(commandOf(h) ?? "")),
   );
 }
 
 // ---- The wanted entries ---------------------------------------------------------------------
 
-function quote(p: string): string {
+/** A path as one shell word: bare when it is plain, double-quoted (with escapes) otherwise. */
+export function quote(p: string): string {
   return /^[A-Za-z0-9_./~+-]+$/.test(p) ? p : `"${p.replace(/(["\\$`])/g, "\\$1")}"`;
 }
 
@@ -155,6 +166,12 @@ export function desiredHooks(scripts: SetupScripts): Record<string, HookEntry[]>
   ]);
   return {
     ...Object.fromEntries(observed),
+    Notification: [
+      entry("Notification", [
+        sh("Notification", HOOK_TIMEOUTS.observe),
+        rpc("notification", HOOK_TIMEOUTS.notification, { async: true }),
+      ]),
+    ],
     SessionStart: [
       entry("SessionStart", [sh("SessionStart", HOOK_TIMEOUTS.observe), rpc("session-start", HOOK_TIMEOUTS.sessionStart)]),
     ],
@@ -184,27 +201,30 @@ interface SplitItem {
   removed: string[];
 }
 
-function flaioCommandOf(hook: unknown): string | null {
+/** Which hook commands a split takes out: Flaio's own by default. */
+export type HookCommandFilter = (command: string) => boolean;
+
+function matchingCommandOf(hook: unknown, isOurs: HookCommandFilter): string | null {
   const cmd = commandOf(hook);
-  return cmd !== null && isFlaioHookCommand(cmd) ? cmd : null;
+  return cmd !== null && isOurs(cmd) ? cmd : null;
 }
 
 /** One entry of an event's list. Old flat format: { type, command }; new: { matcher, hooks: [...] }. */
-export function splitHookEntry(e: unknown): SplitItem {
+export function splitHookEntry(e: unknown, isOurs: HookCommandFilter = isFlaioHookCommand): SplitItem {
   if (!isRecord(e)) return { kept: [e], removed: [] };
   const flat = commandOf(e);
   if (flat !== null && !Array.isArray(e.hooks)) {
-    return isFlaioHookCommand(flat) ? { kept: [], removed: [flat] } : { kept: [e], removed: [] };
+    return isOurs(flat) ? { kept: [], removed: [flat] } : { kept: [e], removed: [] };
   }
   if (!Array.isArray(e.hooks)) return { kept: [e], removed: [] };
-  const userHooks = e.hooks.filter((h) => flaioCommandOf(h) === null);
-  const removed = e.hooks.map(flaioCommandOf).filter((cmd): cmd is string => cmd !== null);
+  const userHooks = e.hooks.filter((h) => matchingCommandOf(h, isOurs) === null);
+  const removed = e.hooks.map((h) => matchingCommandOf(h, isOurs)).filter((cmd): cmd is string => cmd !== null);
   return { kept: userHooks.length > 0 ? [{ ...e, hooks: userHooks }] : [], removed };
 }
 
 /** An event's whole list: the user's entries (and the user's part of mixed ones) stay, in order. */
-export function splitHookEntries(entries: unknown[]): SplitItem {
-  const parts = entries.map(splitHookEntry);
+export function splitHookEntries(entries: unknown[], isOurs: HookCommandFilter = isFlaioHookCommand): SplitItem {
+  const parts = entries.map((e) => splitHookEntry(e, isOurs));
   return { kept: parts.flatMap((p) => p.kept), removed: parts.flatMap((p) => p.removed) };
 }
 
@@ -212,15 +232,18 @@ function withoutKey(record: ClaudeSettings, key: string): ClaudeSettings {
   return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
 }
 
-/** Settings without any Flaio hook. Other hooks (and entries mixing both) keep the user's part. */
-function withoutFlaioHooks(settings: ClaudeSettings): { next: ClaudeSettings; removed: Map<string, string[]> } {
+/** Settings without the matching (by default: every Flaio) hook. Other hooks (and entries mixing both) keep the user's part. */
+function withoutFlaioHooks(
+  settings: ClaudeSettings,
+  isOurs: HookCommandFilter = isFlaioHookCommand,
+): { next: ClaudeSettings; removed: Map<string, string[]> } {
   const clone: ClaudeSettings = structuredClone(settings);
   const hooks = clone.hooks;
   if (!isRecord(hooks)) return { next: clone, removed: new Map() };
   const events = Object.entries(hooks).map(([event, entries]) => ({
     event,
     entries,
-    split: Array.isArray(entries) ? splitHookEntries(entries) : null,
+    split: Array.isArray(entries) ? splitHookEntries(entries, isOurs) : null,
   }));
   const keptHooks = Object.fromEntries(
     events.flatMap(({ event, entries, split }): Array<[string, unknown]> => {
@@ -289,7 +312,16 @@ export function planGlobalSetup(settings: ClaudeSettings, scripts: SetupScripts)
 
 /** What `flaio setup --uninstall` will do: remove every Flaio hook, keep everything else. */
 export function planGlobalUninstall(settings: ClaudeSettings): SettingsPlan {
-  const { next, removed } = withoutFlaioHooks(settings);
+  return planHookRemoval(settings, isFlaioHookCommand);
+}
+
+/** Remove only the legacy per-app hooks (`npx tsx …`), keep everything else, Flaio's current hooks included. */
+export function planLegacyHookCleanup(settings: ClaudeSettings): SettingsPlan {
+  return planHookRemoval(settings, isLegacyFlaioHookCommand);
+}
+
+function planHookRemoval(settings: ClaudeSettings, isOurs: HookCommandFilter): SettingsPlan {
+  const { next, removed } = withoutFlaioHooks(settings, isOurs);
   if (sameJson(settings, next)) return { next: settings, changes: [] };
   return { next, changes: summarize(removed, {}) };
 }

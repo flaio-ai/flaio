@@ -12,11 +12,18 @@ const hookScripts = vi.hoisted(() => ({
   getClaudeStatusLineConfig: vi.fn((statusLinePath: string) => ({ statusLine: statusLinePath })),
   mergeSettingsFile: vi.fn(),
 }));
-const install = vi.hoisted(() => ({ installHooks: vi.fn(() => calls.push("installHooks")) }));
+const install = vi.hoisted(() => ({
+  removeLegacyHooks: vi.fn((p: string) => {
+    calls.push(`removeLegacyHooks ${p}`);
+    return Promise.resolve({ removed: [], backup: null });
+  }),
+}));
+const notices = vi.hoisted(() => ({ showNotice: vi.fn() }));
 
 vi.mock("../daemon/global-setup.js", () => globalSetup);
 vi.mock("../agents/sideband/hook-scripts.js", () => hookScripts);
 vi.mock("../hooks/install.js", () => install);
+vi.mock("./notice-store.js", () => notices);
 
 import { installClaudeHooks, isGlobalSetupInstalled } from "./claude-hook-setup.js";
 
@@ -43,32 +50,37 @@ describe("isGlobalSetupInstalled", () => {
   });
 });
 
+const scripts = { hookPath: "/h/hook.sh", statusLinePath: "/h/status.sh", rpcPath: "/h/rpc.mjs" };
+
 describe("installClaudeHooks", () => {
-  it("installs the per-app hooks and merges sideband hooks without global setup", async () => {
+  it("removes the legacy hooks, then merges the sideband hooks with the helper (absolute node path) without global setup", async () => {
     globalSetup.readSettingsFile.mockResolvedValue({});
     globalSetup.hasGlobalSetup.mockReturnValue(false);
-    hookScripts.installHookScripts.mockResolvedValue({ hookPath: "/h/hook.sh", statusLinePath: "/h/status.sh" });
+    hookScripts.installHookScripts.mockResolvedValue(scripts);
     hookScripts.mergeSettingsFile.mockResolvedValue(undefined);
     await installClaudeHooks();
-    expect(calls).toEqual(["installHooks"]);
+    expect(calls[0]).toMatch(/^removeLegacyHooks .*\.claude\/settings\.json$/);
+    expect(hookScripts.getClaudeHooksConfig).toHaveBeenCalledWith("/h/hook.sh", { rpcPath: "/h/rpc.mjs", nodePath: process.execPath });
     expect(hookScripts.mergeSettingsFile).toHaveBeenCalledWith(expect.stringMatching(/\.claude\/settings\.json$/), { hooks: "/h/hook.sh", statusLine: "/h/status.sh" });
   });
 
-  it("only refreshes the scripts with global setup, and never fails on script errors", async () => {
+  it("with global setup removes the legacy hooks and only refreshes the scripts, never failing on script errors", async () => {
     globalSetup.readSettingsFile.mockResolvedValue({});
     globalSetup.hasGlobalSetup.mockReturnValue(true);
     hookScripts.installHookScripts.mockRejectedValue(new Error("read-only"));
     await expect(installClaudeHooks()).resolves.toBeUndefined();
-    expect(calls).toEqual([]);
+    expect(calls.every((c) => c.startsWith("removeLegacyHooks"))).toBe(true);
+    expect(calls.length).toBeGreaterThan(0);
     expect(hookScripts.mergeSettingsFile).not.toHaveBeenCalled();
   });
 
-  it("keeps going when merging the sideband settings fails", async () => {
+  it("keeps going and shows why when the settings can't be changed (unparseable file)", async () => {
     globalSetup.readSettingsFile.mockResolvedValue({});
     globalSetup.hasGlobalSetup.mockReturnValue(false);
-    hookScripts.installHookScripts.mockResolvedValue({ hookPath: "/h/hook.sh", statusLinePath: "/h/status.sh" });
-    hookScripts.mergeSettingsFile.mockRejectedValue(new Error("EACCES"));
+    install.removeLegacyHooks.mockRejectedValueOnce(new Error("Flaio did not change settings.json"));
+    hookScripts.installHookScripts.mockResolvedValue(scripts);
+    hookScripts.mergeSettingsFile.mockRejectedValue(new Error("Flaio did not change settings.json: not JSON"));
     await expect(installClaudeHooks()).resolves.toBeUndefined();
-    expect(calls).toEqual(["installHooks"]);
+    expect(notices.showNotice).toHaveBeenCalledWith("Flaio did not change settings.json: not JSON", expect.any(Number));
   });
 });
