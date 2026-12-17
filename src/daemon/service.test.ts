@@ -42,6 +42,11 @@ describe("commandFailure", () => {
     expect(commandFailure("launchctl bootstrap", { code: 5, stdout: "out", stderr: " boom \n" })).toEqual(["launchctl bootstrap failed: boom"]);
     expect(commandFailure("systemctl enable", { code: 1, stdout: " out ", stderr: "" })).toEqual(["systemctl enable failed: out"]);
   });
+
+  it("names a missing command, else the exit code, when there is no output", () => {
+    expect(commandFailure("systemctl enable", { code: 127, stdout: "", stderr: "" })).toEqual(["systemctl enable failed: command not found"]);
+    expect(commandFailure("systemctl enable", { code: 3, stdout: "", stderr: " " })).toEqual(["systemctl enable failed: exit 3"]);
+  });
 });
 
 describe("installService", () => {
@@ -57,14 +62,48 @@ describe("installService", () => {
 
   it("systemd: reloads, enables and restarts; no warnings when all succeed", async () => {
     const home = tempHome();
-    const { run, calls } = recorder();
+    const { run, calls } = recorder({
+      "systemctl --user show": { code: 0, stdout: "ActiveState=active\nSubState=running\nExecMainStatus=0\n", stderr: "" },
+    });
     const result = await installService(ctx(home, run), "systemd");
     expect(calls).toEqual([
       "systemctl --user daemon-reload",
       "systemctl --user enable --now flaio-daemon.service",
       "systemctl --user restart flaio-daemon.service",
+      "systemctl --user show -p ActiveState,SubState,ExecMainStatus flaio-daemon.service",
     ]);
     expect(result.warnings).toEqual([]);
+  });
+
+  it("launchd: warns when the started daemon keeps exiting (a path launchd cannot run)", async () => {
+    const home = tempHome();
+    const { run, calls } = recorder({
+      "launchctl print": { code: 0, stdout: "\tstate = spawn scheduled\n\tlast exit code = 78: EX_CONFIG\n", stderr: "" },
+    });
+    const result = await installService(ctx(home, run), "launchd");
+    expect(calls.filter((c) => c.startsWith("launchctl print"))).toHaveLength(3);
+    expect(result.warnings).toEqual([
+      `The flaio daemon did not start (exit code 78 (EX_CONFIG)). See ${path.join(home, ".config", "flaio", "logs", "daemon.log")}.`,
+    ]);
+  });
+
+  it("launchd: no warning once the daemon runs", async () => {
+    const home = tempHome();
+    const { run, calls } = recorder({ "launchctl print": { code: 0, stdout: "\tstate = running\n\t\tstate = active\n", stderr: "" } });
+    const result = await installService(ctx(home, run), "launchd");
+    expect(calls.filter((c) => c.startsWith("launchctl print"))).toHaveLength(1);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("systemd: warns when the unit keeps restarting after failures", async () => {
+    const home = tempHome();
+    const { run } = recorder({
+      "systemctl --user show": { code: 0, stdout: "ActiveState=activating\nSubState=auto-restart\nExecMainStatus=203\n", stderr: "" },
+    });
+    const result = await installService(ctx(home, run), "systemd");
+    expect(result.warnings).toEqual([
+      "The flaio daemon did not start (systemd reports activating/auto-restart, exit status 203). See journalctl --user -u flaio-daemon.service.",
+    ]);
   });
 
   it("systemd: reports reload and enable failures in order and skips the restart", async () => {

@@ -12,7 +12,6 @@ import { installHookScripts } from "../agents/sideband/hook-scripts.js";
 import {
   backupFile,
   claudePaths,
-  currentFlaioCommand,
   planGlobalSetup,
   planGlobalUninstall,
   readSettingsFile,
@@ -20,12 +19,13 @@ import {
   unregisterUserMcp,
   writeSettingsFile,
   type CommandResult,
-  type FlaioCommand,
   type RunCommand,
   type SettingsPlan,
 } from "./global-setup.js";
 import { installService, uninstallService, type ServicePlatform } from "./service.js";
 import { legacyHookFilter } from "../hooks/legacy-hook-lookup.js";
+import { resolveFlaioCommand, servicePathEnv, stableNodePath, type FlaioCommandResult } from "./stable-command.js";
+import { currentCommandInputs, diskProbe } from "./stable-command-io.js";
 
 export interface SetupOptions {
   /** Apply without asking. */
@@ -44,10 +44,16 @@ export interface SetupDeps {
   confirm(question: string): Promise<boolean>;
   out(line: string): void;
   now(): Date;
-  flaio: FlaioCommand;
+  /** How the MCP server and the service start flaio; not ok when there is no lasting install. */
+  flaio: FlaioCommandResult;
+  /** Absolute node binary for the hooks. */
   nodePath: string;
+  /** PATH written into the service. */
+  servicePath: string;
   uid: number;
   platform?: ServicePlatform;
+  /** Pause between service state reads after starting it. */
+  wait?: (ms: number) => Promise<void>;
 }
 
 export interface SetupOutcome {
@@ -79,16 +85,25 @@ export async function confirmOnTty(question: string): Promise<boolean> {
 }
 
 export function defaultSetupDeps(): SetupDeps {
+  const inputs = currentCommandInputs(process.env);
+  const nodePath = stableNodePath(inputs, diskProbe);
   return {
     env: process.env,
     run: runCommand,
     confirm: confirmOnTty,
     out: (line) => process.stdout.write(`${line}\n`),
     now: () => new Date(),
-    flaio: currentFlaioCommand(),
-    nodePath: process.execPath,
+    flaio: resolveFlaioCommand(inputs, diskProbe, nodePath),
+    nodePath,
+    servicePath: servicePathEnv(inputs.pathEnv, nodePath, inputs),
     uid: typeof process.getuid === "function" ? process.getuid() : 0,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };
+}
+
+/** The command line setup will write down, or why there is none. */
+function flaioCommandLine(flaio: FlaioCommandResult, subcommand: string): string {
+  return flaio.ok ? [flaio.flaio.command, ...flaio.flaio.args, subcommand].join(" ") : `skipped: ${flaio.reason}`;
 }
 
 function homeOf(env: NodeJS.ProcessEnv): string {
@@ -126,7 +141,8 @@ export function isMcpRemoveFailure(result: CommandResult): boolean {
 }
 
 async function registerMcpWarnings(deps: SetupDeps): Promise<string[]> {
-  const r = await registerUserMcp((c, a) => deps.run(c, a, deps.env), deps.flaio);
+  if (!deps.flaio.ok) return [`User MCP server not registered: ${deps.flaio.reason}`];
+  const r = await registerUserMcp((c, a) => deps.run(c, a, deps.env), deps.flaio.flaio);
   return r.code !== 0 ? [`claude mcp add-json failed: ${commandOutput(r)}`] : [];
 }
 
@@ -136,8 +152,9 @@ async function unregisterMcpWarnings(deps: SetupDeps): Promise<string[]> {
 }
 
 async function installServiceWarnings(home: string, deps: SetupDeps): Promise<string[]> {
+  if (!deps.flaio.ok) return [`Background service not installed: ${deps.flaio.reason}`];
   const svc = await installService(
-    { home, flaio: deps.flaio, pathEnv: deps.env.PATH ?? "/usr/bin:/bin", uid: deps.uid, run: (c, a) => deps.run(c, a, deps.env) },
+    { home, flaio: deps.flaio.flaio, pathEnv: deps.servicePath, uid: deps.uid, run: (c, a) => deps.run(c, a, deps.env), wait: deps.wait },
     deps.platform,
   );
   if (svc.filePath) deps.out(`Service: ${svc.filePath}`);
@@ -169,8 +186,8 @@ export async function runGlobalSetup(opts: SetupOptions, deps: SetupDeps): Promi
 
   deps.out(`Claude Code settings: ${settingsPath}`);
   printChanges(deps.out, plan.changes, "  Hooks are already set up; nothing to change.");
-  if (opts.mcp !== false) deps.out(`User MCP server: flaio (${[deps.flaio.command, ...deps.flaio.args, "mcp"].join(" ")})`);
-  if (opts.service !== false) deps.out("Background service: flaio daemon (starts at login)");
+  if (opts.mcp !== false) deps.out(`User MCP server: flaio (${flaioCommandLine(deps.flaio, "mcp")})`);
+  if (opts.service !== false) deps.out(`Background service: ${deps.flaio.ok ? "flaio daemon (starts at login)" : `skipped: ${deps.flaio.reason}`}`);
   if (opts.dryRun) return notApplied(plan.changes);
 
   if (!opts.yes && !(await deps.confirm("Apply these changes?"))) {
@@ -188,7 +205,9 @@ export async function runGlobalSetup(opts: SetupOptions, deps: SetupDeps): Promi
     plan.changes,
     backup,
     [...mcpWarnings, ...serviceWarnings],
-    "Done. Claude Code sessions started from now on are visible in Flaio.",
+    deps.flaio.ok
+      ? "Done. Claude Code sessions started from now on are visible in Flaio."
+      : "Hooks are set up, but sessions started outside Flaio stay hidden until flaio is installed globally and this runs again.",
   );
 }
 

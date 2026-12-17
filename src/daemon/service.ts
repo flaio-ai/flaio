@@ -9,6 +9,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { CommandResult, FlaioCommand, RunCommand } from "./global-setup.js";
+import { launchdState, serviceStartWarnings, settleServiceState, systemdState } from "./service-health.js";
 
 export const LAUNCHD_LABEL = "ai.flaio.daemon";
 export const SYSTEMD_UNIT = "flaio-daemon.service";
@@ -28,6 +29,8 @@ export interface ServiceContext {
   pathEnv: string;
   uid: number;
   run: RunCommand;
+  /** Pause between service state reads (instant when absent). */
+  wait?: (ms: number) => Promise<void>;
 }
 
 export function serviceFilePath(platform: ServicePlatform, home: string): string | null {
@@ -107,7 +110,14 @@ export interface ServiceResult {
 
 /** A warning for a failed service command; none when it succeeded. */
 export function commandFailure(label: string, result: CommandResult): string[] {
-  return result.code === 0 ? [] : [`${label} failed: ${(result.stderr || result.stdout).trim()}`];
+  if (result.code === 0) return [];
+  const output = (result.stderr || result.stdout).trim();
+  const detail = output || (result.code === 127 ? "command not found" : `exit ${result.code}`);
+  return [`${label} failed: ${detail}`];
+}
+
+function waitOf(ctx: Pick<ServiceContext, "wait">): (ms: number) => Promise<void> {
+  return ctx.wait ?? (() => Promise.resolve());
 }
 
 async function startLaunchdService(ctx: ServiceContext, filePath: string): Promise<string[]> {
@@ -116,7 +126,9 @@ async function startLaunchdService(ctx: ServiceContext, filePath: string): Promi
   // Reload: bootout fails when it is not loaded yet, which is fine.
   await ctx.run("launchctl", ["bootout", `${domain}/${LAUNCHD_LABEL}`]).catch(() => null);
   const bootstrap = await ctx.run("launchctl", ["bootstrap", domain, filePath]);
-  return commandFailure("launchctl bootstrap", bootstrap);
+  if (bootstrap.code !== 0) return commandFailure("launchctl bootstrap", bootstrap);
+  const read = () => ctx.run("launchctl", ["print", `${domain}/${LAUNCHD_LABEL}`]).then((r) => launchdState(r.stdout));
+  return serviceStartWarnings(await settleServiceState(read, waitOf(ctx)), daemonLogPath(ctx.home));
 }
 
 async function startSystemdService(ctx: ServiceContext, filePath: string): Promise<string[]> {
@@ -124,7 +136,10 @@ async function startSystemdService(ctx: ServiceContext, filePath: string): Promi
   const reload = await ctx.run("systemctl", ["--user", "daemon-reload"]);
   const enable = await ctx.run("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT]);
   if (enable.code === 0) await ctx.run("systemctl", ["--user", "restart", SYSTEMD_UNIT]).catch(() => null);
-  return [...commandFailure("systemctl daemon-reload", reload), ...commandFailure("systemctl enable", enable)];
+  const failures = [...commandFailure("systemctl daemon-reload", reload), ...commandFailure("systemctl enable", enable)];
+  if (failures.length > 0) return failures;
+  const read = () => ctx.run("systemctl", ["--user", "show", "-p", "ActiveState,SubState,ExecMainStatus", SYSTEMD_UNIT]).then((r) => systemdState(r.stdout));
+  return serviceStartWarnings(await settleServiceState(read, waitOf(ctx)), "journalctl --user -u " + SYSTEMD_UNIT);
 }
 
 /** Write the service file and (re)start the service. */

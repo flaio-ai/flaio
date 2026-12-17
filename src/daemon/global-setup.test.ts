@@ -6,7 +6,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   claudePaths,
-  currentFlaioCommand,
   desiredHooks,
   hasGlobalSetup,
   isFlaioHookCommand,
@@ -158,8 +157,9 @@ describe("flaio setup --global / --uninstall (temp HOME + CLAUDE_CONFIG_DIR)", (
       confirm: async () => true,
       out: (l) => lines.push(l),
       now: () => new Date("2026-12-16T12:00:00.000Z"),
-      flaio: { command: "/usr/local/bin/node", args: ["/opt/flaio/dist/cli.js"] },
+      flaio: { ok: true, flaio: { command: "/usr/local/bin/node", args: ["/opt/flaio/dist/cli.js"] } },
       nodePath: "/usr/local/bin/node",
+      servicePath: "/usr/local/bin:/usr/bin:/bin",
       uid: 501,
       platform: "launchd",
       ...overrides,
@@ -286,6 +286,25 @@ describe("flaio setup --global / --uninstall (temp HOME + CLAUDE_CONFIG_DIR)", (
     expect(out.warnings).toEqual(["claude mcp add-json failed: claude: not found"]);
   });
 
+  it("without a lasting flaio install: hooks still go in, the MCP server and service are skipped with the reason", async () => {
+    const reason = "flaio is not installed in a lasting place";
+    const out = await runGlobalSetup({ yes: true }, deps({ flaio: { ok: false, reason } }));
+    expect(out.applied).toBe(true);
+    expect(fs.existsSync(path.join(home, ".config", "flaio", "hooks", "relay-hook.sh"))).toBe(true);
+    expect(calls.filter(([cmd]) => cmd === "claude" || cmd === "launchctl")).toEqual([]);
+    expect(fs.existsSync(path.join(home, "Library", "LaunchAgents", "ai.flaio.daemon.plist"))).toBe(false);
+    expect(out.warnings).toEqual([`User MCP server not registered: ${reason}`, `Background service not installed: ${reason}`]);
+    expect(lines).toContain(`Background service: skipped: ${reason}`);
+    expect(lines.at(-1)).toContain("stay hidden until flaio is installed globally");
+  });
+
+  it("writes the service PATH it was given (node's folder first)", async () => {
+    await runGlobalSetup({ yes: true, mcp: false }, deps());
+    const plist = fs.readFileSync(path.join(home, "Library", "LaunchAgents", "ai.flaio.daemon.plist"), "utf-8");
+    expect(plist).toContain("<string>/usr/local/bin/node</string>");
+    expect(plist).toContain("<string>/usr/local/bin:/usr/bin:/bin</string>");
+  });
+
   it("writes a systemd user unit on Linux", async () => {
     await runGlobalSetup({ yes: true, mcp: false }, deps({ platform: "systemd" }));
     const unit = fs.readFileSync(path.join(home, ".config", "systemd", "user", "flaio-daemon.service"), "utf-8");
@@ -302,10 +321,5 @@ describe("service files and command", () => {
 
   it("quotes systemd arguments with spaces", () => {
     expect(systemdUnit({ flaio: { command: "/a b/node", args: [] }, pathEnv: "/bin" })).toContain('ExecStart="/a b/node" daemon');
-  });
-
-  it("starts the built CLI with its node, else `flaio` on PATH", () => {
-    expect(currentFlaioCommand(["/n", "/opt/flaio/dist/cli.js"], "/n")).toEqual({ command: "/n", args: ["/opt/flaio/dist/cli.js"] });
-    expect(currentFlaioCommand(["/n", "/src/cli.tsx"], "/n")).toEqual({ command: "flaio", args: [] });
   });
 });
