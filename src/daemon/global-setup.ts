@@ -42,7 +42,6 @@ export {
   backupFile,
   backupPath,
   claudePaths,
-  currentFlaioCommand,
   isUserMcpRegistered,
   MCP_SERVER_NAME,
   readSettingsFile,

@@ -32,7 +32,7 @@ function withMemoryUsage(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
 /**
  * The CLI's Sentry options. The only HTTP server the CLI runs is the local
  * sign-in callback, so incoming requests are never traced; every event and
- * transaction is scrubbed of URLs' query strings and sign-in values.
+ * span is scrubbed of URLs' query strings and sign-in values.
  */
 export function sentryOptions(): Sentry.NodeOptions {
   return {
@@ -60,9 +60,10 @@ export function sentryOptions(): Sentry.NodeOptions {
       graphQL: { document: false, variables: false },
     },
     beforeSend: (event) => scrubSentryEvent(withMemoryUsage(event)),
+    // Spans are streamed (Sentry 11's default, pinned here), so every span
+    // goes through beforeSendSpan; beforeSendTransaction would never run.
+    traceLifecycle: "stream",
     beforeSendSpan: (span) => scrubSentryEvent(span),
-    // Only used when traceLifecycle is "static"; spans are streamed by default.
-    beforeSendTransaction: (event) => scrubSentryEvent(event),
     beforeBreadcrumb: (breadcrumb) => scrubSentryEvent(breadcrumb),
   };
 }

@@ -107,12 +107,6 @@ export interface FlaioCommand {
   args: string[];
 }
 
-/** How to start this flaio again from a hook, MCP config or service (absolute paths when built). */
-export function currentFlaioCommand(argv: readonly string[] = process.argv, execPath = process.execPath): FlaioCommand {
-  const entry = argv[1];
-  if (entry && /\.(c|m)?js$/.test(entry)) return { command: execPath, args: [path.resolve(entry)] };
-  return { command: "flaio", args: [] };
-}
 
 /** Register the user-scope flaio MCP server: remove (ignoring "not found"), then add the exact entry. */
 export async function registerUserMcp(run: RunCommand, flaio: FlaioCommand): Promise<CommandResult> {
