@@ -62,7 +62,9 @@ describe.skipIf(!posix)("hook socket path (per user)", () => {
 
   it("defaults to a per-user dir and honours FLAIO_HOOK_SOCKET", () => {
     delete process.env.FLAIO_HOOK_SOCKET;
-    expect(defaultHookSocketDir()).toBe(path.join(os.tmpdir(), `flaio-${process.getuid?.()}`));
+    process.env.TMPDIR = tmp;
+    expect(defaultHookSocketDir()).toBe(path.join(tmp, `flaio-${process.getuid?.()}`));
+    fs.mkdirSync(defaultHookSocketDir(), { recursive: true, mode: 0o700 });
     expect(getHookSocketPath()).toBe(path.join(defaultHookSocketDir(), "hooks.sock"));
     process.env.FLAIO_HOOK_SOCKET = "/x/y.sock";
     expect(getHookSocketPath()).toBe("/x/y.sock");

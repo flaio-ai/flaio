@@ -21,8 +21,8 @@ function changesets(): Array<{ file: string; body: string }> {
 
 describe("changesets", () => {
   it("security changesets say only \"Security hardening\"", () => {
+    // A release consumes the changesets, so there may be none left to check.
     const security = changesets().filter(({ body }) => /security/i.test(body));
-    expect(security.length).toBeGreaterThan(0);
     security.forEach(({ file, body }) => expect(`${file}: ${body}`).toBe(`${file}: Security hardening.`));
   });
 
