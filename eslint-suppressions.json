@@ -81,14 +81,6 @@
       "count": 3
     }
   },
-  "src/agents/sideband/hook-scripts.ts": {
-    "functional/immutable-data": {
-      "count": 2
-    },
-    "functional/no-loop-statements": {
-      "count": 2
-    }
-  },
   "src/agents/sideband/sideband-receiver.ts": {
     "functional/immutable-data": {
       "count": 15

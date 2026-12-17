@@ -80,11 +80,16 @@ async function wrappedKeysForViewers(session: RekeyableSession, sck: SessionCont
   );
 }
 
-/** Rotate one session's key; resolves to the key messages for the viewers that stay. */
-export async function rotateSessionKey(session: RekeyableSession, isDropped: IsDropped, deps: RekeyDeps = {}): Promise<CliToRelayMsg[]> {
+/**
+ * Rotate one session's key; resolves to the key messages for the viewers that
+ * stay, or null when an overlapping rotation replaced the key while these were
+ * wrapped (they would hand out a key the session no longer uses).
+ */
+export async function rotateSessionKey(session: RekeyableSession, isDropped: IsDropped, deps: RekeyDeps = {}): Promise<CliToRelayMsg[] | null> {
   const sck = await (deps.generateKey ?? generateSessionContentKey)();
   swapKey(session, sck, isDropped);
-  return wrappedKeysForViewers(session, sck, deps.wrap ?? wrapSessionContentKey);
+  const messages = await wrappedKeysForViewers(session, sck, deps.wrap ?? wrapSessionContentKey);
+  return session.sck === sck ? messages : null;
 }
 
 export interface RevokeOptions<T extends RekeyableSession> extends RekeyDeps {
@@ -110,6 +115,7 @@ export async function revokeDroppedViewerKeys<T extends RekeyableSession>(
       .map((session) =>
         rotateSessionKey(session, isDropped, opts)
           .then((messages) => {
+            if (messages === null) return;
             messages.forEach(opts.send);
             opts.onRotated?.(session);
           })

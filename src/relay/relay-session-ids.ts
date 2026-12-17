@@ -69,6 +69,19 @@ export class RelaySessionIds {
   }
 }
 
+/**
+ * A registration the relay refused: give the session a fresh relay id.
+ * True when it should be registered again, false once it stays local.
+ */
+export function retryRefusedRegistration(ids: RelaySessionIds, localId: string, log: (line: string) => void): boolean {
+  if (ids.reassign(localId) !== null) {
+    log(`relay: session ${localId} id in use by another user, registering it under a fresh id`);
+    return true;
+  }
+  log(`relay: session ${localId} not shared, its ids keep being refused by the relay`);
+  return false;
+}
+
 type WithSessionIds = { sessionId?: unknown; parentSessionId?: unknown; plan?: unknown; type: string };
 
 const SESSION_ID_FIELDS = ["sessionId", "parentSessionId"] as const;

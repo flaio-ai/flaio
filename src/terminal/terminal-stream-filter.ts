@@ -31,8 +31,16 @@ export const STREAM_CARRY_MAX = 4096;
 /** Modes a watched screen needs to draw correctly (cursor, wrap, alternate screen, insert). */
 const DRAWING_PRIVATE_MODES: ReadonlySet<string> = new Set(["7", "12", "25", "47", "1047", "1048", "1049"]);
 const DRAWING_ANSI_MODES: ReadonlySet<string> = new Set(["4"]);
-/** CSI finals that make the terminal answer (DSR, DA) or act on the window. */
-const REPORTING_CSI_FINALS: ReadonlySet<string> = new Set(["n", "c", "t"]);
+/**
+ * CSI finals that make the terminal answer (DSR, DA, DECRQM, XTVERSION,
+ * DECREQTPARM, keyboard protocol queries), act on the window, or change
+ * settings beyond drawing (cursor style, keyboard protocol): n c t p q u x.
+ */
+const REPORTING_CSI_FINALS: ReadonlySet<string> = new Set(["n", "c", "t", "p", "q", "u", "x"]);
+/** With a private `>` or `?` prefix, these finals set or query terminal options (XTMODKEYS, keyboard flags), not colours. */
+const PRIVATE_OPTION_FINALS: ReadonlySet<string> = new Set(["m", "u"]);
+/** ESC sequences that answer (DECID, ESC Z) or reset the terminal (RIS, ESC c). ESC % (character set switching) goes too. */
+const DROPPED_ESC: ReadonlySet<string> = new Set(["\x1bc", "\x1bZ"]);
 
 function isOscSequence(seq: string): boolean {
   return seq.startsWith("\x1b]") || seq.startsWith("\x9d");
@@ -70,7 +78,12 @@ function keepCsi(seq: string): boolean {
   const final = seq.at(-1) ?? "";
   const params = seq.replace(/^(?:\x1b\[|\x9b)/, "").slice(0, -1);
   if (final === "h" || final === "l") return isDrawingModeChange(params);
+  if (/^[>?]/.test(params) && PRIVATE_OPTION_FINALS.has(final)) return false;
   return !REPORTING_CSI_FINALS.has(final);
+}
+
+function keepEsc(seq: string): boolean {
+  return !DROPPED_ESC.has(seq) && !seq.startsWith("\x1b%");
 }
 
 function keepToken(token: EscapeToken): boolean {
@@ -82,7 +95,7 @@ function keepToken(token: EscapeToken): boolean {
     case "csi":
       return keepCsi(token.value);
     case "esc":
-      return token.value !== "\x1bc";
+      return keepEsc(token.value);
     default:
       return false;
   }

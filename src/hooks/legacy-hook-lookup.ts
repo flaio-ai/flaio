@@ -35,16 +35,20 @@ async function nearestPackageName(dir: string): Promise<string | null> {
   return parent === dir ? null : nearestPackageName(parent);
 }
 
-function scriptExists(script: string): Promise<boolean> {
+/**
+ * The script is gone: stat says ENOENT (or ENOTDIR, a path through a file).
+ * Any other error (permissions, I/O) leaves the entry alone.
+ */
+function isScriptMissing(script: string): Promise<boolean> {
   return fs
     .stat(script)
-    .then((stat) => stat.isFile())
-    .catch(() => false);
+    .then(() => false)
+    .catch((err: NodeJS.ErrnoException) => err.code === "ENOENT" || err.code === "ENOTDIR");
 }
 
 /** Is this legacy-format script gone, or inside a Flaio package? */
 async function isRemovableLegacyScript(script: string): Promise<boolean> {
-  if (!(await scriptExists(script))) return true;
+  if (await isScriptMissing(script)) return true;
   const name = await nearestPackageName(path.dirname(script));
   return name !== null && FLAIO_PACKAGE_NAMES.has(name);
 }

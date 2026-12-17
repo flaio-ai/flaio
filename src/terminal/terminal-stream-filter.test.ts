@@ -92,3 +92,27 @@ describe("single-pass tokenizing (no sequence is formed by what is removed)", ()
     expect(hasEsc(stripDangerousTerminalSequences("\x1b]8;;https://a\x1b[6n\x07x"))).toBe(false);
   });
 });
+
+describe("more answering and option-changing sequences are dropped", () => {
+  it.each([
+    ["ESC Z (DECID)", "\x1bZ"],
+    ["ESC % (charset switch)", "\x1b%G"],
+    ["ESC % @", "\x1b%@"],
+    ["DECRQM", "\x1b[?2026$p"],
+    ["DECSTR", "\x1b[!p"],
+    ["XTVERSION", "\x1b[>0q"],
+    ["cursor style", "\x1b[2 q"],
+    ["keyboard protocol query", "\x1b[?u"],
+    ["keyboard protocol push", "\x1b[>1u"],
+    ["DECREQTPARM", "\x1b[x"],
+    ["XTMODKEYS", "\x1b[>4;2m"],
+    ["private m", "\x1b[?4m"],
+  ])("%s", (_name, seq) => {
+    expect(stripDangerousTerminalSequences(`a${seq}b`)).toBe("ab");
+  });
+
+  it("keeps SGR colours and cursor movement", () => {
+    const drawing = "\x1b[31;1mred\x1b[0m\x1b[38;2;1;2;3mrgb\x1b[2;5H\x1b[3A\x1b[K\x1b(B";
+    expect(stripDangerousTerminalSequences(drawing)).toBe(drawing);
+  });
+});

@@ -110,3 +110,38 @@ describe("isSensitiveName: keys", () => {
     expect(["monkey", "keyboard", "primaryKey"].some(isSensitiveName)).toBe(false);
   });
 });
+
+describe("scrubText: review follow-ups", () => {
+  it("always filters the credentials after Authorization: Basic, Token or Bearer", () => {
+    expect(scrubText("Authorization: Basic dXNlcjpwYXNz")).toBe("Authorization: Basic [Filtered]");
+    expect(scrubText("authorization: Token abc")).toBe("authorization: Token [Filtered]");
+    expect(scrubText('{"Authorization: Bearer t1"}')).not.toContain("t1");
+  });
+
+  it("filters GitHub, npm and Stripe tokens by shape", () => {
+    const gh = `ghp_${"A1b2".repeat(9)}`;
+    const npm = `npm_${"Zz9y".repeat(9)}`;
+    expect(scrubText(`push failed with ${gh}`)).toBe("push failed with [Filtered]");
+    expect(scrubText(`token in .npmrc: ${npm}`)).not.toContain(npm);
+    expect(scrubText(`gho_${"a".repeat(36)} ghs_${"b".repeat(40)} ghu_${"c".repeat(38)}`)).toBe("[Filtered] [Filtered] [Filtered]");
+    expect(scrubText("key sk_live_abcdEFGH1234 and sk_test_abcdEFGH1234 and rk_live_abcdEFGH1234")).toBe(
+      "key [Filtered] and [Filtered] and [Filtered]",
+    );
+    expect(scrubText("ghp_short stays")).toBe("ghp_short stays");
+  });
+
+  it("stays fast on adversarial input (200 KB)", () => {
+    const inputs = [
+      "token----------".repeat(14_000),
+      "a://".repeat(50_000),
+      "eyJ-".repeat(50_000),
+      "AMf-vB-".repeat(30_000),
+      "/".repeat(200_000),
+      "token ".repeat(35_000),
+      `${"x".repeat(200_000)}`,
+    ];
+    const started = performance.now();
+    inputs.forEach((input) => scrubText(input));
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+});

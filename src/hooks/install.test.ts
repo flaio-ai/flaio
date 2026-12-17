@@ -132,3 +132,22 @@ describe("removeLegacyHooks", () => {
     expect(left.hooks.PostToolUse.map((e) => e.hooks[0]?.command)).toEqual(kept);
   });
 });
+
+describe("removeLegacyHooks: only a script that is really gone", () => {
+  it("keeps an entry whose script cannot be checked (permission denied), removes one that does not exist", async () => {
+    if (process.getuid?.() === 0) return; // root reads through any mode
+    const locked = path.join(dir, "locked");
+    fs.mkdirSync(path.join(locked, "src", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(locked, "src", "hooks", "hook.ts"), "");
+    const unreadable = `npx tsx ${path.join(locked, "src", "hooks", "hook.ts")}`;
+    const gone = `npx tsx ${path.join(dir, "gone", "src", "hooks", "hook.ts")}`;
+    fs.writeFileSync(settingsPath, JSON.stringify({ hooks: { PostToolUse: [unreadable, gone].map((command) => ({ hooks: [{ type: "command", command }] })) } }));
+    fs.chmodSync(locked, 0o000);
+    try {
+      const result = await removeLegacyHooks(settingsPath);
+      expect(result.removed).toEqual([`PostToolUse: remove ${gone}`]);
+    } finally {
+      fs.chmodSync(locked, 0o755);
+    }
+  });
+});

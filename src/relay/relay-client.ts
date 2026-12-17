@@ -58,11 +58,13 @@ import {
 
 import { makeDebugLog } from "../connectors/debug.js";
 import { RelayToCliMsgSchema } from "./relay-message-schemas.js";
-import { RelaySessionIds, toLocalSessionIds, toRelaySessionIds } from "./relay-session-ids.js";
+import { RelaySessionIds, retryRefusedRegistration, toLocalSessionIds, toRelaySessionIds } from "./relay-session-ids.js";
+import { sessionMetadataMessage } from "./session-metadata-message.js";
+import { rotateKeysAwayFromTeammates } from "./team-sharing-rotation.js";
 import { RateLimiter } from "./rate-limiter.js";
 import { createRelayLiveWork, teamSharingClaim, webAnswerDeps, workspaceClaim } from "./relay-live-wiring.js";
 import { mayShareKeyWith, ViewerAccess } from "./viewer-access.js";
-import { recordViewerKey, revokeDroppedViewerKeys, wrapForCurrentKey, type ViewerKeyState } from "./session-rekey.js";
+import { recordViewerKey, wrapForCurrentKey, type ViewerKeyState } from "./session-rekey.js";
 import { applyWebAnswer } from "./web-answer.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
@@ -72,9 +74,6 @@ import * as Sentry from "@sentry/node";
 import type { Span } from "@sentry/node";
 
 const debugLog = makeDebugLog("relay");
-
-/** How long the owner's browsers get to unwrap a rotated key before the replay buffer is sent again. */
-const REKEY_REPLAY_DELAY_MS = 1_500;
 
 // ---------------------------------------------------------------------------
 // Per-session tracking
@@ -1628,20 +1627,7 @@ export class RelayClient extends EventEmitter {
     const sendMetadata = () => {
       const data = sessionMetadataStore.get(sessionId);
       if (!data) return;
-      this.send({
-        type: "cli_session_metadata" as const,
-        sessionId,
-        modelId: data.modelId,
-        modelDisplayName: data.modelDisplayName,
-        totalCostUsd: data.totalCostUsd,
-        totalDurationMs: data.totalDurationMs,
-        totalLinesAdded: data.totalLinesAdded,
-        totalLinesRemoved: data.totalLinesRemoved,
-        usedPercentage: data.contextWindow?.usedPercentage,
-        contextTotalTokens: data.contextWindow?.totalTokens,
-        contextUsedTokens: data.contextWindow?.usedTokens,
-        showCost: settingsStore.getState().config.ui.showCost,
-      });
+      this.send(sessionMetadataMessage(sessionId, data, settingsStore.getState().config.ui.showCost));
       lastMetadataSend = Date.now();
     };
     const onMetadata = () => {
@@ -1710,23 +1696,12 @@ export class RelayClient extends EventEmitter {
     }
   }
 
-  /**
-   * The relay holds another user's session under this id and refuses rather
-   * than replacing it. The session is registered again under a fresh random
-   * id (locally it keeps its id). After MAX_SESSION_REKEYS refusals it stays
-   * local: it is not re-registered on reconnect or lineage changes.
-   */
+  /** Another user holds this id on the relay: register again under a fresh random id, or stay local after repeated refusals. */
   private handleRegisterRefused(sessionId: string): void {
     // eslint-disable-next-line functional/immutable-data -- edge registry of the relay connection: lineage last registered per session
     this.registeredLineage.delete(sessionId);
-    const fresh = this.relaySessionIds.reassign(sessionId);
-    if (fresh === null) {
-      this.refusedSessions = new Set([...this.refusedSessions, sessionId]);
-      debugLog(`relay: session ${sessionId} not shared, its ids keep being refused by the relay`);
-      return;
-    }
-    debugLog(`relay: session ${sessionId} id in use by another user, registering it under a fresh id`);
-    this.registerSession(sessionId);
+    if (retryRefusedRegistration(this.relaySessionIds, sessionId, debugLog)) this.registerSession(sessionId);
+    else this.refusedSessions = new Set([...this.refusedSessions, sessionId]);
   }
 
   private registerSession(sessionId: string): void {
@@ -1759,21 +1734,7 @@ export class RelayClient extends EventEmitter {
 
     // Send metadata if available (e.g. on reconnect)
     const meta = sessionMetadataStore.get(sessionId);
-    if (meta) {
-      this.send({
-        type: "cli_session_metadata",
-        sessionId,
-        modelId: meta.modelId,
-        modelDisplayName: meta.modelDisplayName,
-        totalCostUsd: meta.totalCostUsd,
-        totalDurationMs: meta.totalDurationMs,
-        totalLinesAdded: meta.totalLinesAdded,
-        totalLinesRemoved: meta.totalLinesRemoved,
-        usedPercentage: meta.contextWindow?.usedPercentage,
-        contextTotalTokens: meta.contextWindow?.totalTokens,
-        contextUsedTokens: meta.contextWindow?.usedTokens,
-      });
-    }
+    if (meta) this.send(sessionMetadataMessage(sessionId, meta));
   }
 
   // -------------------------------------------------------------------------
@@ -1923,23 +1884,14 @@ export class RelayClient extends EventEmitter {
   public resendTeamSharing(): void {
     this.registerAllSessions();
     if (teamSharingClaim().shareTerminalWithTeam) return;
-    const isReadonly = (sessionId: string, viewerId: string) => this.viewerAccess.isReadonly(sessionId, viewerId);
-    void revokeDroppedViewerKeys([...this.trackedSessions.values()], isReadonly, {
+    rotateKeysAwayFromTeammates({
+      sessions: [...this.trackedSessions.values()],
+      isDropped: (sessionId, viewerId) => this.viewerAccess.isReadonly(sessionId, viewerId),
       send: (msg) => this.send(msg),
       log: debugLog,
-      onRotated: (tracked) => this.resendReplayAfterRotation(tracked),
+      isTracked: (tracked) => this.trackedSessions.get(tracked.sessionId) === tracked,
+      resendReplay: (tracked) => this.sendEncryptedReplay(tracked),
     });
-  }
-
-  /**
-   * The owner's browsers drop output while they unwrap a rotated key: once
-   * they have had time to, send the replay buffer again under the new key.
-   */
-  private resendReplayAfterRotation(tracked: TrackedSession): void {
-    setTimeout(() => {
-      if (this.trackedSessions.get(tracked.sessionId) !== tracked) return;
-      void this.sendEncryptedReplay(tracked);
-    }, REKEY_REPLAY_DELAY_MS);
   }
 
   public sendUserSettings(worktreeDefaults: Partial<{ planning: boolean; interactivePlanning: boolean; implementation: boolean }>): void {

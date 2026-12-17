@@ -42,7 +42,7 @@ describe("rotateSessionKey", () => {
     const oldKey = await generateSessionContentKey();
     const s = session(oldKey, [["owner-tab", owner.state], ["mate", teammate.state]]);
 
-    const messages = await rotateSessionKey(s, isMate);
+    const messages = (await rotateSessionKey(s, isMate)) ?? [];
     expect([...s.viewerKeys.keys()]).toEqual(["owner-tab"]);
     expect(messages).toEqual([expect.objectContaining({ type: "cli_wrapped_key", sessionId: "s1", viewerId: "owner-tab", salt: owner.state.salt })]);
 
@@ -67,6 +67,37 @@ describe("rotateSessionKey", () => {
     };
     await rotateSessionKey(s, isMate, { wrap });
     expect([...s.viewerKeys.keys()].sort()).toEqual(["owner-tab", "owner-tab-2"]);
+  });
+});
+
+describe("overlapping rotations", () => {
+  it("drops the wrapped keys of a rotation another one overtook, and sends only the current key", async () => {
+    const cli = await generateSessionKeyPair();
+    const owner = await viewer(cli);
+    const teammate = await viewer(cli);
+    const s = session(await generateSessionContentKey(), [["owner-tab", owner.state], ["mate", teammate.state]], true);
+    const sent: CliToRelayMsg[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    const wrap = async (sck: SessionContentKey, kek: CryptoKey) => {
+      calls += 1;
+      if (calls === 1) await gate; // the first rotation's wrap is slow
+      return wrapSessionContentKey(sck, kek);
+    };
+    const first = revokeDroppedViewerKeys([s], isMate, { send: (m) => sent.push(m), log: () => {}, wrap });
+    await new Promise((r) => setTimeout(r, 10));
+    // A second rotation (sharing turned off again) runs while the first is still wrapping.
+    Object.assign(s, { keyGivenToReadonly: true });
+    await revokeDroppedViewerKeys([s], isMate, { send: (m) => sent.push(m), log: () => {}, wrap });
+    release();
+    await first;
+    expect(sent).toHaveLength(1);
+    const message = sent[0];
+    if (message?.type !== "cli_wrapped_key" || !s.sck) throw new Error("no wrapped key");
+    const ownerKey = await viewerUnwrap(cli, owner.own, message.wrappedKey, message.salt);
+    const payload = await encryptData(Buffer.from("current"), s.sck);
+    expect((await decryptData(payload, ownerKey)).toString()).toBe("current");
   });
 });
 
