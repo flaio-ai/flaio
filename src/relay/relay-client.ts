@@ -34,6 +34,7 @@ import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
 import { JobRunner } from "./jobs/job-runner.js";
 import { flaioTicketGit } from "./jobs/ticket-git.js";
 import { buildRunnerRegisterMsg } from "./runner-info.js";
+import { machineLabel } from "./machine-label.js";
 import { registrationWorkspaceId } from "../account/workspace-selection.js";
 import { flushSessionSummaries, markSessionOutcome, startSessionSummaries } from "./session-summary.js";
 import { waitForSocketDrain } from "./socket-drain.js";
@@ -958,6 +959,7 @@ export class RelayClient extends EventEmitter {
         drivers,
         projectCwds: ticketTracker.getTrackedProjectCwds(),
         maxConcurrent: settingsStore.getState().config.agents.maxConcurrentJobs,
+        label: machineLabel(settingsStore.getState().config.relay, process.env),
         workspaceId: registrationWorkspaceId(settingsStore.getState().config.workspace, getCurrentUid()),
       });
     } catch (err) {

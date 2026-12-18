@@ -43,6 +43,7 @@ interface SetupOpts {
   clock?: { t: number };
   allowTeammateTextAnswers?: boolean;
   shareTerminalWithTeam?: boolean;
+  runnerId?: () => string | undefined;
 }
 
 function setup(opts: SetupOpts = {}) {
@@ -63,6 +64,7 @@ function setup(opts: SetupOpts = {}) {
     readTranscript,
     gitInfo: async () => ({ branch: "main", remoteUrl: "git@github.com:acme/app.git" }),
     toolsAvailable: true,
+    runnerId: opts.runnerId,
     answerPolicy: () => ({ ownUid: "u1", allowTeammateTextAnswers: opts.allowTeammateTextAnswers ?? false }),
     teamSharing: () => ({
       allowTeammateTextAnswers: opts.allowTeammateTextAnswers ?? false,
@@ -107,6 +109,18 @@ function ofType<T extends CliToRelayMsg["type"]>(sent: CliToRelayMsg[], type: T)
 }
 
 describe("ObservedSessions: registration", () => {
+  it("tags the registration with the machine's runner id when known", () => {
+    const { sessions, sent } = setup({ runnerId: () => "runner-7" });
+    sessions.handleHook(ev("SessionStart"), null);
+    expect(ofType(sent, "cli_register_session")[0]).toMatchObject({ runnerId: "runner-7" });
+  });
+
+  it("registers without a runner id while none is known", () => {
+    const { sessions, sent } = setup({ runnerId: () => undefined });
+    sessions.handleHook(ev("SessionStart"), null);
+    expect(ofType(sent, "cli_register_session")[0]).not.toHaveProperty("runnerId");
+  });
+
   it("registers a session Flaio did not start as kind observed, with its Claude identity", () => {
     const { sessions, sent } = setup();
     sessions.handleHook({ ...ev("SessionStart"), flaioParentSessionId: "session-2" }, null);

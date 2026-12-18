@@ -248,3 +248,13 @@ describe("workspace", () => {
     expect(settingsStore.getState().config.workspace).toEqual({});
   });
 });
+
+describe("relay.machineName", () => {
+  it("defaults to an empty name so `flaio settings set relay.machineName` can set it", () => {
+    expect(parseConfig({}).relay.machineName).toBe("");
+  });
+
+  it("keeps a configured name", () => {
+    expect(parseConfig({ relay: { machineName: "Studio Mac" } }).relay.machineName).toBe("Studio Mac");
+  });
+});

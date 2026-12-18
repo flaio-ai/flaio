@@ -11,6 +11,7 @@ import { defaultDaemonSocketPath } from "../agents/sideband/hook-scripts.js";
 import { refreshAuthTokenDetailed, getTokenExpiry, extractUidFromToken } from "../relay/relay-auth.js";
 import { answerPolicyFor, teamSharingFields } from "../relay/team-sharing.js";
 import { loadConfig } from "../config/config.js";
+import { readRunnerId } from "../relay/runner-id-file.js";
 import { connectRelay } from "../runner/relay-link.js";
 import { settingsStore } from "../store/settings-store.js";
 import { ObservedSessions, type GitRemoteInfo } from "./observed-sessions.js";
@@ -108,6 +109,7 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
     readTranscript: (p, offset) => readTranscriptFrom(p, offset),
     gitInfo: gitRemoteInfo,
     toolsAvailable,
+    runnerId: readRunnerId,
     answerPolicy: () => answerPolicyFor(loadConfig().relay, ownUid()),
     teamSharing: () => teamSharingFields(loadConfig().relay),
     log,

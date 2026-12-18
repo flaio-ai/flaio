@@ -99,7 +99,7 @@ export interface ObservedSessionsDeps {
   onSessionEnded?(session: EndedObservedSession): void;
   /** The user-scope flaio MCP server is registered (memory tools exist in these sessions). */
   toolsAvailable: boolean;
-  runnerId?: string;
+  runnerId?: () => string | undefined;
   /** Who this daemon is signed in as, and what the owner lets teammates answer. */
   answerPolicy(): TeammateAnswerPolicy;
   /** What teammates may do with these sessions, sent with each registration. */

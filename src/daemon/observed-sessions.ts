@@ -285,7 +285,7 @@ export class ObservedSessions {
   }
 
   private register(session: ObservedSession): void {
-    this.deps.send(registerMessage(session, this.deps.runnerId, this.deps.teamSharing()));
+    this.deps.send(registerMessage(session, this.deps.runnerId?.(), this.deps.teamSharing()));
   }
 
   // ---- Transcript ------------------------------------------------------------------------------------
