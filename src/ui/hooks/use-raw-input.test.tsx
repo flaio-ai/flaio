@@ -159,6 +159,19 @@ describe("useRawInput", () => {
     expect(session.scrolled).toEqual([]);
   });
 
+  it("sends Cmd+Backspace from a kitty-protocol terminal (Warp) as Ctrl+U", () => {
+    type("\x1b[127;9u");
+    expect(session.written).toEqual(["\x15"]);
+  });
+
+  it("gives the agent legacy keys and keeps kitty-encoded shortcuts away from it", () => {
+    type("\x1b[99;5u"); // Ctrl+C
+    type("\x1b[116;5u"); // Ctrl+T: Flaio's
+    type("\x1b[49;3u"); // Alt+1: Flaio's
+    type("\x1b[?1u"); // the terminal's reply to Ink's protocol query
+    expect(session.written).toEqual(["\x03"]);
+  });
+
   it("still scrolls with the wheel, PageUp and Shift+Up", () => {
     mouse(64, 2, 2);
     type("\x1b[5~");

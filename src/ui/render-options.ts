@@ -14,4 +14,9 @@ export const TUI_RENDER_OPTIONS = {
   // 150 KB/s written for 0.3 KB/s of agent output), and terminals that paint
   // between the erase and the redraw show it as flashing.
   incrementalRendering: true,
+  // Ask terminals that speak the kitty keyboard protocol to use it, so keys a
+  // legacy terminal drops reach Flaio (Warp sends Cmd+Backspace as a plain
+  // Backspace otherwise). Ink parses these keys for the shortcuts; the agents
+  // get legacy bytes back from toLegacyKeys in use-raw-input.
+  kittyKeyboard: { mode: "auto", flags: ["disambiguateEscapeCodes"] },
 } satisfies RenderOptions;
