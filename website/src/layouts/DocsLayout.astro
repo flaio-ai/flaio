@@ -37,7 +37,7 @@ const next = currentIdx < flatItems.length - 1 ? flatItems[currentIdx + 1] : nul
         <path d="M3 5h14M3 10h14M3 15h14" />
       </svg>
     </label>
-    <aside class="lg:hidden fixed inset-0 z-40 bg-page/95 backdrop-blur-sm p-6 pt-24 overflow-y-auto hidden peer-checked:block">
+    <aside class="lg:hidden fixed inset-0 z-40 bg-page/95 backdrop-blur-xs p-6 pt-24 overflow-y-auto hidden peer-checked:block">
       <label for="sidebar-toggle" class="absolute top-5 right-5 cursor-pointer text-text-secondary hover:text-text-primary">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M18 6L6 18M6 6l12 12" />
@@ -89,6 +89,7 @@ const next = currentIdx < flatItems.length - 1 ? flatItems[currentIdx + 1] : nul
 </BaseLayout>
 
 <style>
+  @reference "../styles/global.css";
   .prose {
     @apply text-text-primary leading-relaxed;
   }

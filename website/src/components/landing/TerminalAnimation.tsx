@@ -140,7 +140,7 @@ function TUIMockup() {
       <div className="w-[180px] border-r border-[#30363d] pr-3 flex flex-col gap-1 shrink-0">
         <div className="text-[#8b949e] text-[10px] uppercase tracking-wider mb-2 font-semibold">Sessions</div>
         <div
-          className={`px-2 py-1.5 rounded text-[11px] flex items-center gap-2 transition-colors ${
+          className={`px-2 py-1.5 rounded-sm text-[11px] flex items-center gap-2 transition-colors ${
             activeTab === 0 ? 'bg-[#D97757]/15 text-[#D97757]' : 'text-[#8b949e] hover:text-[#e6edf3]'
           }`}
         >
@@ -148,7 +148,7 @@ function TUIMockup() {
           Claude Code
         </div>
         <div
-          className={`px-2 py-1.5 rounded text-[11px] flex items-center gap-2 transition-colors ${
+          className={`px-2 py-1.5 rounded-sm text-[11px] flex items-center gap-2 transition-colors ${
             activeTab === 1 ? 'bg-[#06B6D4]/15 text-[#06B6D4]' : 'text-[#8b949e] hover:text-[#e6edf3]'
           }`}
         >
@@ -184,7 +184,7 @@ function TUIMockup() {
               <span className="text-[#06B6D4]">Write</span>{' '}
               <span className="text-[#8b949e]">src/auth/middleware.ts</span>
             </div>
-            <div className="mt-1 bg-[#0d1117] rounded px-2 py-1.5 text-[#e6edf3]">
+            <div className="mt-1 bg-[#0d1117] rounded-sm px-2 py-1.5 text-[#e6edf3]">
               <span className="text-[#06B6D4]">export</span> <span className="text-[#06B6D4]">function</span>{' '}
               <span className="text-[#e6edf3]">authMiddleware</span>
               <span className="text-[#8b949e]">(</span>
@@ -205,7 +205,7 @@ function TUIMockup() {
               <span className="text-[#22C55E]">ReadFile</span>{' '}
               <span className="text-[#8b949e]">package.json</span>
             </div>
-            <div className="mt-1 bg-[#0d1117] rounded px-2 py-1.5 text-[#e6edf3]">
+            <div className="mt-1 bg-[#0d1117] rounded-sm px-2 py-1.5 text-[#e6edf3]">
               <span className="text-[#8b949e]">{'{'}</span>{' '}
               <span className="text-[#06B6D4]">"name"</span>
               <span className="text-[#8b949e]">:</span>{' '}
