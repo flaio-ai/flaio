@@ -1,3 +1,7 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { cachedRunnerId } from "../relay/runner-id-file.js";
 import { MAX_SESSION_REKEYS } from "../relay/relay-session-ids.js";
 import { describe, expect, it, vi } from "vitest";
 import type { DaemonToHookMsg, HookToDaemonMsg } from "./protocol.js";
@@ -113,6 +117,16 @@ describe("ObservedSessions: registration", () => {
     const { sessions, sent } = setup({ runnerId: () => "runner-7" });
     sessions.handleHook(ev("SessionStart"), null);
     expect(ofType(sent, "cli_register_session")[0]).toMatchObject({ runnerId: "runner-7" });
+  });
+
+  it("registers with a runner id even when tickets.json does not exist", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "flaio-daemon-runner-"));
+    const { sessions, sent } = setup({ runnerId: cachedRunnerId(path.join(dir, "tickets.json")) });
+    sessions.handleHook(ev("SessionStart"), null);
+    const id = readFileSync(path.join(dir, "runner-id"), "utf-8").trim();
+    expect(ofType(sent, "cli_register_session")[0]).toMatchObject({ runnerId: id });
+    expect(id).toMatch(/^runner-/);
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("registers without a runner id while none is known", () => {

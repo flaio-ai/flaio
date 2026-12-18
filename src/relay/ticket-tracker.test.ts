@@ -16,6 +16,39 @@ afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true });
 });
 
+describe("TicketTracker runner id", () => {
+  it("shares the runner id with the runner-id file next to tickets.json", async () => {
+    const file = path.join(dir, "tickets.json");
+    const tracker = new TicketTracker({ filePath: file });
+    await tracker.load();
+    const runnerId = tracker.getRunnerId();
+    await tracker.flush();
+    expect((await fs.readFile(path.join(dir, "runner-id"), "utf-8")).trim()).toBe(runnerId);
+    expect(JSON.parse(await fs.readFile(file, "utf-8")).runnerId).toBe(runnerId);
+  });
+
+  it("adopts an id the daemon created first", async () => {
+    await fs.writeFile(path.join(dir, "runner-id"), "runner-from-daemon\n");
+    const tracker = new TicketTracker({ filePath: path.join(dir, "tickets.json") });
+    await tracker.load();
+    expect(tracker.getRunnerId()).toBe("runner-from-daemon");
+  });
+
+  it("migrates the id of an older tickets.json", async () => {
+    const file = path.join(dir, "tickets.json");
+    await fs.writeFile(file, JSON.stringify({ version: 1, runnerId: "runner-old", tickets: {} }));
+    const tracker = new TicketTracker({ filePath: file });
+    await tracker.load();
+    expect(tracker.getRunnerId()).toBe("runner-old");
+    expect((await fs.readFile(path.join(dir, "runner-id"), "utf-8")).trim()).toBe("runner-old");
+  });
+
+  it("does not touch disk without a file path", () => {
+    const tracker = new TicketTracker({ filePath: null });
+    expect(tracker.getRunnerId()).toBe(tracker.getRunnerId());
+  });
+});
+
 describe("TicketTracker persistence", () => {
   it("round-trips tickets, agent sessions and runner id through tickets.json", async () => {
     const file = path.join(dir, "tickets.json");

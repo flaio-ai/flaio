@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { JobKind, TicketAgentSession } from "../contracts/agent-loop.js";
 import { removeWorktree } from "./worktree-manager.js";
-import { getConfigDir } from "../config/config.js";
+import { defaultTicketsFilePath, getOrCreateRunnerId } from "./runner-id-file.js";
 import { makeDebugLog } from "../connectors/debug.js";
 
 const debugLog = makeDebugLog("tickets");
@@ -88,10 +88,6 @@ export interface TicketTrackerOptions {
   filePath?: string | null;
 }
 
-export function defaultTicketsFilePath(): string {
-  return path.join(getConfigDir(), "tickets.json");
-}
-
 async function pathExists(p: string): Promise<boolean> {
   try {
     await fsp.access(p);
@@ -160,7 +156,7 @@ export class TicketTracker {
       this.loaded = true;
       return;
     }
-    if (parsed.data.runnerId) this.runnerId = parsed.data.runnerId;
+    if (parsed.data.runnerId) this.runnerId = getOrCreateRunnerId(this.filePath);
 
     let dropped = 0;
     for (const [ticketId, value] of Object.entries(parsed.data.tickets)) {
@@ -230,11 +226,11 @@ export class TicketTracker {
   // -------------------------------------------------------------------------
 
   getRunnerId(): string {
-    if (!this.runnerId) {
-      this.runnerId = `runner-${randomUUID()}`;
-      void this.persist();
-    }
-    return this.runnerId;
+    if (this.runnerId) return this.runnerId;
+    const runnerId = this.filePath ? getOrCreateRunnerId(this.filePath) : `runner-${randomUUID()}`;
+    this.runnerId = runnerId;
+    void this.persist();
+    return runnerId;
   }
 
   // -------------------------------------------------------------------------
