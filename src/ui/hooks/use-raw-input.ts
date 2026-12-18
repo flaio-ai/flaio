@@ -5,6 +5,7 @@ import type { AgentSession } from "../../agents/agent-session.js";
 import { parseSgrMouse, routeScrollKey, routeWheel } from "../../terminal/mouse-routing.js";
 import { SelectionGesture } from "../../terminal/selection.js";
 import { copyToClipboard } from "../../terminal/clipboard.js";
+import { toLegacyKeys } from "../../terminal/kitty-keys.js";
 import { showNotice } from "../../store/notice-store.js";
 
 const SCROLL_LINES = 3;
@@ -83,8 +84,9 @@ export function useRawInput(
         return;
       }
       // Ink 6 sets stdin.setEncoding('utf8'), so data arrives as a string.
-      // Support both for safety.
-      const str = typeof data === "string" ? data : data.toString();
+      // Support both for safety. Kitty keys become the bytes the agents expect.
+      const str = toLegacyKeys(typeof data === "string" ? data : data.toString());
+      if (str === "") return;
       const charCode = str.charCodeAt(0);
       const session = sessionRef.current;
 
@@ -139,8 +141,8 @@ export function useRawInput(
         if (charCode === 0x0c && relayStore.getState().needsLogin) return;
 
         // Ctrl+U and Ctrl+D are not scroll keys here: they belong to the
-        // agent's prompt (delete to line start / delete forward). Terminals
-        // also send Cmd+Backspace as Ctrl+U.
+        // agent's prompt (delete to line start / delete forward). Cmd+Backspace
+        // arrives as Ctrl+U too (from the terminal, or from toLegacyKeys).
       }
 
       // Alt shortcuts — handled by useKeybindings, must intercept before PTY
