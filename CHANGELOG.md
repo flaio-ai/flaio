@@ -1,5 +1,16 @@
 # flaio
 
+## 1.8.0
+
+### Minor Changes
+
+- 83127b4: Machines now report their OS and architecture, plus an optional name (`relay.machineName` in settings, or `FLAIO_MACHINE_NAME`), so the web app can tell them apart. Sessions reported by the background daemon now say which machine they run on.
+
+### Patch Changes
+
+- 52ceca0: Update dependencies, including chalk 6 and string-width 9.
+- b7606d1: A Claude Code session no longer shows as exited after `/resume` (or `/clear`) inside it: its status keeps following the resumed conversation. Session statuses also update faster: a change of detail (thinking, tool use, writing) reaches the sidebar and the web at once, and a turn that ends without a hook is noticed sooner.
+
 ## 1.7.5
 
 ### Patch Changes
