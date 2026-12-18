@@ -3,7 +3,7 @@ import { AgentSession } from "../agents/agent-session.js";
 import { getDriver } from "../agents/agent-registry.js";
 import { AgentDetector, type DetectedAgent } from "../agents/agent-detector.js";
 import type { AgentStatus } from "../agents/drivers/base-driver.js";
-import type { DetailedStatus } from "../agents/sideband/status-resolver.js";
+import { isSameDetailedStatus, type DetailedStatus } from "../agents/sideband/status-resolver.js";
 import type { SessionStarter } from "../contracts/supervisor.js";
 
 export interface SessionState {
@@ -252,7 +252,7 @@ export const appStore = createStore<AppState>((set, get) => ({
     const current = get().sessions.find((s) => s.id === sessionId);
     // Skip no-op updates (unless we need to sync status after clearing guard)
     const statusNeedsSync = guardCleared && current?.status !== detailed.state;
-    if (!statusNeedsSync && current?.detailedStatus?.state === detailed.state && current?.currentTool === toolName) return;
+    if (!statusNeedsSync && isSameDetailedStatus(current?.detailedStatus, detailed) && current?.currentTool === toolName) return;
     set((prev) => ({
       sessions: prev.sessions.map((s) =>
         s.id === sessionId

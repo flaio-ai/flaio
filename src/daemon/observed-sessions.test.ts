@@ -120,7 +120,7 @@ describe("ObservedSessions: registration", () => {
       allowTeammateTextAnswers: false,
       shareTerminalWithTeam: true,
     });
-    expect(ofType(sent, "cli_session_status")[0]).toMatchObject({ sessionId: "obs-1", status: "starting" });
+    expect(ofType(sent, "cli_session_status")[0]).toMatchObject({ sessionId: "obs-1", status: "waiting_input" });
   });
 
   it("keeps one Flaio session per claude process across /clear (pid + cwd), and re-registers the new Claude id", () => {

@@ -24,11 +24,21 @@ import type { SessionMetadata } from "../session-metadata.js";
 /** File in the sideband dir naming the claude pid that owns it (written by relay-hook.sh). */
 export const OWNER_PID_FILE = "owner.pid";
 
+/**
+ * fs.watch can miss an append (macOS coalesces or drops file events, and one
+ * right after the watch starts is lost), which would leave a hook's status
+ * unread until the next hook. A cheap size check catches those.
+ */
+export const EVENTS_SAFETY_POLL_MS = 1_000;
+
 export class SidebandReceiver extends EventEmitter {
   private dir: string | null = null;
   private eventsWatcher: fs.FSWatcher | null = null;
+  private eventsPollTimer: ReturnType<typeof setInterval> | null = null;
   private metadataWatcher: fs.FSWatcher | null = null;
   private eventsOffset = 0;
+  /** The events.jsonl read in progress: reads run one after another, never side by side. */
+  private eventsRead: Promise<void> = Promise.resolve();
   private stopped = false;
   private metadataDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -97,6 +107,10 @@ export class SidebandReceiver extends EventEmitter {
       this.eventsWatcher.close();
       this.eventsWatcher = null;
     }
+    if (this.eventsPollTimer) {
+      clearInterval(this.eventsPollTimer);
+      this.eventsPollTimer = null;
+    }
     if (this.metadataDebounceTimer) {
       clearTimeout(this.metadataDebounceTimer);
       this.metadataDebounceTimer = null;
@@ -121,13 +135,24 @@ export class SidebandReceiver extends EventEmitter {
   // -------------------------------------------------------------------------
 
   private watchEvents(filePath: string): void {
-    this.eventsWatcher = fs.watch(filePath, () => {
-      if (this.stopped) return;
-      void this.readNewEvents(filePath);
+    this.eventsWatcher = fs.watch(filePath, () => this.queueEventsRead(filePath));
+    this.eventsWatcher.on("error", () => {
+      // The safety poll keeps reading the file.
     });
+    this.eventsPollTimer = setInterval(() => this.queueEventsRead(filePath), EVENTS_SAFETY_POLL_MS);
+    this.eventsPollTimer.unref();
+  }
+
+  /** Read what was appended since the last read, after any read in progress. */
+  private queueEventsRead(filePath: string): void {
+    if (this.stopped) return;
+    this.eventsRead = this.eventsRead.then(() => this.readNewEvents(filePath));
   }
 
   private async readNewEvents(filePath: string): Promise<void> {
+    if (this.stopped) return;
+    const size = await fsp.stat(filePath).then((st) => st.size, () => 0);
+    if (size <= this.eventsOffset) return;
     let fh: fsp.FileHandle | null = null;
     try {
       fh = await fsp.open(filePath, "r");
