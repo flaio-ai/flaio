@@ -46,5 +46,6 @@ export const DEFAULTS = {
     allowTeammateTextAnswers: false,
     /** Teammates may watch this user's session terminals read-only. */
     shareTerminalWithTeam: true,
+    machineName: "",
   },
 } as const;

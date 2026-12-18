@@ -286,6 +286,7 @@ Settings live in `~/.config/flaio/settings.json` (file mode `0600`) and are vali
     "sendSessionSummaries": true, // see Security
     "allowTeammateTextAnswers": false, // teammates may answer your agents' questions with free text, not only the offered choices
     "shareTerminalWithTeam": true, // teammates may watch your session terminals read-only
+    "machineName": "", // optional name for this machine in the web app; FLAIO_MACHINE_NAME overrides it
   },
   "worktree": {
     "planning": false,

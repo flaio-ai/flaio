@@ -325,6 +325,9 @@ export interface Runner {
   workspaceId?: WorkspaceId;
   kind: RunnerKind;
   hostname: string;
+  label?: string;
+  platform?: string;
+  arch?: string;
   /** Installed agent drivers, e.g. ["claude", "codex"]. */
   drivers: string[];
   /** Repo remote URLs (normalized) this runner can work in. */

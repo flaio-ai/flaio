@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { CliRunnerRegisterMsg } from "./relay-protocol.js";
+import { cappedMachineLabel } from "./machine-label.js";
 
 const execFile = promisify(execFileCb);
 
@@ -73,6 +74,9 @@ export interface RunnerRegistrationInput {
   projectCwds: string[];
   maxConcurrent: number;
   hostname?: string;
+  label?: string;
+  platform?: string;
+  arch?: string;
   cliVersion?: string;
   getOrigin?: (cwd: string) => Promise<string | null>;
   /**
@@ -80,6 +84,11 @@ export interface RunnerRegistrationInput {
    * workspace: a missing value means personal, to this relay and older ones.
    */
   workspaceId?: string;
+}
+
+function labelField(label: string | undefined): { label?: string } {
+  const capped = cappedMachineLabel(label);
+  return capped ? { label: capped } : {};
 }
 
 export async function buildRunnerRegisterMsg(input: RunnerRegistrationInput): Promise<CliRunnerRegisterMsg> {
@@ -90,6 +99,9 @@ export async function buildRunnerRegisterMsg(input: RunnerRegistrationInput): Pr
       orgId: null,
       kind: "local",
       hostname: input.hostname ?? os.hostname(),
+      ...labelField(input.label),
+      platform: input.platform ?? os.platform(),
+      arch: input.arch ?? os.arch(),
       drivers: input.drivers,
       repos: await collectRepos(input.projectCwds, input.getOrigin),
       maxConcurrent: Math.max(1, Math.floor(input.maxConcurrent)),

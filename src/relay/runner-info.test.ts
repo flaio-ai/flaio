@@ -26,6 +26,8 @@ describe("buildRunnerRegisterMsg", () => {
       projectCwds: ["/a", "/b", "/c", "/a"],
       maxConcurrent: 2.7,
       hostname: "box",
+      platform: "linux",
+      arch: "arm64",
       cliVersion: "9.9.9",
       getOrigin: async (cwd) => origins[cwd] ?? null,
     });
@@ -36,12 +38,33 @@ describe("buildRunnerRegisterMsg", () => {
         orgId: null,
         kind: "local",
         hostname: "box",
+        platform: "linux",
+        arch: "arm64",
         drivers: ["claude"],
         repos: ["github.com/org/one"],
         maxConcurrent: 2,
         cliVersion: "9.9.9",
       },
     });
+  });
+
+  const registerWith = (extra: { label?: string; platform?: string; arch?: string }) =>
+    buildRunnerRegisterMsg({ runnerId: "r", drivers: [], projectCwds: [], maxConcurrent: 1, hostname: "box", ...extra });
+
+  it("reports the label trimmed and capped at 64 characters", async () => {
+    expect((await registerWith({ label: "  Studio Mac  " })).runner.label).toBe("Studio Mac");
+    expect((await registerWith({ label: "x".repeat(100) })).runner.label).toBe("x".repeat(64));
+  });
+
+  it("omits the label when blank or not configured", async () => {
+    expect(await registerWith({ label: "   " })).not.toHaveProperty("runner.label");
+    expect(await registerWith({})).not.toHaveProperty("runner.label");
+  });
+
+  it("defaults platform and arch to this machine", async () => {
+    const msg = await registerWith({});
+    expect(msg.runner.platform).toBe(process.platform);
+    expect(msg.runner.arch).toBe(process.arch);
   });
 
   it("tolerates failing git lookups", async () => {

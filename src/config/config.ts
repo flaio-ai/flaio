@@ -40,6 +40,9 @@ const RelayConfigSchema = z.object({
   sendSessionSummaries: z.boolean().default(DEFAULTS.relay.sendSessionSummaries),
   allowTeammateTextAnswers: z.boolean().default(DEFAULTS.relay.allowTeammateTextAnswers),
   shareTerminalWithTeam: z.boolean().default(DEFAULTS.relay.shareTerminalWithTeam),
+  machineName: z
+    .preprocess((value) => (value == null ? value : String(value)), z.string())
+    .catch(DEFAULTS.relay.machineName),
 });
 
 const WorktreeConfigSchema = z.object({

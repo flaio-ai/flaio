@@ -248,3 +248,26 @@ describe("workspace", () => {
     expect(settingsStore.getState().config.workspace).toEqual({});
   });
 });
+
+describe("relay.machineName", () => {
+  it("defaults to an empty name so `flaio settings set relay.machineName` can set it", () => {
+    expect(parseConfig({}).relay.machineName).toBe("");
+  });
+
+  it("keeps a configured name", () => {
+    expect(parseConfig({ relay: { machineName: "Studio Mac" } }).relay.machineName).toBe("Studio Mac");
+  });
+});
+
+describe("relay.machineName from settings set", () => {
+  it.each([
+    ["a number", 2019, "2019"],
+    ["a boolean", true, "true"],
+    ["null", null, ""],
+  ])("keeps the sign-in when machineName is %s", async (_label, machineName, expected) => {
+    const { loadConfig } = await loadWith({ relay: { machineName, authToken: "t" } });
+    const { relay } = loadConfig();
+    expect(relay.authToken).toBe("t");
+    expect(relay.machineName).toBe(expected);
+  });
+});
