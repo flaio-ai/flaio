@@ -14,32 +14,22 @@ import {
   resolveFromCopilotHook,
   resolveFromGeminiOscTitle,
   extractOscTitle,
+  isSameDetailedStatus,
   type DetailedStatus,
   type ResolvedStatus,
   type HookEvent,
 } from "./sideband/status-resolver.js";
+import { polledStatusChange, statusToDetailed, STATUS_POLL_INTERVAL_MS } from "./status-poll.js";
 import { sessionMetadataStore, type SessionMetadata } from "./session-metadata.js";
 import { AttentionTracker, type AnswerResult } from "./attention/tracker.js";
 import type { AttentionResolution, SessionAttention } from "../contracts/live-sessions.js";
 import { trackCliEvent, startSpanAsync, startTransaction } from "../analytics/index.js";
 
-const HOOK_RESOLVERS: Record<string, (event: HookEvent) => ResolvedStatus> = {
+const HOOK_RESOLVERS: Record<string, (event: HookEvent) => ResolvedStatus | null> = {
   claude: resolveFromClaudeHook,
   gemini: resolveFromGeminiHook,
   copilot: resolveFromCopilotHook,
 };
-
-/** Map a basic AgentStatus to a DetailedStatus for PTY polling fallback. */
-function statusToDetailed(status: AgentStatus): DetailedStatus {
-  switch (status) {
-    case "running": return { state: "running", detail: "general" };
-    case "waiting_input": return { state: "waiting_input", detail: "prompt" };
-    case "waiting_permission": return { state: "waiting_permission", detail: "tool_approval" };
-    case "starting": return { state: "starting" };
-    case "exited": return { state: "exited" };
-    case "idle": return { state: "idle" };
-  }
-}
 
 let nextId = 1;
 
@@ -234,10 +224,10 @@ export class AgentSession extends EventEmitter {
       this.noteAgentInfo(agentInfoFromHookRaw(event.raw));
       const resolver = HOOK_RESOLVERS[this.driverName] ?? resolveFromClaudeHook;
       const resolved = resolver(event);
-      this.applyResolvedStatus(resolved);
+      if (resolved) this.applyResolvedStatus(resolved);
       if (this.driverName === "claude") this.attention.onHook(event);
 
-      if (resolved.agentStatus !== prevStatus) {
+      if (resolved && resolved.agentStatus !== prevStatus) {
         trackCliEvent("cli_status_transition", {
           driver: this.driverName,
           from: prevStatus,
@@ -322,14 +312,24 @@ export class AgentSession extends EventEmitter {
     this.emit("status", status);
   }
 
+  /**
+   * Apply a hook- or poll-derived status. "exited" is final: only the PTY
+   * exit (or kill) sets it. "detailed_status" goes out every time (the app
+   * store clears its permission guard on it); "detail_change" only when the
+   * detail or tool moved within the same status, for listeners that otherwise
+   * follow "status" alone.
+   */
   private applyResolvedStatus(resolved: ResolvedStatus): void {
-    // Don't overwrite terminal states
     if (this._status === "exited") return;
 
+    const sameStatus = resolved.agentStatus === this._status;
+    const detailMoved =
+      !isSameDetailedStatus(resolved.detailed, this._detailedStatus) || resolved.toolName !== this._currentTool;
     this._currentTool = resolved.toolName;
     this._detailedStatus = resolved.detailed;
     this.setStatus(resolved.agentStatus);
     this.emit("detailed_status", resolved.detailed, resolved.toolName);
+    if (sameStatus && detailMoved) this.emit("detail_change", resolved.detailed, resolved.toolName);
   }
 
   async start(options?: {
@@ -602,36 +602,31 @@ export class AgentSession extends EventEmitter {
   }
 
   private startStatusChecking(): void {
-    this.statusCheckTimer = setInterval(() => {
-      if (this._status === "exited" || this._status === "idle") return;
-      // When hooks are active and recent (within 10s), trust them over PTY polling
-      if (this.sidebandActive && (Date.now() - this.lastHookTime) < 10_000) return;
-      const idleMs = this.lastOutputTime > 0 ? Date.now() - this.lastOutputTime : 0;
-      const prevStatus = this._status;
-      const detected = this.driver.detectStatus(this.recentOutput, idleMs);
+    this.statusCheckTimer = setInterval(() => this.pollStatus(), STATUS_POLL_INTERVAL_MS);
+  }
 
-      // Hysteresis: require 2s stability before transitioning from waiting_input
-      // back to running via PTY poll. This prevents the orange→green→orange flicker
-      // caused by brief output bursts (cursor blink, status redraws) resetting the
-      // idle timer while the agent is actually idle.
-      if (prevStatus === "waiting_input" && detected === "running") {
-        if (Date.now() - this.lastStatusChangeTime < 2000) return;
-      }
+  /** Read the status off the PTY output, for agents without hooks and turns that end without one. */
+  private pollStatus(): void {
+    const now = Date.now();
+    const idleMs = this.lastOutputTime > 0 ? now - this.lastOutputTime : 0;
+    const prevStatus = this._status;
+    const next = polledStatusChange({
+      current: prevStatus,
+      detected: this.driver.detectStatus(this.recentOutput, idleMs),
+      sidebandActive: this.sidebandActive,
+      msSinceHook: now - this.lastHookTime,
+      msSinceStatusChange: now - this.lastStatusChangeTime,
+    });
+    if (next === null) return;
 
-      if (detected !== prevStatus) {
-        trackCliEvent("cli_status_transition", {
-          driver: this.driverName,
-          from: prevStatus,
-          to: detected,
-          idleMs,
-          source: "pty_poll",
-        });
-      }
-
-      // Update both status AND detailedStatus to keep them in sync
-      const detailed = statusToDetailed(detected);
-      this.applyResolvedStatus({ agentStatus: detected, detailed });
-    }, 1000);
+    trackCliEvent("cli_status_transition", {
+      driver: this.driverName,
+      from: prevStatus,
+      to: next,
+      idleMs,
+      source: "pty_poll",
+    });
+    this.applyResolvedStatus({ agentStatus: next, detailed: statusToDetailed(next) });
   }
 
   private stopStatusChecking(): void {

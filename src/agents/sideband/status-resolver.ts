@@ -40,13 +40,41 @@ export interface HookEvent {
   raw?: Record<string, unknown>;
 }
 
+/** Same state and same detail (a change of detail alone is still a change). */
+export function isSameDetailedStatus(a: DetailedStatus | undefined, b: DetailedStatus | undefined): boolean {
+  if (!a || !b) return a === b;
+  const detailOf = (s: DetailedStatus): string | undefined => ("detail" in s ? s.detail : undefined);
+  return a.state === b.state && detailOf(a) === detailOf(b);
+}
+
 // ---------------------------------------------------------------------------
 // Claude Code hook resolvers
 // ---------------------------------------------------------------------------
 
 const WRITING_TOOLS = new Set(["Edit", "Write", "NotebookEdit", "MultiEdit"]);
 
-export function resolveFromClaudeHook(event: HookEvent): ResolvedStatus {
+/**
+ * SessionStart "source": startup, resume, clear or compact. A compact happens
+ * inside a turn as often as at the prompt, so it says nothing about status;
+ * the others leave Claude at its prompt (a spawn prompt follows with
+ * UserPromptSubmit).
+ */
+function resolveClaudeSessionStart(event: HookEvent): ResolvedStatus | null {
+  if (event.raw?.source === "compact") return null;
+  return {
+    agentStatus: "waiting_input",
+    detailed: { state: "waiting_input", detail: "prompt" },
+  };
+}
+
+/**
+ * Hook status for Claude Code, or null when the hook says nothing about it.
+ *
+ * SessionEnd is null: it ends a conversation, not the process. /resume and
+ * /clear fire it and go on in the same claude, with a SessionStart for the
+ * new conversation. A session is "exited" only when its PTY process exits.
+ */
+export function resolveFromClaudeHook(event: HookEvent): ResolvedStatus | null {
   switch (event.hook) {
     case "PreToolUse": {
       const toolName = event.toolName ?? "unknown";
@@ -136,16 +164,10 @@ export function resolveFromClaudeHook(event: HookEvent): ResolvedStatus {
       };
 
     case "SessionStart":
-      return {
-        agentStatus: "starting",
-        detailed: { state: "starting" },
-      };
+      return resolveClaudeSessionStart(event);
 
     case "SessionEnd":
-      return {
-        agentStatus: "exited",
-        detailed: { state: "exited" },
-      };
+      return null;
 
     default:
       return {
@@ -197,7 +219,8 @@ export function resolveFromGeminiOscTitle(title: string): ResolvedStatus | null 
 // Gemini CLI — hook resolver
 // ---------------------------------------------------------------------------
 
-export function resolveFromGeminiHook(event: HookEvent): ResolvedStatus {
+/** Hook status for Gemini CLI; SessionEnd is null for the reason given at resolveFromClaudeHook. */
+export function resolveFromGeminiHook(event: HookEvent): ResolvedStatus | null {
   switch (event.hook) {
     case "BeforeTool": {
       const toolName = event.toolName ?? "unknown";
@@ -234,10 +257,7 @@ export function resolveFromGeminiHook(event: HookEvent): ResolvedStatus {
       };
 
     case "SessionEnd":
-      return {
-        agentStatus: "exited",
-        detailed: { state: "exited" },
-      };
+      return null;
 
     default:
       return {
@@ -251,7 +271,8 @@ export function resolveFromGeminiHook(event: HookEvent): ResolvedStatus {
 // Copilot CLI — hook resolver
 // ---------------------------------------------------------------------------
 
-export function resolveFromCopilotHook(event: HookEvent): ResolvedStatus {
+/** Hook status for Copilot CLI; sessionEnd is null for the reason given at resolveFromClaudeHook. */
+export function resolveFromCopilotHook(event: HookEvent): ResolvedStatus | null {
   switch (event.hook) {
     case "preToolUse": {
       const toolName = event.toolName ?? "unknown";
@@ -288,10 +309,7 @@ export function resolveFromCopilotHook(event: HookEvent): ResolvedStatus {
       };
 
     case "sessionEnd":
-      return {
-        agentStatus: "exited",
-        detailed: { state: "exited" },
-      };
+      return null;
 
     default:
       return {

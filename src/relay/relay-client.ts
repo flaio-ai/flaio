@@ -1621,6 +1621,9 @@ export class RelayClient extends EventEmitter {
       this.send(msg);
     };
     session.on("status", onStatus);
+    // Detail changes within one status (thinking → tool use → writing) are forwarded too.
+    const onDetailChange = () => onStatus(session.status);
+    session.on("detail_change", onDetailChange);
 
     // Forward metadata changes (throttled — every 10s max)
     let lastMetadataSend = 0;
@@ -1647,6 +1650,7 @@ export class RelayClient extends EventEmitter {
     tracked.statusUnsub = () => {
       detachAttention();
       session.removeListener("status", onStatus);
+      session.removeListener("detail_change", onDetailChange);
       session.removeListener("metadata", onMetadata);
       if (tracked.metadataTimer) {
         clearTimeout(tracked.metadataTimer);

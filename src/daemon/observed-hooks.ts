@@ -31,6 +31,7 @@ export function sendStatus(env: ObservedEnv, session: ObservedSession): void {
 /** Record the status a hook implies; send it when it changed. */
 export function updateStatus(env: ObservedEnv, session: ObservedSession, hook: string, payload: HookPayload): void {
   const resolved = resolveFromClaudeHook(normalizeHookEvent({ ...payload, hook }));
+  if (!resolved) return;
   const prev = session.status;
   patchSession(session, { status: resolved });
   if (sameStatus(prev, resolved)) return;
