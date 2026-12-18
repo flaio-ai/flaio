@@ -1,6 +1,23 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+
+@theme {
+  --color-page: #0d1117;
+  --color-card: #161b22;
+  --color-terminal: #1a1b26;
+  --color-card-hover: #21262d;
+  --color-text-primary: #e6edf3;
+  --color-text-secondary: #8b949e;
+  --color-brand-claude: #D97757;
+  --color-brand-accent: #06B6D4;
+  --color-status-running: #22C55E;
+  --color-status-waiting: #FFA500;
+  --color-status-error: #EF4444;
+  --color-connector-slack: #4A154B;
+  --color-border-default: #30363d;
+  --color-border-accent: #06B6D4;
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', Menlo, monospace;
+}
 
 @layer base {
   html {
@@ -40,7 +57,7 @@
 
   /* Inline code */
   :not(pre) > code {
-    @apply bg-card/80 border border-border-default px-1.5 py-0.5 rounded text-sm text-brand-accent;
+    @apply bg-card/80 border border-border-default px-1.5 py-0.5 rounded-sm text-sm text-brand-accent;
   }
 }
 

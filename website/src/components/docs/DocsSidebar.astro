@@ -26,7 +26,7 @@ const sectionColors: Record<string, string> = {
               <a
                 href={child.href}
                 class:list={[
-                  'block text-sm py-1.5 px-3 rounded transition-colors',
+                  'block text-sm py-1.5 px-3 rounded-sm transition-colors',
                   currentPath === child.href
                     ? 'text-brand-accent bg-brand-accent/10 font-medium'
                     : 'text-text-secondary hover:text-text-primary hover:bg-card',
@@ -41,7 +41,7 @@ const sectionColors: Record<string, string> = {
         <a
           href={item.href}
           class:list={[
-            'block text-sm py-1.5 px-3 rounded transition-colors',
+            'block text-sm py-1.5 px-3 rounded-sm transition-colors',
             currentPath === item.href
               ? 'text-brand-accent bg-brand-accent/10 font-medium'
               : 'text-text-secondary hover:text-text-primary hover:bg-card',
