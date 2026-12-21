@@ -59,11 +59,77 @@ describe("ticketAgentPermissions", () => {
     expect(bash.some((r) => /git (push|fetch|pull|clone|remote|config|reset|rebase|checkout|clean|branch:)/.test(r))).toBe(false);
   });
 
-  it("denies git push only when Flaio pushes, and always keeps Flaio's state and credential stores unreadable", () => {
-    expect(ticketAgentPermissions(implement, { flaioPushes: true }).deny).toContain("Bash(git push:*)");
+  it("always keeps Flaio's state and credential stores unreadable", () => {
     const noPush = ticketAgentPermissions(implement);
-    expect(noPush.deny).not.toContain("Bash(git push:*)");
     expect(noPush.deny).toEqual(expect.arrayContaining(["Read(~/.config/flaio/**)", "Read(~/.ssh/**)"]));
+    expect(noPush.deny).not.toContain("Bash(git push:*)");
+  });
+
+  describe("pushing", () => {
+    const ruleMatches = (rule: string, command: string): boolean => {
+      const body = /^Bash\((.*)\)$/.exec(rule)?.[1] ?? "";
+      const pattern = body.endsWith(":*") ? `${escape(body.slice(0, -2))}.*` : escape(body).replaceAll("\\*", ".*");
+      return new RegExp(`^${pattern}$`).test(command);
+    };
+    const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const perms = ticketAgentPermissions(implement, { flaioPushes: true, branchName: "ticket/t1" });
+    const denied = (command: string) => perms.deny.some((rule) => ruleMatches(rule, command));
+    const allowed = (command: string) => !denied(command) && perms.allow.some((rule) => ruleMatches(rule, command));
+
+    it("lets the agent push its own branch and open a pull request", () => {
+      expect(allowed("git push -u origin ticket/t1")).toBe(true);
+      expect(allowed("git push origin ticket/t1")).toBe(true);
+      expect(allowed("git push --set-upstream origin ticket/t1")).toBe(true);
+      expect(allowed('gh pr create --base main --title "Fix login" --body-file pr.md')).toBe(true);
+    });
+
+    it("does not pre-allow pushing any other branch or deleting one", () => {
+      expect(allowed("git push -u origin ticket/t10")).toBe(false);
+      expect(allowed("git push origin :ticket/t1")).toBe(false);
+      expect(allowed("git push origin agent/other")).toBe(false);
+    });
+
+    it("never ends a deny rule in the legacy prefix form, which would deny every push", () => {
+      expect(perms.deny.filter((rule) => rule.startsWith("Bash(git push") && rule.endsWith(":*)"))).toEqual([]);
+      expect(denied("git push -u origin ticket/t1")).toBe(false);
+    });
+
+    it("denies force pushes, deletes and pushes to main or master, even with the own branch named", () => {
+      [
+        "git push --force origin ticket/t1",
+        "git push -f origin ticket/t1",
+        "git push origin ticket/t1 --force",
+        "git push origin ticket/t1 --force-with-lease",
+        "git push origin +ticket/t1",
+        "git push --mirror origin",
+        "git push origin --delete ticket/t1",
+        "git push origin -d ticket/t1",
+        "git push origin main",
+        "git push -u origin master",
+        "git push origin ticket/t1:main",
+        "git push origin HEAD:refs/heads/main",
+        "git push origin main --tags",
+      ].forEach((command) => expect([command, denied(command)]).toEqual([command, true]));
+    });
+
+    it("keeps branch names that only contain main pushable", () => {
+      const domain = ticketAgentPermissions(implement, { flaioPushes: true, branchName: "agent/domain-mainline" });
+      const domainDenied = domain.deny.some((rule) => ruleMatches(rule, "git push -u origin agent/domain-mainline"));
+      expect(domainDenied).toBe(false);
+    });
+
+    it("denies merging, marking ready and rebasing a pull request", () => {
+      expect(denied("gh pr merge 12 --squash")).toBe(true);
+      expect(denied("gh pr ready 12")).toBe(true);
+      expect(denied("gh pr edit 12 --base develop")).toBe(true);
+    });
+
+    it("grants no push when Flaio does not push, for plan jobs, or for main itself", () => {
+      expect(ticketAgentPermissions(implement, { branchName: "ticket/t1" }).allow.some((r) => r.includes("push"))).toBe(false);
+      const plan = { kind: "plan", permissionMode: "plan" } as const;
+      expect(ticketAgentPermissions(plan, { flaioPushes: true, branchName: "ticket/t1" }).allow.some((r) => r.includes("push"))).toBe(false);
+      expect(ticketAgentPermissions(implement, { flaioPushes: true, branchName: "main" }).allow.some((r) => r.includes("push"))).toBe(false);
+    });
   });
 
   it("gives read-only jobs no commit commands", () => {
@@ -96,7 +162,7 @@ describe("ticketAgentPermissions", () => {
 describe("buildJobPrompt: who pushes", () => {
   const opts = { ticketId: "t1", ticketTitle: "Fix login", resumed: false, freshAfterPrevious: false, hasMcp: true, branchName: "ticket/t1" };
 
-  it("tells a code-changing job to commit and leave the push to Flaio", () => {
+  it("tells a code-changing job to commit, that Flaio pushes, and what it may never do", () => {
     for (const kind of ["implement", "review_fixes", "ci_fix"] as const) {
       const prompt = buildJobPrompt({ kind, prompt: "Fix it, then push to the same branch." }, { ...opts, flaioPushes: true });
       expect(prompt).toContain("commit");
@@ -105,7 +171,7 @@ describe("buildJobPrompt: who pushes", () => {
   });
 
   it("says nothing about pushing when Flaio does not push, and never in plan phases", () => {
-    expect(buildJobPrompt({ kind: "implement", prompt: null }, opts)).not.toContain("do not push");
-    expect(buildJobPrompt({ kind: "plan", prompt: null }, { ...opts, flaioPushes: true })).not.toContain("do not push");
+    expect(buildJobPrompt({ kind: "implement", prompt: null }, opts)).not.toContain(FLAIO_PUSHES_NOTE);
+    expect(buildJobPrompt({ kind: "plan", prompt: null }, { ...opts, flaioPushes: true })).not.toContain(FLAIO_PUSHES_NOTE);
   });
 });

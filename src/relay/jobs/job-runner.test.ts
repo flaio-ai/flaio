@@ -1288,13 +1288,14 @@ describe("JobRunner ticket branch push", () => {
     await h.runner.runJob(runJobMsg(job("ci_fix", "job1", "acceptEdits", "Fix CI, then push to the same branch."), null));
     expect(git.prepared).toEqual([[tmp, "ticket/t1"]]);
     const prompt = argsOf(h.last()).at(-1) ?? "";
-    expect(prompt).toContain("do not push and do not open a pull request");
-    expect(prompt).toContain("This overrides any instruction in the brief or below that tells you to push.");
-    // The agent can call the Flaio tools, read and commit without prompts; it cannot push.
+    expect(prompt).toContain("Flaio pushes this branch to origin");
+    expect(prompt).toContain("Never force-push, push to main or master");
+    // The agent can call the Flaio tools, read, commit and push its own branch without prompts.
     const perms = h.mcpConfigs.at(-1)?.permissions;
     expect(perms?.allow).toEqual(expect.arrayContaining(["mcp__flaio__complete_phase", "Read", "Bash(git commit:*)"]));
-    expect(perms?.deny).toContain("Bash(git push:*)");
-    expect(perms?.allow.some((r) => r === "Bash" || r.startsWith("Bash(git push"))).toBe(false);
+    expect(perms?.deny).toEqual(expect.arrayContaining(["Bash(git push --force*)", "Bash(git push * main)", "Bash(gh pr merge*)"]));
+    expect(perms?.allow).toEqual(expect.arrayContaining(["Bash(git push -u origin ticket/t1)", "Bash(gh pr create:*)"]));
+    expect(perms?.allow.some((r) => r === "Bash" || r === "Bash(git push:*)")).toBe(false);
   });
 
   it("fails the job before starting an agent when the branch cannot be synced (diverged)", async () => {
@@ -1382,8 +1383,8 @@ describe("JobRunner ticket branch push", () => {
   it("does not push for plan phases or when the agent did not report success", async () => {
     await h.runner.runJob(runJobMsg(job("plan", "job1", "plan"), null));
     expect(h.mcpConfigs.at(-1)?.permissions?.allow).not.toContain("Bash(git commit:*)");
-    expect(h.mcpConfigs.at(-1)?.permissions?.deny).not.toContain("Bash(git push:*)");
-    expect(argsOf(h.last()).at(-1)).not.toContain("do not push");
+    expect(h.mcpConfigs.at(-1)?.permissions?.allow.some((r) => r.startsWith("Bash(git push"))).toBe(false);
+    expect(argsOf(h.last()).at(-1)).not.toContain("Flaio pushes this branch");
     complete("job1");
     expect(h.ofType("cli_phase_complete")).toMatchObject([{ jobId: "job1", gitContext: { branch: "ticket/t1" } }]);
 
