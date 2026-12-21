@@ -246,7 +246,7 @@ export class RelayClient extends EventEmitter {
   /** Local session id <-> the id the relay knows it by (a fresh random one after a refused registration). */
   private readonly relaySessionIds = new RelaySessionIds();
   private replayBuffer: ReplayBuffer;
-  private readonly replayCoalescer = createReplayCoalescer();
+  private readonly replayCoalescer = createReplayCoalescer<TrackedSession>();
   private storeUnsub: (() => void) | null = null;
 
   // Reconnection state
@@ -1461,7 +1461,7 @@ export class RelayClient extends EventEmitter {
 
   private sendEncryptedReplay(tracked: TrackedSession): Promise<void> {
     if (!tracked.sck) return Promise.resolve();
-    return this.replayCoalescer.request(tracked.sessionId, () =>
+    return this.replayCoalescer.request(tracked, () =>
       tracked.outbox.sendReplay(this.replayChunks(tracked.sessionId)),
     );
   }

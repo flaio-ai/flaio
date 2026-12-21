@@ -175,6 +175,20 @@ describe("RelayClient replay", () => {
     expect(sent.map((m) => m.data)).toEqual(["raw tail"]);
   });
 
+  it("replays through the new tracking when a session is re-tracked within the coalesce window", async () => {
+    snapshots.set("rejoined", () => "\x1bcscreen");
+    const { internals, sent } = await connectedClient();
+    const { tracked: before } = await track(internals, "rejoined");
+
+    const stale = internals.sendEncryptedReplay(before);
+    before.sck = null;
+    internals.trackedSessions.delete("rejoined");
+    const { tracked: after } = await track(internals, "rejoined");
+    await Promise.all([stale, internals.sendEncryptedReplay(after)]);
+
+    expect(sent.map((m) => m.data)).toEqual(["\x1bcscreen"]);
+  });
+
   it("drops the replay quietly when the session loses its key before the snapshot is sent", async () => {
     snapshots.set("untracked", () => "\x1bcscreen");
     const { internals, sent } = await connectedClient();
