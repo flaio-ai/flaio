@@ -71,6 +71,7 @@ import { createRelayLiveWork, teamSharingClaim, webAnswerDeps, workspaceClaim } 
 import { mayShareKeyWith, ViewerAccess } from "./viewer-access.js";
 import { recordViewerKey, wrapForCurrentKey, type ViewerKeyState } from "./session-rekey.js";
 import { applyWebAnswer } from "./web-answer.js";
+import { createBackpressureResync, isBackedUp } from "./backpressure-resync.js";
 import { teamMemory } from "../memory/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
 import { sessionMetadataStore } from "../agents/session-metadata.js";
@@ -247,6 +248,12 @@ export class RelayClient extends EventEmitter {
   private readonly relaySessionIds = new RelaySessionIds();
   private replayBuffer: ReplayBuffer;
   private readonly replayCoalescer = createReplayCoalescer<TrackedSession>();
+  private readonly backpressureResync = createBackpressureResync<TrackedSession>({
+    bufferedAmount: () => this.ws?.bufferedAmount ?? 0,
+    resync: (tracked) => this.sendEncryptedReplay(tracked),
+    isActive: (tracked) => this.trackedSessions.get(tracked.sessionId) === tracked,
+    onError: (err) => debugLog(`relay: resync after backpressure failed: ${String(err)}`),
+  });
   private storeUnsub: (() => void) | null = null;
 
   // Reconnection state
@@ -1586,7 +1593,7 @@ export class RelayClient extends EventEmitter {
       encryptSeq: 0,
       outbox: createPtyOutbox({
         stream: () => tracked,
-        sendLive: (msg) => this.send(msg),
+        sendLive: (msg) => this.sendLiveOrResync(tracked, msg),
         sendReplay: (msg) => this.sendNow(msg),
         onError: (err) => debugLog(`relay: encrypt PTY data failed: ${err instanceof Error ? err.message : String(err)}`),
         onEncrypted: (encryptMs, plaintext) => samplePtyTelemetry(sessionId, plaintext.length, encryptMs),
@@ -1908,8 +1915,16 @@ export class RelayClient extends EventEmitter {
     // Backpressure: drop PTY data if buffer is backing up
     if (
       (msg.type === "cli_pty_data" || msg.type === "cli_encrypted_pty_data") &&
-      (this.ws?.bufferedAmount ?? 0) > 256 * 1024
+      isBackedUp(this.ws?.bufferedAmount ?? 0)
     ) {
+      return;
+    }
+    this.sendNow(msg);
+  }
+
+  private sendLiveOrResync(tracked: TrackedSession, msg: CliToRelayMsg): void {
+    if (isBackedUp(this.ws?.bufferedAmount ?? 0)) {
+      this.backpressureResync.dropped(tracked);
       return;
     }
     this.sendNow(msg);

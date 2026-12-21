@@ -150,7 +150,7 @@ describe("RelayClient replay", () => {
     expect(sent.map((m) => m.data)).toEqual(["\x1bcscreen", "spinner"]);
   });
 
-  it("never drops replay chunks under backpressure, but still drops live output", async () => {
+  it("never drops replay chunks under backpressure, drops live output, and resyncs once the socket drains", async () => {
     snapshots.set("slow-link", () => "\x1bcscreen");
     const { internals, sent } = await connectedClient(512 * 1024);
     const { session, tracked } = await track(internals, "slow-link");
@@ -160,6 +160,22 @@ describe("RelayClient replay", () => {
     await settle();
 
     expect(sent.map((m) => m.data)).toEqual(["\x1bcscreen"]);
+
+    const socket = internals.ws;
+    if (!socket) throw new Error("not connected");
+    socket.bufferedAmount = 0;
+    await vi.waitFor(() => expect(sent.map((m) => m.data)).toEqual(["\x1bcscreen", "\x1bcscreen"]), { timeout: 2_000 });
+  });
+
+  it("does not resync when no live output was dropped", async () => {
+    snapshots.set("fast-link", () => "\x1bcscreen");
+    const { internals, sent } = await connectedClient();
+    const { session } = await track(internals, "fast-link");
+
+    session.emit("raw_data", "live");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(sent.map((m) => m.data)).toEqual(["live"]);
   });
 
   it("falls back to the raw output when the snapshot fails", async () => {
