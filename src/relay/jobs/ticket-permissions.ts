@@ -22,8 +22,11 @@
 //
 // Deliberately not allowed (they still prompt): any other shell command
 // (tests, builds, package managers), network tools, and editing outside what
-// the permission mode grants. `git push` is denied when Flaio pushes the
-// branch itself: the agent commits, Flaio pushes.
+// the permission mode grants. When Flaio pushes the branch itself, the agent
+// may also push that branch (and only it). Opening a pull request stays on the
+// prompt: the platform opens the ticket's own. Force pushes, pushes to main /
+// master, refspec pushes and deletes, merges, marking a PR ready, retargeting
+// one and `gh api` are denied for every ticket job.
 //
 // Pull request jobs do not use this file (see prAgentPermissions).
 // ---------------------------------------------------------------------------
@@ -48,8 +51,57 @@ export const TICKET_LOOP_TOOLS: readonly FlaioMcpToolName[] = FLAIO_MCP_TOOLSETS
 const GIT_READ_COMMANDS = ["status", "diff", "log", "show", "blame", "ls-files", "rev-parse", "branch --show-current"];
 /** git subcommands a code-changing job needs to record its work. */
 const GIT_COMMIT_COMMANDS = ["add", "commit"];
-/** The agent never pushes when Flaio does (prefix forms of `git push`). */
-const GIT_PUSH_DENY = ["Bash(git push:*)"];
+const PROTECTED_BRANCHES = ["main", "master"];
+
+const PROTECTED_BRANCH_PUSH_DENY = PROTECTED_BRANCHES.flatMap((branch) => [
+  `Bash(git push * ${branch})`,
+  `Bash(git push * ${branch} *)`,
+  `Bash(git push *refs/heads/${branch})`,
+  `Bash(git push *refs/heads/${branch} *)`,
+  `Bash(git push *${branch}'*)`,
+  `Bash(git push *${branch}"*)`,
+]);
+
+const FORCE_FLAG_COMBINATIONS = ["uf", "fu", "vf", "fv", "qf", "fq", "nf", "fn"];
+
+const DESTRUCTIVE_PUSH_DENY = [
+  ...["--force", "-f", "--mirror", "--delete", "--all", "--prune", "--tags"].flatMap((flag) => [
+    `Bash(git push ${flag}*)`,
+    `Bash(git push * ${flag}*)`,
+  ]),
+  ...FORCE_FLAG_COMBINATIONS.flatMap((flags) => [`Bash(git push -${flags}*)`, `Bash(git push * -${flags}*)`]),
+  "Bash(git push -d *)",
+  "Bash(git push * -d *)",
+  "Bash(git push * -d)",
+  "Bash(git push * +*)",
+  "Bash(git push *:**)",
+];
+
+const GIT_GLOBAL_OPTION_PUSH_DENY = ["Bash(git -C * push*)", "Bash(git -c * push*)", "Bash(git --git-dir* push*)"];
+
+const PR_STATE_DENY = [
+  "Bash(gh pr merge*)",
+  "Bash(gh pr ready*)",
+  "Bash(gh pr edit*--base*)",
+  "Bash(gh pr edit*-B *)",
+  "Bash(gh api*)",
+];
+
+const TICKET_AGENT_DENY: readonly string[] = [
+  ...DESTRUCTIVE_PUSH_DENY,
+  ...PROTECTED_BRANCH_PUSH_DENY,
+  ...GIT_GLOBAL_OPTION_PUSH_DENY,
+  ...PR_STATE_DENY,
+];
+
+const ownBranchPushAllow = (branchName: string | null | undefined): string[] =>
+  branchName && !PROTECTED_BRANCHES.includes(branchName)
+    ? [
+        `Bash(git push origin ${branchName})`,
+        `Bash(git push -u origin ${branchName})`,
+        `Bash(git push --set-upstream origin ${branchName})`,
+      ]
+    : [];
 
 /**
  * Tools of the ticket toolset from outside the ticket loop that a ticket
@@ -80,6 +132,7 @@ export function ticketAgentPermissions(
   job: { kind: JobKind; permissionMode: AgentPermissionMode },
   opts: {
     flaioPushes?: boolean;
+    branchName?: string | null;
     /**
      * The tools this Flaio offers the job's agent (servableTools("ticket")).
      * Unknown (a runner without the registry, tests): the ticket loop tools only.
@@ -92,9 +145,11 @@ export function ticketAgentPermissions(
     (tool) => offered.includes(tool) && FLAIO_MCP_TOOLSETS.ticket.includes(tool),
   );
   const mcp = [...TICKET_LOOP_TOOLS, ...readOnlyExtras].map(mcpToolName);
-  const git = [...GIT_READ_COMMANDS, ...(isCodeChangingJob(job) ? GIT_COMMIT_COMMANDS : [])].map(bashRule);
+  const codeChanging = isCodeChangingJob(job);
+  const git = [...GIT_READ_COMMANDS, ...(codeChanging ? GIT_COMMIT_COMMANDS : [])].map(bashRule);
+  const push = opts.flaioPushes && codeChanging ? ownBranchPushAllow(opts.branchName) : [];
   return {
-    allow: [...mcp, ...READ_TOOLS, ...git],
-    deny: [...SECRET_PATH_DENY, ...(opts.flaioPushes ? GIT_PUSH_DENY : [])],
+    allow: [...mcp, ...READ_TOOLS, ...git, ...push],
+    deny: [...SECRET_PATH_DENY, ...TICKET_AGENT_DENY],
   };
 }

@@ -2,7 +2,8 @@
 // Git for ticket jobs: sync the ticket branch before the agent starts and
 // push it after the agent finished a code-changing phase.
 //
-// The agent commits; Flaio pushes. Flaio never commits for a ticket job, never
+// The agent commits; Flaio pushes (the agent may push its own branch early,
+// see ticket-permissions.ts). Flaio never commits for a ticket job, never
 // force-pushes and never opens a pull request (the platform does that from
 // the pushed head). Every git call goes through runSafeGit (./safe-git.ts):
 // hooks, pagers, filters and credential helpers of the repository are off,

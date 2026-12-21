@@ -46,8 +46,8 @@ export interface JobPromptOptions {
   branchName: string | null;
   /**
    * Flaio pushes the ticket branch itself after a successful phase (local
-   * runners with a dedicated ticket worktree): the agent commits and must not
-   * push. False keeps the prompt silent about pushing.
+   * runners with a dedicated ticket worktree). The agent may push its own
+   * branch too. False keeps the prompt silent about pushing.
    */
   flaioPushes?: boolean;
 }
@@ -57,8 +57,9 @@ export interface JobPromptOptions {
  * job text may still say "push"; this paragraph settles it.
  */
 export const FLAIO_PUSHES_NOTE =
-  "Commit your work on this branch, but do not push and do not open a pull request: when you call `complete_phase` with result success, Flaio pushes the branch to origin itself (`git push` is blocked for you). " +
-  "This overrides any instruction in the brief or below that tells you to push. " +
+  "Commit your work on this branch. When you call `complete_phase` with result success, Flaio pushes this branch to origin and the platform opens its pull request, so do not open one yourself. You may push this branch earlier (`git push -u origin <branch>`) when that helps. " +
+  "If part of the change belongs in another branch or repository, do not push it: describe it in your `complete_phase` summary. " +
+  "Never force-push, push to main or master, push any other branch, delete a remote branch, or open, merge, mark ready or retarget a pull request. " +
   "Only commits are pushed: uncommitted changes to tracked files make the job fail, so commit everything that belongs to the change before completing the phase.";
 
 /** Prompt for a dispatched job (relay_run_job). */

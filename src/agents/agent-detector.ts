@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { getAllDrivers } from "./agent-registry.js";
+import type { BaseDriver } from "./drivers/base-driver.js";
+import { adoptableAgents, parseProcessTable, type AdoptableProcess, type ProcessRow } from "./process-tree.js";
 
 export interface DetectedAgent {
   pid: number;
@@ -10,36 +12,63 @@ export interface DetectedAgent {
   cwd: string | null;
 }
 
-/** Run execFile and return stdout, or null on failure */
-function execAsync(
-  cmd: string,
-  args: string[],
-  timeoutMs: number,
-): Promise<string | null> {
+const PS_TIMEOUT_MS = 5000;
+const LSOF_TIMEOUT_MS = 3000;
+
+function execAsync(cmd: string, args: string[], timeoutMs: number): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(cmd, args, { encoding: "utf-8", timeout: timeoutMs }, (err, stdout) => {
-      if (err) {
-        resolve(null);
-        return;
-      }
-      resolve(stdout);
+      resolve(err ? null : stdout);
     });
   });
 }
 
+const readProcessTable = (): Promise<ProcessRow[] | null> =>
+  Promise.all([
+    execAsync("ps", ["-axo", "pid=,ppid=,comm="], PS_TIMEOUT_MS),
+    execAsync("ps", ["-axo", "pid=,command="], PS_TIMEOUT_MS),
+  ]).then(([executables, commands]) =>
+    executables && commands ? parseProcessTable(executables, commands) : null,
+  );
+
+export const cwdFromLsof = (output: string): string | null => {
+  const lines = output.split("\n");
+  const cwdIndex = lines.indexOf("fcwd");
+  const next = cwdIndex >= 0 ? lines[cwdIndex + 1] : undefined;
+  return next?.startsWith("n") ? next.slice(1) : null;
+};
+
+const readCwd = (pid: number): Promise<string | null> =>
+  execAsync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], LSOF_TIMEOUT_MS).then((output) =>
+    output ? cwdFromLsof(output) : null,
+  );
+
+const toDetectedAgent = ({ row, driver }: AdoptableProcess<BaseDriver>, cwd: string | null): DetectedAgent => ({
+  pid: row.pid,
+  driverName: driver.name,
+  displayName: driver.displayName,
+  command: driver.command,
+  cwd,
+});
+
+const describeAgents = (found: readonly AdoptableProcess<BaseDriver>[]): Promise<DetectedAgent[]> =>
+  Promise.all(found.map((agent) => readCwd(agent.row.pid).then((cwd) => toDetectedAgent(agent, cwd))));
+
+export const sameAgents = (a: readonly DetectedAgent[], b: readonly DetectedAgent[]): boolean =>
+  a.length === b.length && a.every((agent, i) => agent.pid === b[i]?.pid && agent.driverName === b[i]?.driverName);
+
 export class AgentDetector extends EventEmitter {
   private timer: ReturnType<typeof setInterval> | null = null;
   private _detected: DetectedAgent[] = [];
-  private ignoredPids: Set<number> = new Set();
+  private ignoredPids: ReadonlySet<number> = new Set();
   private scanning = false;
 
   get detected(): DetectedAgent[] {
     return this._detected;
   }
 
-  /** Mark a PID as managed by us (so we stop reporting it) */
   ignorePid(pid: number): void {
-    this.ignoredPids.add(pid);
+    this.ignoredPids = new Set([...this.ignoredPids, pid]);
   }
 
   start(intervalMs: number = 5000): void {
@@ -54,94 +83,29 @@ export class AgentDetector extends EventEmitter {
     }
   }
 
-  private async scan(): Promise<void> {
-    // Prevent overlapping scans
-    if (this.scanning) return;
+  private scan(): Promise<void> {
+    if (this.scanning) return Promise.resolve();
     this.scanning = true;
-
-    try {
-      // Prune dead ignored PIDs every scan to prevent unbounded growth
-      for (const pid of this.ignoredPids) {
-        try {
-          process.kill(pid, 0);
-        } catch {
-          this.ignoredPids.delete(pid);
-        }
-      }
-
-      const drivers = getAllDrivers();
-
-      const psOutput = await execAsync("ps", ["aux"], 5000);
-      if (!psOutput) {
-        return;
-      }
-
-      const detected: DetectedAgent[] = [];
-      const lines = psOutput.split("\n");
-
-      for (const line of lines) {
-        for (const driver of drivers) {
-          const regex = driver.processMatchPattern();
-          if (!regex.test(line)) continue;
-
-          const parts = line.trim().split(/\s+/);
-          const pid = parseInt(parts[1] ?? "0");
-          if (!pid || isNaN(pid) || pid === process.pid) continue;
-          if (this.ignoredPids.has(pid)) continue;
-
-          // Try to get cwd via lsof
-          const cwd = await this.getCwd(pid);
-
-          detected.push({
-            pid,
-            driverName: driver.name,
-            displayName: driver.displayName,
-            command: driver.command,
-            cwd,
-          });
-        }
-      }
-
-      // Deduplicate by PID
-      const seen = new Set<number>();
-      const unique = detected.filter((a) => {
-        if (seen.has(a.pid)) return false;
-        seen.add(a.pid);
-        return true;
+    return readProcessTable()
+      .then((rows) => (rows ? this.detectFrom(rows) : undefined))
+      .catch(() => undefined)
+      .finally(() => {
+        this.scanning = false;
       });
-
-      const changed =
-        unique.length !== this._detected.length ||
-        unique.some(
-          (a, i) =>
-            a.pid !== this._detected[i]?.pid ||
-            a.driverName !== this._detected[i]?.driverName,
-        );
-
-      if (changed) {
-        this._detected = unique;
-        this.emit("change", unique);
-      }
-    } catch {
-      // Non-critical — just skip this scan
-    } finally {
-      this.scanning = false;
-    }
   }
 
-  private async getCwd(pid: number): Promise<string | null> {
-    const output = await execAsync("lsof", ["-p", String(pid), "-Fn"], 3000);
-    if (!output) return null;
+  private detectFrom(rows: readonly ProcessRow[]): Promise<void> {
+    const livePids = new Set(rows.map((row) => row.pid));
+    this.ignoredPids = new Set([...this.ignoredPids].filter((pid) => livePids.has(pid)));
+    const found = adoptableAgents(rows, getAllDrivers(), process.pid).filter(
+      ({ row }) => !this.ignoredPids.has(row.pid),
+    );
+    return describeAgents(found).then((detected) => this.publish(detected));
+  }
 
-    const lines = output.split("\n");
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i] === "fcwd") {
-        const next = lines[i + 1];
-        if (next?.startsWith("n")) {
-          return next.slice(1);
-        }
-      }
-    }
-    return null;
+  private publish(detected: DetectedAgent[]): void {
+    if (sameAgents(detected, this._detected)) return;
+    this._detected = detected;
+    this.emit("change", detected);
   }
 }

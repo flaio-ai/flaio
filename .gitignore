@@ -4,11 +4,6 @@ dist/
 *.log
 *.tsbuildinfo
 
-# Astro website
-website/node_modules/
-website/dist/
-website/.astro/
-
 # Flaio + Claude local state
 .flaio/
 .claude/settings.local.json
