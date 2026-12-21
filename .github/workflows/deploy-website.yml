@@ -1,12 +1,5 @@
 name: Deploy Website
 
-# Note for the owner: this workflow needs the VERCEL_TOKEN, VERCEL_ORG_ID and
-# VERCEL_PROJECT_ID repository secrets, which are not set, so it cannot deploy
-# today. Before adding them, consider putting the deploy job behind a GitHub
-# environment (for example `website-production`, limited to `main`, with a
-# required reviewer) and storing the secrets on that environment instead of
-# the repository.
-
 on:
   push:
     branches:
@@ -14,6 +7,7 @@ on:
     paths:
       - "website/**"
       - ".github/workflows/deploy-website.yml"
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -27,7 +21,23 @@ jobs:
     name: Deploy to Vercel
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: website-production
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
     steps:
+      - name: Check Vercel secrets
+        run: |
+          missing=""
+          [ -n "$VERCEL_TOKEN" ] || missing="$missing VERCEL_TOKEN"
+          [ -n "$VERCEL_ORG_ID" ] || missing="$missing VERCEL_ORG_ID"
+          [ -n "$VERCEL_PROJECT_ID" ] || missing="$missing VERCEL_PROJECT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error title=Vercel secrets missing::These secrets are empty in the website-production environment:$missing. Add them with: gh secret set <NAME> --env website-production"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,23 +60,11 @@ jobs:
       - name: Pull Vercel environment
         run: vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
         working-directory: website
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
 
       - name: Build
         run: vercel build --prod --token="$VERCEL_TOKEN"
         working-directory: website
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
 
       - name: Deploy
         run: vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
         working-directory: website
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
