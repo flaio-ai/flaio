@@ -1,3 +1,4 @@
+import type { ReplayModes } from "./mode-preamble.js";
 import xtermHeadless from "@xterm/headless";
 import { wordRangeAt, type RowSelection, type SelectionUnit } from "./selection.js";
 
@@ -317,6 +318,20 @@ export class XtermBridge {
       mouseTracking: modes.mouseTrackingMode !== "none",
       sgrMouse: this.sgrMouse,
       applicationCursorKeys: modes.applicationCursorKeysMode,
+    };
+  }
+
+  get replayModes(): ReplayModes {
+    const modes = this.terminal.modes;
+    return {
+      alternateScreen: this.terminal.buffer.active.type === "alternate",
+      mouseTrackingMode: modes.mouseTrackingMode,
+      sgrMouse: this.sgrMouse,
+      applicationCursorKeys: modes.applicationCursorKeysMode,
+      applicationKeypad: modes.applicationKeypadMode,
+      bracketedPaste: modes.bracketedPasteMode,
+      sendFocus: modes.sendFocusMode,
+      cursorVisible: this.cursorShown,
     };
   }
 

@@ -29,6 +29,7 @@ import {
 } from "./relay-store.js";
 import { refreshAuthTokenDetailed, getTokenExpiry, getCurrentUid } from "./relay-auth.js";
 import { appStore, getSessionInstance } from "../store/app-store.js";
+import { replayWithModes } from "../terminal/mode-preamble.js";
 import { settingsStore } from "../store/settings-store.js";
 import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
 import { JobRunner } from "./jobs/job-runner.js";
@@ -1463,7 +1464,8 @@ export class RelayClient extends EventEmitter {
   private async sendEncryptedReplay(tracked: TrackedSession): Promise<void> {
     if (!tracked.sck) return;
 
-    const chunks = this.replayBuffer.get(tracked.sessionId);
+    const modes = getSessionInstance(tracked.sessionId)?.getReplayModes() ?? null;
+    const chunks = replayWithModes(this.replayBuffer.get(tracked.sessionId), modes);
     for (const chunk of chunks) {
       try {
         const plaintext = Buffer.from(chunk, "utf-8");

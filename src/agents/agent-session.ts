@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import type * as Sentry from "@sentry/node";
 import { PtyManager } from "../terminal/pty-manager.js";
 import { XtermBridge, type TerminalModes } from "../terminal/xterm-bridge.js";
+import type { ReplayModes } from "../terminal/mode-preamble.js";
 import type { RowSelection, SelectionUnit } from "../terminal/selection.js";
 import { ScreenBuffer, type ScreenContent } from "../terminal/screen-buffer.js";
 import type { BaseDriver, AgentStatus, TicketSpawnConfig, TicketSpawnOptions } from "./drivers/base-driver.js";
@@ -593,6 +594,10 @@ export class AgentSession extends EventEmitter {
   /** Terminal modes the agent has set (alternate screen, mouse reporting, ...). */
   getTerminalModes(): TerminalModes {
     return this.xterm.modes;
+  }
+
+  getReplayModes(): ReplayModes {
+    return this.xterm.replayModes;
   }
 
   /** Subscribe to raw PTY data events (for relay streaming). */
