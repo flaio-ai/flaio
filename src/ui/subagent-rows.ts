@@ -6,10 +6,11 @@ export const UNKNOWN = "n/a";
 export const SUBAGENT_ROWS_LIMIT = 4;
 
 const READ_BLUE = "#3B82F6";
+const NEEDS_YOU_ORANGE = "#FFA500";
 
 export const SUBAGENT_STATE_GLYPHS: Readonly<Record<AgentActivityState, { glyph: string; style: Style }>> = {
   working: { glyph: "●", style: (text) => chalk.green(text) },
-  blocked: { glyph: "■", style: (text) => chalk.hex(READ_BLUE)(text) },
+  blocked: { glyph: "■", style: (text) => chalk.hex(NEEDS_YOU_ORANGE)(text) },
   idle: { glyph: "○", style: (text) => chalk.gray(text) },
   done: { glyph: "✓", style: (text) => chalk.gray(text) },
   failed: { glyph: "✗", style: (text) => chalk.red(text) },
