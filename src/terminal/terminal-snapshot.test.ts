@@ -51,6 +51,14 @@ describe("chunkSnapshot", () => {
     expect(chunkSnapshot("x".repeat(20), 8)).toEqual(["x".repeat(20)]);
   });
 
+  it("cuts a long snapshot into chunks under the limit", () => {
+    const snapshot = Array.from({ length: 5_000 }, (_, n) => `line ${n}\r\n`).join("");
+    const chunks = chunkSnapshot(snapshot, 1_000);
+    expect(chunks.join("")).toBe(snapshot);
+    expect(chunks.every((chunk) => chunk.length <= 1_000)).toBe(true);
+    expect(chunks.every((chunk) => chunk.endsWith("\r\n"))).toBe(true);
+  });
+
   it("returns a single empty chunk for an empty snapshot", () => {
     expect(chunkSnapshot("", 8)).toEqual([""]);
   });
@@ -89,6 +97,20 @@ describe("XtermBridge.snapshot", () => {
     write(viewer, "\x1b[?1000hstale text from an earlier replay");
     write(viewer, agent.snapshot());
     expect(viewer.extractPlainText().join("\n")).not.toContain("stale text");
+    expect(row(viewer, 11)).toBe("> type a message");
+  });
+
+  it("leaves out the hidden history behind a full-screen agent", () => {
+    const agent = bridge();
+    Array.from({ length: 300 }, (_, n) => `history line ${n}\r\n`).forEach((line) => write(agent, line));
+    write(agent, FULL_SCREEN_START + INPUT_BAR);
+
+    const snapshot = agent.snapshot();
+    expect(snapshot).not.toContain("history line 100");
+    expect(snapshot.length).toBeLessThan(4_000);
+
+    const viewer = bridge();
+    write(viewer, snapshot);
     expect(row(viewer, 11)).toBe("> type a message");
   });
 
