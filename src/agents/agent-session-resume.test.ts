@@ -25,6 +25,7 @@ vi.mock("../terminal/pty-manager.js", () => ({
 import { AgentSession } from "./agent-session.js";
 import { BaseDriver, type AgentStatus, type ModelInfo, type SpawnConfig } from "./drivers/base-driver.js";
 import type { DetailedStatus } from "./sideband/status-resolver.js";
+import { agentActivityStore, sessionAgentActivities } from "../store/agent-activity-store.js";
 
 /** A driver named "claude" (Claude hook resolver) that never reads status off the screen. */
 class ClaudeLikeDriver extends BaseDriver {
@@ -159,5 +160,29 @@ describe("AgentSession: detail changes within one status", () => {
     await vi.waitFor(() => expect(session.status).toBe("waiting_input"), SETTLE);
     // One move from the spawn's detail to thinking; Stop changes the status itself.
     expect(details).toEqual([{ state: "running", detail: "thinking" }]);
+  });
+});
+
+describe("AgentSession: per-subagent activity", () => {
+  afterEach(() => agentActivityStore.setState({ sessions: {} }));
+
+  it("records each subagent's tool calls in the activity store and keeps the status word", async () => {
+    const { session, hook } = await startSession();
+    hook("SessionStart", { ...OLD, source: "startup" });
+    hook("SubagentStart", { ...OLD, agent_id: "a1", agent_type: "Explore" });
+    hook("PreToolUse", { ...OLD, agent_id: "a1", agent_type: "Explore", tool_name: "Read", tool_use_id: "t1", tool_input: { file_path: "/work/app/a.ts" } });
+    await vi.waitFor(() => expect(sessionAgentActivities(agentActivityStore.getState(), session.id)).toHaveLength(1), SETTLE);
+
+    const [agent] = sessionAgentActivities(agentActivityStore.getState(), session.id);
+    expect(agent).toMatchObject({ type: "Explore", state: "working", calls: 1, lastTool: "Read", lastSubject: "/work/app/a.ts", lastIo: "read" });
+    await vi.waitFor(() => expect(session.detailedStatus).toEqual({ state: "running", detail: "tool_use" }), SETTLE);
+  });
+
+  it("clears the session's subagents when the session is closed", async () => {
+    const { session, hook } = await startSession();
+    hook("SubagentStart", { ...OLD, agent_id: "a1", agent_type: "Explore" });
+    await vi.waitFor(() => expect(sessionAgentActivities(agentActivityStore.getState(), session.id)).toHaveLength(1), SETTLE);
+    session.kill();
+    expect(agentActivityStore.getState().sessions[session.id]).toBeUndefined();
   });
 });

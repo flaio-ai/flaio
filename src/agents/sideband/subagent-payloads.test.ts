@@ -19,7 +19,7 @@ const started = new Map(events.filter((e) => e.hook === "SubagentStart").map((e)
 
 describe("Claude Code subagent hook payloads (CC 2.1.353, two parallel Task subagents)", () => {
   it("starts each subagent with an agent_id and its type", () => {
-    expect([...started.values()].toSorted()).toEqual(["Explore", "general-purpose"]);
+    expect([...started.values()].sort()).toEqual(["Explore", "general-purpose"]);
   });
 
   it("tags every subagent tool call with the agent_id and agent_type of its SubagentStart", () => {
