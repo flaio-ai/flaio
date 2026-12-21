@@ -176,6 +176,17 @@ describe("ensureDaemonCurrent", () => {
     expect(result).toMatchObject({ action: "failed", reason: "timed out" });
     expect(elapsed).toBeLessThan(1000);
   });
+
+  it("leaves a daemon that does not answer in time alone", async () => {
+    const s = setup();
+    fs.mkdirSync(path.dirname(s.socketPath), { recursive: true });
+    const silent = net.createServer((c) => c.resume());
+    await new Promise<void>((resolve) => silent.listen(s.socketPath, resolve));
+    const result = await ensureDaemonCurrent(s.deps({ queryTimeoutMs: 100, budgetMs: 2000 }));
+    await new Promise<void>((resolve) => silent.close(() => resolve()));
+    expect(result).toMatchObject({ action: "none", reason: "busy" });
+    expect(s.calls).toEqual([]);
+  });
 });
 
 describe("describeFreshness", () => {
@@ -184,6 +195,7 @@ describe("describeFreshness", () => {
     expect(describeFreshness({ action: "restarted", from: "1.7.4", to: "1.8.1" })).toBe("Daemon: restarted (v1.7.4 → v1.8.1)");
     expect(describeFreshness({ action: "restarted", to: "1.8.1" })).toBe("Daemon: restarted (older version → v1.8.1)");
     expect(describeFreshness({ action: "none", to: "1.8.1", reason: "not-running" })).toBe("Daemon: not running");
+    expect(describeFreshness({ action: "none", to: "1.8.1", reason: "busy" })).toBe("Daemon: not answering");
     expect(describeFreshness({ action: "none", to: "1.8.1", reason: "not-installed" })).toBe("Daemon: not installed");
     expect(describeFreshness({ action: "failed", to: "1.8.1", reason: "boom" })).toBe("Daemon: restart failed (boom)");
     expect(describeFreshness({ action: "skipped-locked", to: "1.8.1" })).toBe("Daemon: restart in progress");

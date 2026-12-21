@@ -47,9 +47,10 @@ class DaemonRequest<Reply> {
     timeoutMs: number,
     private readonly parse: (line: string) => Reply | null,
     private readonly resolve: (reply: Reply | null) => void,
+    onTimeout: () => Reply | null = () => null,
   ) {
     this.conn = net.createConnection(socketPath);
-    this.timer = setTimeout(() => this.done(null), timeoutMs);
+    this.timer = setTimeout(() => this.done(onTimeout()), timeoutMs);
     this.conn.on("connect", () => this.conn.write(JSON.stringify({ v: DAEMON_PROTOCOL_VERSION, ...msg }) + "\n"));
     this.conn.on("data", this.onData);
     this.conn.on("end", () => this.done(this.buffer.trim() ? this.parse(this.buffer.trim()) : null));
@@ -83,9 +84,20 @@ export function requestDaemon(socketPath: string, msg: McpToDaemonMsg, timeoutMs
   });
 }
 
-/** Ask the daemon for its version. Null when no valid reply arrives (no daemon, or one that predates the request). */
-export function requestDaemonVersion(socketPath: string, timeoutMs: number): Promise<DaemonVersionReply | null> {
+export type DaemonVersionAnswer = { kind: "reply"; reply: DaemonVersionReply } | { kind: "timeout" };
+
+const versionAnswer = (line: string): DaemonVersionAnswer | null => {
+  const reply = parseDaemonVersionReply(line);
+  return reply ? { kind: "reply", reply } : null;
+};
+
+/**
+ * Ask the daemon for its version. Null when the connection ends without a valid
+ * reply (no daemon, or one that predates the request); `timeout` when a daemon
+ * holds the connection open past `timeoutMs` without answering.
+ */
+export function requestDaemonVersion(socketPath: string, timeoutMs: number): Promise<DaemonVersionAnswer | null> {
   return new Promise((resolve) => {
-    new DaemonRequest(socketPath, { type: "daemon_version" }, timeoutMs, parseDaemonVersionReply, resolve);
+    new DaemonRequest(socketPath, { type: "daemon_version" }, timeoutMs, versionAnswer, resolve, () => ({ kind: "timeout" as const }));
   });
 }

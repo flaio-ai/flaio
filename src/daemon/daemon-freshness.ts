@@ -14,9 +14,9 @@ import type { RunCommand } from "./global-setup.js";
 import { LAUNCHD_LABEL, SYSTEMD_UNIT, serviceFilePath, serviceRunsScript, type ServicePlatform } from "./service.js";
 import { isSocketLive } from "./socket-server.js";
 
-export type DaemonVersionState = { state: "none" } | { state: "version"; version: string } | { state: "unknown" };
+export type DaemonVersionState = { state: "none" } | { state: "version"; version: string } | { state: "unknown" } | { state: "busy" };
 
-export type FreshnessReason = "not-installed" | "other-installation" | "not-running" | "current";
+export type FreshnessReason = "not-installed" | "other-installation" | "not-running" | "current" | "busy";
 
 export interface FreshnessResult {
   action: "none" | "restarted" | "skipped-locked" | "failed";
@@ -45,11 +45,16 @@ export interface FreshnessDeps {
   budgetMs?: number;
 }
 
-/** Ask the daemon which version it runs. A live socket without a valid reply is a daemon that predates the request. */
+/**
+ * Ask the daemon which version it runs. A live socket closed without a valid
+ * reply is a daemon that predates the request; one that does not answer in
+ * time is busy and is left alone.
+ */
 export async function queryDaemonVersion(socketPath: string, timeoutMs: number): Promise<DaemonVersionState> {
   if (!(await isSocketLive(socketPath, timeoutMs))) return { state: "none" };
-  const reply = await requestDaemonVersion(socketPath, timeoutMs);
-  return reply ? { state: "version", version: reply.version } : { state: "unknown" };
+  const answer = await requestDaemonVersion(socketPath, timeoutMs);
+  if (!answer) return { state: "unknown" };
+  return answer.kind === "reply" ? { state: "version", version: answer.reply.version } : { state: "busy" };
 }
 
 function restartCommand(deps: FreshnessDeps): { cmd: string; args: string[] } | null {
@@ -80,6 +85,7 @@ async function check(deps: FreshnessDeps): Promise<FreshnessResult> {
   }
   const running = await queryDaemonVersion(deps.socketPath, deps.queryTimeoutMs ?? 1000);
   if (running.state === "none") return { action: "none", to, reason: "not-running" };
+  if (running.state === "busy") return { action: "none", to, reason: "busy" };
   if (running.state === "version" && running.version === to) return { action: "none", from: to, to, reason: "current" };
   return restart(deps, running.state === "version" ? running.version : undefined);
 }
@@ -112,6 +118,7 @@ export function describeFreshness(result: FreshnessResult): string {
     case "none":
       if (result.reason === "current") return `Daemon: v${result.to} (current)`;
       if (result.reason === "not-running") return "Daemon: not running";
+      if (result.reason === "busy") return "Daemon: not answering";
       if (result.reason === "other-installation") return "Daemon: managed by another Flaio install";
       return "Daemon: not installed";
   }

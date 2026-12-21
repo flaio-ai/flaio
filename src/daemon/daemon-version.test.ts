@@ -43,12 +43,12 @@ describe("queryDaemonVersion", () => {
     expect(await queryDaemonVersion(sock, 1000)).toEqual({ state: "unknown" });
   });
 
-  it("reports unknown for a daemon that accepts and stays silent until the timeout", async () => {
+  it("reports busy for a daemon that accepts and stays silent until the timeout", async () => {
     fs.mkdirSync(path.dirname(sock), { recursive: true });
     const silent = net.createServer((c) => c.resume());
     await new Promise<void>((resolve) => silent.listen(sock, resolve));
     servers.push({ stop: () => new Promise<void>((resolve) => silent.close(() => resolve())) });
-    expect(await queryDaemonVersion(sock, 200)).toEqual({ state: "unknown" });
+    expect(await queryDaemonVersion(sock, 200)).toEqual({ state: "busy" });
   });
 });
 
