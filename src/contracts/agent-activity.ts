@@ -24,6 +24,7 @@ export interface AgentActivity {
   lastIo: AgentIo | null;
   startedAt: number;
   endedAt: number | null;
+  lastEventAt: number;
   pulseUntil: number | null;
   recentCalls: readonly AgentToolCall[];
 }

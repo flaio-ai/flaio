@@ -5,6 +5,7 @@ import { toolSubject } from "./tool-subject.js";
 
 export const RECENT_CALLS_LIMIT = 12;
 export const FINISHED_AGENT_TTL_MS = 60_000;
+export const STALE_AGENT_MS = 10 * 60_000;
 export const PULSE_MS = 1_500;
 
 type ToolStart = Extract<ActivityEvent, { kind: "tool_start" }>;
@@ -22,6 +23,7 @@ const newAgent = (sessionId: string, event: ActivityEvent, now: number): AgentAc
   lastIo: null,
   startedAt: now,
   endedAt: null,
+  lastEventAt: now,
   pulseUntil: null,
   recentCalls: [],
 });
@@ -99,10 +101,11 @@ const nextAgent = (agent: AgentActivity, event: ActivityEvent, now: number): Age
   }
 };
 
+const isCurrent = (agent: AgentActivity, now: number): boolean =>
+  agent.endedAt === null ? now - agent.lastEventAt < STALE_AGENT_MS : now - agent.endedAt < FINISHED_AGENT_TTL_MS;
+
 export const pruneFinishedAgents = (agents: SessionAgentActivity, now: number): SessionAgentActivity =>
-  Object.fromEntries(
-    Object.entries(agents).filter(([, agent]) => agent.endedAt === null || now - agent.endedAt < FINISHED_AGENT_TTL_MS),
-  );
+  Object.fromEntries(Object.entries(agents).filter(([, agent]) => isCurrent(agent, now)));
 
 export const reduceAgentActivity = (
   agents: SessionAgentActivity,
@@ -111,6 +114,6 @@ export const reduceAgentActivity = (
   now: number,
 ): SessionAgentActivity => {
   const agent = knownOrTyped(agents, sessionId, event, now);
-  const updated = agent ? { ...agents, [agent.id]: nextAgent(agent, event, now) } : agents;
+  const updated = agent ? { ...agents, [agent.id]: { ...nextAgent(agent, event, now), lastEventAt: now } } : agents;
   return pruneFinishedAgents(updated, now);
 };

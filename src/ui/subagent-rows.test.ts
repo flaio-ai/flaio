@@ -17,6 +17,7 @@ const agent = (patch: Partial<AgentActivity> = {}): AgentActivity => ({
   lastIo: "read",
   startedAt: 1_000,
   endedAt: null,
+  lastEventAt: 1_000,
   pulseUntil: null,
   recentCalls: [],
   ...patch,

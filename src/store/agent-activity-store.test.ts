@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeHookEvent } from "../agents/sideband/sideband-receiver.js";
-import { FINISHED_AGENT_TTL_MS, PULSE_MS } from "../agents/activity/activity-reducer.js";
+import { FINISHED_AGENT_TTL_MS, PULSE_MS, STALE_AGENT_MS } from "../agents/activity/activity-reducer.js";
 import {
   agentActivityStore,
   pruneAgentActivity,
@@ -58,6 +58,57 @@ describe("agentActivityStore", () => {
     expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1")).toHaveLength(1);
     vi.advanceTimersByTime(FINISHED_AGENT_TTL_MS + 200);
     expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1")).toEqual([]);
+  });
+});
+
+describe("agentActivityStore stale agents", () => {
+  const blockHook = (id: string) => hook({ hook: "PermissionRequest", agent_id: id, agent_type: "Explore", tool_name: "Bash" });
+  const sessionStart = (source: string) => hook({ hook: "SessionStart", source });
+
+  it("clears a session's subagents when /clear or /resume starts a new conversation", () => {
+    recordAgentActivity("tab-1", startHook("a1"), 1_000);
+    recordAgentActivity("tab-2", startHook("b1"), 1_000);
+    recordAgentActivity("tab-1", sessionStart("clear"), 2_000);
+    expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1")).toEqual([]);
+    expect(sessionAgentActivities(agentActivityStore.getState(), "tab-2")).toHaveLength(1);
+    recordAgentActivity("tab-2", sessionStart("resume"), 2_000);
+    expect(agentActivityStore.getState().sessions).toEqual({});
+  });
+
+  it("keeps subagents across a compact, which happens mid-turn", () => {
+    recordAgentActivity("tab-1", startHook("a1"), 1_000);
+    recordAgentActivity("tab-1", sessionStart("compact"), 2_000);
+    expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1")).toHaveLength(1);
+  });
+
+  it("keeps working subagents after the parent's Stop, since background agents outlive the turn", () => {
+    recordAgentActivity("tab-1", startHook("a1"), 1_000);
+    recordAgentActivity("tab-1", hook({ hook: "Stop" }), 2_000);
+    expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1").map((a) => a.state)).toEqual(["working"]);
+  });
+
+  it("drops an interrupted subagent that never sends a stop once it has been quiet too long", () => {
+    vi.useFakeTimers({ now: 10_000 });
+    recordAgentActivity("tab-1", startHook("a1"));
+    recordAgentActivity("tab-1", blockHook("a1"));
+    expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1").map((a) => a.state)).toEqual(["blocked"]);
+    vi.advanceTimersByTime(STALE_AGENT_MS - 1_000);
+    expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1")).toHaveLength(1);
+    vi.advanceTimersByTime(2_000);
+    expect(agentActivityStore.getState().sessions).toEqual({});
+  });
+
+  it("sweeps a quiet session's stale subagents when another session reports activity", () => {
+    recordAgentActivity("tab-1", startHook("a1"), 1_000);
+    recordAgentActivity("tab-2", startHook("b1"), 1_000 + STALE_AGENT_MS);
+    expect(Object.keys(agentActivityStore.getState().sessions)).toEqual(["tab-2"]);
+  });
+
+  it("keeps a subagent that is still active past the stale window", () => {
+    recordAgentActivity("tab-1", startHook("a1"), 1_000);
+    recordAgentActivity("tab-1", hook({ hook: "PreToolUse", agent_id: "a1", agent_type: "Explore", tool_name: "Read", tool_input: {} }), STALE_AGENT_MS);
+    pruneAgentActivity(STALE_AGENT_MS + 5_000);
+    expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1")).toHaveLength(1);
   });
 });
 
