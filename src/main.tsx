@@ -44,7 +44,7 @@ import {
 import { currentWorkspace } from "./account/workspace-selection.js";
 import { appStore } from "./store/app-store.js";
 import { getAllDrivers } from "./agents/agent-registry.js";
-import { registerDaemonCommand, registerSetupCommand } from "./commands/observed-sessions-commands.js";
+import { daemonStatusLine, registerDaemonCommand, registerSetupCommand, startDaemonFreshnessCheck } from "./commands/observed-sessions-commands.js";
 import { registerRunnerCommand } from "./commands/runner-command.js";
 import { relayEndpoint } from "./relay/endpoints.js";
 import { printEndpointWarnings, showEndpointNotice } from "./relay/endpoint-notices.js";
@@ -67,6 +67,7 @@ program
   .version(pkg.version, "-v, --version")
   .action(() => {
     trackCliEvent("cli_session_started");
+    startDaemonFreshnessCheck(pkg.version);
     // Set terminal window/tab title
     process.stdout.write(`\x1b]0;flaio v${pkg.version}\x07`);
     // Enter alternate screen buffer (like vim/less) so we own the full screen
@@ -305,6 +306,7 @@ program
   .option("--ticket <ticketId>", "Ticket this session works on (defaults to $FLAIO_TICKET_ID)")
   .option("--job <jobId>", "Job id (defaults to $FLAIO_JOB_ID)")
   .action(async (opts: { ticket?: string; job?: string }) => {
+    startDaemonFreshnessCheck(pkg.version);
     const { runMcpStdioServer } = await import("./mcp/server.js");
     await runMcpStdioServer(opts, pkg.version);
     process.exit(0);
@@ -312,7 +314,7 @@ program
 
 registerRunnerCommand(program);
 registerSetupCommand(program);
-registerDaemonCommand(program);
+registerDaemonCommand(program, pkg.version);
 
 // ── helpers ──────────────────────────────────────────────────────────
 function ensureLoaded() {
@@ -404,12 +406,13 @@ program
     process.stdout.write(`Relay URL:  ${relayEndpoint(config.relay.relayUrl)}\n\n`);
     printEndpointWarnings();
 
-    const [claudeOk, geminiOk] = await Promise.all([
+    const [claudeOk, geminiOk, daemonLine] = await Promise.all([
       areClaudeHooksConfigured(),
       areGeminiHooksConfigured(),
+      daemonStatusLine(pkg.version),
     ]);
     process.stdout.write(`Claude hooks:  ${claudeOk ? "installed" : "not installed"}\n`);
-    process.stdout.write(`Gemini hooks:  ${geminiOk ? "installed" : "not installed"}\n\n`);
+    process.stdout.write(`Gemini hooks:  ${geminiOk ? "installed" : "not installed"}\n${daemonLine}\n\n`);
 
     const latestVersion = await checkLatestVersion();
     if (latestVersion && latestVersion !== pkg.version) {

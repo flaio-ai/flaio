@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseHookMessage, payloadSessionId, parseJsonLine } from "./protocol.js";
+import { parseDaemonVersionReply, parseDaemonVersionRequest, parseHookMessage, parseJsonLine, parseMcpMessage, payloadSessionId } from "./protocol.js";
 
 const env = { v: 1, claudePid: 7, entrypoint: "cli", flaioParentSessionId: "", payload: { session_id: "abc" } };
 
@@ -41,5 +41,32 @@ describe("parseHookMessage", () => {
     expect(payloadSessionId({ session_id: "4615bac3-aa" })).toBe("4615bac3-aa");
     expect(payloadSessionId({ session_id: "../../etc" })).toBeNull();
     expect(payloadSessionId({})).toBeNull();
+  });
+});
+
+describe("daemon version messages", () => {
+  it("parses the version request and keeps it apart from hook and MCP messages", () => {
+    const line = JSON.stringify({ v: 1, type: "daemon_version" });
+    expect(parseDaemonVersionRequest(line)).toEqual({ type: "daemon_version" });
+    expect(parseHookMessage(line)).toBeNull();
+    expect(parseMcpMessage(line)).toBeNull();
+  });
+
+  it("rejects other types, versions and malformed lines as a request", () => {
+    expect(parseDaemonVersionRequest(JSON.stringify({ v: 2, type: "daemon_version" }))).toBeNull();
+    expect(parseDaemonVersionRequest(JSON.stringify({ v: 1, type: "mcp_hello" }))).toBeNull();
+    expect(parseDaemonVersionRequest("nope")).toBeNull();
+  });
+
+  it("parses a valid reply and rejects one without a version", () => {
+    expect(parseDaemonVersionReply(JSON.stringify({ v: 1, type: "daemon_version", version: "1.8.1", pid: 42 }))).toEqual({
+      v: 1,
+      type: "daemon_version",
+      version: "1.8.1",
+      pid: 42,
+    });
+    expect(parseDaemonVersionReply(JSON.stringify({ v: 1, type: "daemon_version", pid: 42 }))).toBeNull();
+    expect(parseDaemonVersionReply(JSON.stringify({ v: 1, type: "daemon_version", version: "" }))).toBeNull();
+    expect(parseDaemonVersionReply(JSON.stringify({ v: 1, type: "mcp_hello", tools: [] }))).toBeNull();
   });
 });

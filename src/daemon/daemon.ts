@@ -63,7 +63,7 @@ export interface DaemonHandle {
 }
 
 /** Start the daemon. Resolves once the socket listens; rejects if another daemon owns it. */
-export async function startDaemon(opts: { socketPath?: string } = {}): Promise<DaemonHandle> {
+export async function startDaemon(opts: { version: string; socketPath?: string }): Promise<DaemonHandle> {
   if (!settingsStore.getState().loaded) settingsStore.getState().load();
   const socketPath = opts.socketPath ?? process.env.FLAIO_DAEMON_SOCKET ?? defaultDaemonSocketPath();
   const toolsAvailable = await isUserMcpRegistered().catch(() => false);
@@ -142,12 +142,13 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
     socketPath,
     onRequest: (msg, conn) => sessions.handleHook(msg, conn),
     onMcpRequest: (msg) => mcpBridge.handle(msg),
+    version: opts.version,
     log,
   });
   await server.start();
   relay.start();
   const sweep = setInterval(() => sessions.sweep(), LIVENESS_INTERVAL_MS);
-  log(`listening on ${socketPath}`);
+  log(`listening on ${socketPath} (v${opts.version})`);
 
   return {
     socketPath,
@@ -161,9 +162,9 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
   };
 }
 
-/** `flaio daemon`: run until SIGINT/SIGTERM. Resolves with the exit code. */
-export async function runDaemon(): Promise<number> {
-  const handle = await startDaemon().catch((err: unknown) => {
+/** `flaio daemon`: run (as CLI `version`) until SIGINT/SIGTERM. Resolves with the exit code. */
+export async function runDaemon(version: string): Promise<number> {
+  const handle = await startDaemon({ version }).catch((err: unknown) => {
     log(err instanceof Error ? err.message : String(err));
     return null;
   });
