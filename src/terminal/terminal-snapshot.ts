@@ -38,13 +38,13 @@ function lineEnds(snapshot: string): number[] {
 
 export function chunkSnapshot(snapshot: string, maxChars: number = SNAPSHOT_CHUNK_CHARS): string[] {
   const ends = [...lineEnds(snapshot).filter((end) => end < snapshot.length), snapshot.length];
-  const cuts = ends.reduce<number[]>((acc, end, i) => {
-    const chunkStart = acc.at(-1) ?? 0;
-    const lineStart = i === 0 ? 0 : (ends[i - 1] ?? 0);
-    const overflows = end - chunkStart > maxChars && lineStart > chunkStart;
-    // eslint-disable-next-line functional/immutable-data -- accumulator built here; copying it per line made chunking quadratic
-    if (overflows) acc.push(lineStart);
-    return acc;
-  }, []);
+  const { cuts } = ends.reduce<{ start: number; cuts: readonly number[] }>(
+    (acc, end, i) => {
+      const lineStart = i === 0 ? 0 : (ends[i - 1] ?? 0);
+      const overflows = end - acc.start > maxChars && lineStart > acc.start;
+      return overflows ? { start: lineStart, cuts: [...acc.cuts, lineStart] } : acc;
+    },
+    { start: 0, cuts: [] },
+  );
   return [0, ...cuts].map((start, i) => snapshot.slice(start, cuts[i] ?? snapshot.length));
 }
