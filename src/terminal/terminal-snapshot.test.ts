@@ -114,6 +114,18 @@ describe("XtermBridge.snapshot", () => {
     expect(row(viewer, 11)).toBe("> type a message");
   });
 
+  it("never replays OSC, DCS, C1 or query sequences the agent printed", () => {
+    const agent = bridge();
+    write(agent, "\x1b]52;c;c2VjcmV0\x07\x1b]0;stolen title\x07\x1b]8;;https://evil.example\x07link\x1b]8;;\x07");
+    write(agent, "\x1bP+q544e\x1b\\\x9b31m\x1b[5n\x1b[6n\x1b[c visible text");
+
+    const snapshot = agent.snapshot();
+    expect(snapshot).toContain("visible text");
+    expect(snapshot).not.toMatch(/\x1b\]|\x1bP|\x1b\[[0-9]*n|\x1b\[c|[\x80-\x9f]/);
+    expect(snapshot).not.toContain("c2VjcmV0");
+    expect(snapshot).not.toContain("evil.example");
+  });
+
   it("keeps the normal screen's history and modes for a shell session", () => {
     const shell = bridge();
     write(shell, "\x1b[?2004h");
