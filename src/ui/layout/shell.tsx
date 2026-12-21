@@ -14,6 +14,7 @@ import { activePlanLabel } from "../session-plan.js";
 import { useAgentActivity } from "../hooks/use-agent-activity.js";
 import { attentionBandLine } from "../attention-band.js";
 import { AttentionBand } from "../components/attention-band.js";
+import { shellMainHeight } from "../pane-layout.js";
 
 interface ShellProps {
   sessions: SessionState[];
@@ -62,21 +63,18 @@ export function Shell({
   detectedAgents,
   portalConnected,
 }: ShellProps): React.ReactElement {
-  const statusBarHeight = 1;
   const activeSessionState = sessions.find((s) => s.id === activeSessionId);
   const { plan } = useLocalLive();
   const planLabel = activePlanLabel(activeSessionState, plan);
   const activity = useAgentActivity();
-  const bandLine = attentionBandLine(sessions, activity.sessions, columns);
-  const bandHeight = bandLine === null ? 0 : 1;
+  const bandLine = attentionBandLine(sessions, activity.sessions, columns) ?? "";
 
   // Responsive: if terminal is narrow, use top tabs instead of sidebar
   const useTopTabs = columns < 100;
   const showSidebar = sidebarVisible && !useTopTabs;
   const showTopTabs = sidebarVisible && useTopTabs;
 
-  const topTabsHeight = showTopTabs ? 3 : 0;
-  const mainHeight = rows - statusBarHeight - topTabsHeight - bandHeight;
+  const mainHeight = shellMainHeight(columns, rows, sidebarVisible);
   const mainWidth = showSidebar ? columns - SIDEBAR_WIDTH : columns;
 
   return (
@@ -85,7 +83,7 @@ export function Shell({
         <TopTabs sessions={sessions} activeSessionId={activeSessionId} />
       )}
 
-      {bandLine !== null && <AttentionBand line={bandLine} />}
+      <AttentionBand line={bandLine} />
 
       <Box flexDirection="row" height={mainHeight}>
         {showSidebar && (
