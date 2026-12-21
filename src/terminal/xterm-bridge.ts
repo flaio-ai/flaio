@@ -1,5 +1,6 @@
 import xtermHeadless from "@xterm/headless";
 import { wordRangeAt, type RowSelection, type SelectionUnit } from "./selection.js";
+import { createSnapshotter, type Snapshotter } from "./terminal-snapshot.js";
 
 const { Terminal } = xtermHeadless;
 
@@ -65,8 +66,6 @@ const SGR_MOUSE = 1006;
 const FG_CM_MASK = 0x3000000; // bits 24-25: color mode
 const FG_CM_SHIFT = 24;
 const FG_BOLD = 0x8000000; // bit 27
-const FG_HAS_EXTENDED = 0x10000000; // bit 28
-const FG_BLINK = 0x20000000; // bit 29
 const FG_INVERSE = 0x4000000; // bit 26
 const FG_STRIKETHROUGH = 0x80000000; // bit 31
 
@@ -75,7 +74,6 @@ const BG_CM_MASK = 0x3000000; // bits 24-25: color mode
 const BG_CM_SHIFT = 24;
 const BG_ITALIC = 0x4000000; // bit 26
 const BG_DIM = 0x8000000; // bit 27
-const BG_HAS_EXTENDED = 0x10000000; // bit 28
 
 // Color modes
 const CM_DEFAULT = 0;
@@ -146,6 +144,7 @@ export class XtermBridge {
   private cursorShown = true;
   private sgrMouse = false;
   private selection: SelectionState | null = null;
+  private readonly snapshotter: Snapshotter;
 
   constructor(cols: number = 120, rows: number = 40, scrollback: number = 5_000) {
     this.terminal = new Terminal({
@@ -179,6 +178,7 @@ export class XtermBridge {
       return false;
     });
 
+    this.snapshotter = createSnapshotter(this.terminal);
     this.allocateGrid(cols, rows);
   }
 
@@ -318,6 +318,11 @@ export class XtermBridge {
       sgrMouse: this.sgrMouse,
       applicationCursorKeys: modes.applicationCursorKeysMode,
     };
+  }
+
+  snapshot(): string {
+    this.flushWriteBuffer?.();
+    return this.snapshotter({ sgrMouse: this.sgrMouse, cursorVisible: this.cursorShown });
   }
 
   get cols(): number {

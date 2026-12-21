@@ -598,6 +598,10 @@ export class AgentSession extends EventEmitter {
     return this.xterm.modes;
   }
 
+  getReplaySnapshot(): string {
+    return this.xterm.snapshot();
+  }
+
   /** Subscribe to raw PTY data events (for relay streaming). */
   onRawData(listener: (data: string) => void): () => void {
     this.on("raw_data", listener);

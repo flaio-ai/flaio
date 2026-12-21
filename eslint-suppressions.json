@@ -563,19 +563,19 @@
   },
   "src/relay/relay-client.ts": {
     "functional/immutable-data": {
-      "count": 37
+      "count": 35
     },
     "functional/no-let": {
       "count": 15
     },
     "functional/no-loop-statements": {
-      "count": 14
+      "count": 13
     },
     "max-lines": {
       "count": 1
     },
     "no-param-reassign": {
-      "count": 6
+      "count": 4
     }
   },
   "src/relay/relay-message-schemas.ts": {
