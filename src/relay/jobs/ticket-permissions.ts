@@ -23,9 +23,10 @@
 // Deliberately not allowed (they still prompt): any other shell command
 // (tests, builds, package managers), network tools, and editing outside what
 // the permission mode grants. When Flaio pushes the branch itself, the agent
-// may also push that branch and open pull requests; force pushes, pushes to
-// main / master, remote branch deletes, merges and marking a PR ready stay
-// denied.
+// may also push that branch (and only it). Opening a pull request stays on the
+// prompt: the platform opens the ticket's own. Force pushes, pushes to main /
+// master, refspec pushes and deletes, merges, marking a PR ready, retargeting
+// one and `gh api` are denied for every ticket job.
 //
 // Pull request jobs do not use this file (see prAgentPermissions).
 // ---------------------------------------------------------------------------
@@ -55,41 +56,52 @@ const PROTECTED_BRANCHES = ["main", "master"];
 const PROTECTED_BRANCH_PUSH_DENY = PROTECTED_BRANCHES.flatMap((branch) => [
   `Bash(git push * ${branch})`,
   `Bash(git push * ${branch} *)`,
-  `Bash(git push *:${branch})`,
-  `Bash(git push *:${branch} *)`,
-  `Bash(git push *refs/heads/${branch}*)`,
+  `Bash(git push *refs/heads/${branch})`,
+  `Bash(git push *refs/heads/${branch} *)`,
+  `Bash(git push *${branch}'*)`,
+  `Bash(git push *${branch}"*)`,
 ]);
 
+const FORCE_FLAG_COMBINATIONS = ["uf", "fu", "vf", "fv", "qf", "fq", "nf", "fn"];
+
 const DESTRUCTIVE_PUSH_DENY = [
-  "Bash(git push --force*)",
-  "Bash(git push -f*)",
-  "Bash(git push --mirror*)",
-  "Bash(git push --delete*)",
+  ...["--force", "-f", "--mirror", "--delete", "--all", "--prune", "--tags"].flatMap((flag) => [
+    `Bash(git push ${flag}*)`,
+    `Bash(git push * ${flag}*)`,
+  ]),
+  ...FORCE_FLAG_COMBINATIONS.flatMap((flags) => [`Bash(git push -${flags}*)`, `Bash(git push * -${flags}*)`]),
   "Bash(git push -d *)",
-  "Bash(git push * --force*)",
-  "Bash(git push * -f*)",
-  "Bash(git push * --mirror*)",
-  "Bash(git push * --delete*)",
   "Bash(git push * -d *)",
+  "Bash(git push * -d)",
   "Bash(git push * +*)",
+  "Bash(git push *:**)",
 ];
 
-const PR_STATE_DENY = ["Bash(gh pr merge*)", "Bash(gh pr ready*)", "Bash(gh pr edit * --base*)"];
+const GIT_GLOBAL_OPTION_PUSH_DENY = ["Bash(git -C * push*)", "Bash(git -c * push*)", "Bash(git --git-dir* push*)"];
 
-export const GIT_PUSH_DENY: readonly string[] = [...DESTRUCTIVE_PUSH_DENY, ...PROTECTED_BRANCH_PUSH_DENY, ...PR_STATE_DENY];
+const PR_STATE_DENY = [
+  "Bash(gh pr merge*)",
+  "Bash(gh pr ready*)",
+  "Bash(gh pr edit*--base*)",
+  "Bash(gh pr edit*-B *)",
+  "Bash(gh api*)",
+];
 
-const OPEN_PR_ALLOW = "Bash(gh pr create:*)";
+const TICKET_AGENT_DENY: readonly string[] = [
+  ...DESTRUCTIVE_PUSH_DENY,
+  ...PROTECTED_BRANCH_PUSH_DENY,
+  ...GIT_GLOBAL_OPTION_PUSH_DENY,
+  ...PR_STATE_DENY,
+];
 
-export function ownBranchPushAllow(branchName: string | null | undefined): string[] {
-  return branchName && !PROTECTED_BRANCHES.includes(branchName)
+const ownBranchPushAllow = (branchName: string | null | undefined): string[] =>
+  branchName && !PROTECTED_BRANCHES.includes(branchName)
     ? [
         `Bash(git push origin ${branchName})`,
         `Bash(git push -u origin ${branchName})`,
         `Bash(git push --set-upstream origin ${branchName})`,
-        OPEN_PR_ALLOW,
       ]
     : [];
-}
 
 /**
  * Tools of the ticket toolset from outside the ticket loop that a ticket
@@ -138,6 +150,6 @@ export function ticketAgentPermissions(
   const push = opts.flaioPushes && codeChanging ? ownBranchPushAllow(opts.branchName) : [];
   return {
     allow: [...mcp, ...READ_TOOLS, ...git, ...push],
-    deny: [...SECRET_PATH_DENY, ...GIT_PUSH_DENY],
+    deny: [...SECRET_PATH_DENY, ...TICKET_AGENT_DENY],
   };
 }

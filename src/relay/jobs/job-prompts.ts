@@ -57,9 +57,9 @@ export interface JobPromptOptions {
  * job text may still say "push"; this paragraph settles it.
  */
 export const FLAIO_PUSHES_NOTE =
-  "Commit your work on this branch. When you call `complete_phase` with result success, Flaio pushes this branch to origin, so you don't have to; you may push it yourself (`git push -u origin <branch>`) when that helps. " +
-  "If part of the change lives in another branch or repository, push that branch and open its pull request with `gh pr create`. " +
-  "Never force-push, push to main or master, delete a remote branch, merge a pull request, mark one ready or change its base. " +
+  "Commit your work on this branch. When you call `complete_phase` with result success, Flaio pushes this branch to origin and the platform opens its pull request, so do not open one yourself. You may push this branch earlier (`git push -u origin <branch>`) when that helps. " +
+  "If part of the change belongs in another branch or repository, do not push it: describe it in your `complete_phase` summary. " +
+  "Never force-push, push to main or master, push any other branch, delete a remote branch, or open, merge, mark ready or retarget a pull request. " +
   "Only commits are pushed: uncommitted changes to tracked files make the job fail, so commit everything that belongs to the change before completing the phase.";
 
 /** Prompt for a dispatched job (relay_run_job). */

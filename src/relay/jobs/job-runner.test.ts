@@ -1290,12 +1290,16 @@ describe("JobRunner ticket branch push", () => {
     const prompt = argsOf(h.last()).at(-1) ?? "";
     expect(prompt).toContain("Flaio pushes this branch to origin");
     expect(prompt).toContain("Never force-push, push to main or master");
-    // The agent can call the Flaio tools, read, commit and push its own branch without prompts.
+    expect(prompt).toContain("the platform opens its pull request, so do not open one yourself");
+    expect(prompt).toContain("do not push it: describe it in your `complete_phase` summary");
     const perms = h.mcpConfigs.at(-1)?.permissions;
     expect(perms?.allow).toEqual(expect.arrayContaining(["mcp__flaio__complete_phase", "Read", "Bash(git commit:*)"]));
     expect(perms?.deny).toEqual(expect.arrayContaining(["Bash(git push --force*)", "Bash(git push * main)", "Bash(gh pr merge*)"]));
-    expect(perms?.allow).toEqual(expect.arrayContaining(["Bash(git push -u origin ticket/t1)", "Bash(gh pr create:*)"]));
-    expect(perms?.allow.some((r) => r === "Bash" || r === "Bash(git push:*)")).toBe(false);
+    expect(perms?.allow.filter((r) => r === "Bash" || /^Bash\((git push|gh)/.test(r))).toEqual([
+      "Bash(git push origin ticket/t1)",
+      "Bash(git push -u origin ticket/t1)",
+      "Bash(git push --set-upstream origin ticket/t1)",
+    ]);
   });
 
   it("fails the job before starting an agent when the branch cannot be synced (diverged)", async () => {
