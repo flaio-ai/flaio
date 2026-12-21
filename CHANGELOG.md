@@ -1,5 +1,14 @@
 # flaio
 
+## 1.8.1
+
+### Patch Changes
+
+- 0adc359: The Standalone Agents list now shows only top-level agent sessions you started yourself. Subagents, `claude -p` runs, Bash-tool shells, plugin and MCP servers, Claude Desktop code sessions, and agents that Flaio started no longer appear as agents to adopt.
+- fa13d4d: Web viewers of a session now get an exact snapshot of the agent's terminal when they open it, instead of the last 100 KB of raw output. Full-screen agents keep their input bar and stay scrollable, and live output that arrives during the replay can no longer land in the middle of it. On a slow connection that had to drop live output, viewers get a fresh snapshot once the connection catches up instead of a garbled screen.
+- baa9866: The sidebar now shows one row per Claude Code subagent under its session: its type, state, call count and last tool with what it touched, with a short blue (read) or yellow (write) pulse on each call. A one-line band above the panes lists what needs you (permission prompts, questions, blocked subagents) and then what is working. Unknown values show as `n/a`.
+- 99e8ae5: Ticket agents can now push their own ticket branch without a prompt. Opening a pull request still asks you, since the platform opens the ticket's own. Every ticket job, including those where Flaio does not push, now has these denied outright: force pushes, pushes to main or master, refspec pushes and remote branch deletes, `--all`, `--mirror` and `--prune` pushes, merging a pull request, marking one ready, changing its base, and `gh api`. Flaio still pushes the branch when a phase completes.
+
 ## 1.8.0
 
 ### Minor Changes
