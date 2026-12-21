@@ -43,6 +43,13 @@ describe("toActivityEvent", () => {
     expect(toActivityEvent(hook({ hook: "PreToolUse", agent_id: "a1" }))).toBeNull();
     expect(event({ hook: "PreToolUse", agent_id: "a1", tool_name: "Bash", tool_input: "rm -rf /" })).toMatchObject({ input: {} });
   });
+
+  it("strips terminal escapes from the agent type and tool name it will draw", () => {
+    expect(
+      event({ hook: "PreToolUse", agent_id: "a1", agent_type: "Exp\u001b[2Jlore\u0007", tool_name: "mcp__x\u001b]0;t\u0007", tool_input: {} }),
+    ).toMatchObject({ agentType: "Explore", tool: "mcp__x" });
+    expect(toActivityEvent(hook({ hook: "SubagentStart", agent_id: "a1", agent_type: "\u001b[2J" }))).toMatchObject({ agentType: null });
+  });
 });
 
 describe("reduceAgentActivity", () => {

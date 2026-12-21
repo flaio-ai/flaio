@@ -1,3 +1,5 @@
+import { stripTerminalControls } from "../../contracts/display-text.js";
+
 const SUBJECT_MAX_LENGTH = 120;
 const SUBJECT_FIELDS = ["file_path", "notebook_path", "pattern", "path", "url", "description", "query"] as const;
 
@@ -14,6 +16,6 @@ const stringField = (input: Readonly<Record<string, unknown>>, field: string): s
 export const toolSubject = (tool: string, input: Readonly<Record<string, unknown>>): string | null => {
   const command = tool === "Bash" ? stringField(input, "command") : null;
   const raw = command ?? SUBJECT_FIELDS.map((field) => stringField(input, field)).find((value) => value !== null) ?? null;
-  const line = raw === null ? "" : firstLine(raw);
+  const line = raw === null ? "" : firstLine(stripTerminalControls(raw));
   return line ? truncate(line) : null;
 };

@@ -18,6 +18,12 @@ describe("toolSubject", () => {
     expect(subject?.endsWith("…")).toBe(true);
   });
 
+  it("strips terminal escapes and control characters from the subject", () => {
+    expect(toolSubject("Bash", { command: "printf '\u001b[2J\u001b]0;pwned\u0007hi'\r" })).toBe("printf 'hi'");
+    expect(toolSubject("Read", { file_path: "/repo/\u001b[31mred\u0007.ts" })).toBe("/repo/red.ts");
+    expect(toolSubject("Bash", { command: "\u001b[2J" })).toBeNull();
+  });
+
   it("returns null when nothing describes the call", () => {
     expect(toolSubject("TodoWrite", { todos: [] })).toBeNull();
     expect(toolSubject("Bash", { command: "   " })).toBeNull();

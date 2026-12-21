@@ -1,4 +1,5 @@
 import type { HookEvent } from "../sideband/status-resolver.js";
+import { displayLine } from "../../contracts/display-text.js";
 
 export type ActivityEvent =
   | { kind: "start"; agentId: string; agentType: string | null }
@@ -19,6 +20,10 @@ const HARNESS_TOOLS = new Set(["SubagentHandback"]);
 
 const nonEmptyString = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
 
+const AGENT_LABEL_MAX = 80;
+
+const displayLabel = (value: unknown): string | null => displayLine(value, AGENT_LABEL_MAX) ?? null;
+
 const recordOf = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
@@ -26,9 +31,9 @@ export const toActivityEvent = (event: HookEvent): ActivityEvent | null => {
   const raw = event.raw ?? {};
   const agentId = nonEmptyString(raw.agent_id);
   if (!agentId) return null;
-  const agentType = nonEmptyString(raw.agent_type);
+  const agentType = displayLabel(raw.agent_type);
   const toolUseId = nonEmptyString(raw.tool_use_id);
-  const tool = nonEmptyString(event.toolName ?? raw.tool_name);
+  const tool = displayLabel(event.toolName ?? raw.tool_name);
   if (tool && HARNESS_TOOLS.has(tool)) return null;
 
   switch (event.hook) {
