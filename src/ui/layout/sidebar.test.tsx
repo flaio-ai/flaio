@@ -192,3 +192,47 @@ describe("Sidebar", () => {
     expect(planLineFor("b", "child", { sessionId: "o", plan })).toBeNull();
   });
 });
+
+describe("Sidebar: subagents", () => {
+  it("shows one row per subagent under its session, inside the sidebar width", async () => {
+    const stdout = new FakeStdout();
+    const subagent = {
+      id: "a1",
+      parentSessionId: "session-1",
+      type: "Explore",
+      state: "working" as const,
+      calls: 3,
+      errors: 0,
+      lastTool: "Read",
+      lastSubject: "/work/app/src/a.ts",
+      lastIo: "read" as const,
+      startedAt: 0,
+      endedAt: null,
+      pulseUntil: null,
+      recentCalls: [],
+    };
+    const instance = render(
+      <Sidebar
+        sessions={[session("session-1", { status: "running" }), session("session-2")]}
+        activeSessionId={null}
+        width={24}
+        detectedAgents={[]}
+        subagents={{ "session-1": { a1: subagent }, "session-2": { b1: { ...subagent, id: "b1", parentSessionId: "session-2", type: null, state: "done", lastTool: null, lastSubject: null } } }}
+        now={0}
+      />,
+      { stdout: stdout as unknown as NodeJS.WriteStream, debug: true, exitOnCtrlC: false, patchConsole: false },
+    );
+    unmount = () => instance.unmount();
+    await new Promise((r) => setTimeout(r, 50));
+    const lines = stdout.last().split("\n");
+    const first = lines.findIndex((l) => /1 app/.test(l));
+    const row = lines.findIndex((l) => /● Explore Read/.test(l));
+    const second = lines.findIndex((l) => /2 app/.test(l));
+    const doneRow = lines.findIndex((l) => /✓ n\/a n\/a n\/a/.test(l));
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(row).toBeGreaterThan(first);
+    expect(second).toBeGreaterThan(row);
+    expect(doneRow).toBeGreaterThan(second);
+    for (const line of lines) expect(line.trimEnd().length).toBeLessThanOrEqual(24);
+  });
+});

@@ -9,6 +9,9 @@ import { closedStepsAfterRow, planLineFor, type SessionPlan } from "../session-p
 import { truncateToWidth } from "../../terminal/span-ansi.js";
 import type { SessionState } from "../../store/app-store.js";
 import type { DetectedAgent } from "../../agents/agent-detector.js";
+import type { SessionAgentActivity } from "../../contracts/agent-activity.js";
+import { SubagentRows } from "../components/subagent-rows.js";
+import { subagentRowLines } from "../subagent-rows.js";
 
 interface SidebarProps {
   sessions: SessionState[];
@@ -17,6 +20,8 @@ interface SidebarProps {
   detectedAgents: DetectedAgent[];
   /** The orchestrator's plan (◎ progress, ↳ steps, closed steps under it). */
   plan?: SessionPlan | null;
+  subagents?: Readonly<Record<string, SessionAgentActivity>>;
+  now?: number;
 }
 
 export function Sidebar({
@@ -25,6 +30,8 @@ export function Sidebar({
   width,
   detectedAgents,
   plan = null,
+  subagents = {},
+  now = 0,
 }: SidebarProps): React.ReactElement {
   // The orchestrator is pinned first with the sessions it started under it;
   // every row keeps its store position as its number (Alt+N).
@@ -63,6 +70,7 @@ export function Sidebar({
                 width={width - 2}
                 planLine={planLineFor(session.id, role, plan)}
               />
+              <SubagentRows lines={subagentRowLines(Object.values(subagents[session.id] ?? {}), width - 5, now)} />
               {closed.map((step) => (
                 <Box key={step.id} paddingX={1} marginLeft={1} height={1}>
                   <Text color={STEP_COLORS[step.status]}>{STEP_GLYPHS[step.status]} </Text>

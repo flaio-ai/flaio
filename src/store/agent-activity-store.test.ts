@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeHookEvent } from "../agents/sideband/sideband-receiver.js";
-import { FINISHED_AGENT_TTL_MS } from "../agents/activity/activity-reducer.js";
+import { FINISHED_AGENT_TTL_MS, PULSE_MS } from "../agents/activity/activity-reducer.js";
 import {
   agentActivityStore,
   pruneAgentActivity,
@@ -58,5 +58,17 @@ describe("agentActivityStore", () => {
     expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1")).toHaveLength(1);
     vi.advanceTimersByTime(FINISHED_AGENT_TTL_MS + 200);
     expect(sessionAgentActivities(agentActivityStore.getState(), "tab-1")).toEqual([]);
+  });
+});
+
+describe("agentActivityStore clock", () => {
+  it("moves the clock on each event and again when a tool pulse ends, so rows stop pulsing on their own", () => {
+    vi.useFakeTimers({ now: 10_000 });
+    recordAgentActivity("tab-1", startHook("a1"));
+    recordAgentActivity("tab-1", hook({ hook: "PreToolUse", agent_id: "a1", agent_type: "Explore", tool_name: "Read", tool_input: {} }));
+    const [agent] = sessionAgentActivities(agentActivityStore.getState(), "tab-1");
+    expect(agentActivityStore.getState().clock).toBeLessThan(agent?.pulseUntil ?? 0);
+    vi.advanceTimersByTime(PULSE_MS + 100);
+    expect(agentActivityStore.getState().clock).toBeGreaterThanOrEqual(agent?.pulseUntil ?? Infinity);
   });
 });
