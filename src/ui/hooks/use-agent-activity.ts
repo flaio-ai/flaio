@@ -1,6 +1,15 @@
 import { useSyncExternalStore } from "react";
-import { agentActivityStore, type AgentActivityStoreState } from "../../store/agent-activity-store.js";
+import type { SessionAgentActivity } from "../../contracts/agent-activity.js";
+import { agentActivityStore } from "../../store/agent-activity-store.js";
 
-export function useAgentActivity(): AgentActivityStoreState {
-  return useSyncExternalStore(agentActivityStore.subscribe, agentActivityStore.getState);
+const agentActivitySessions = (): Readonly<Record<string, SessionAgentActivity>> => agentActivityStore.getState().sessions;
+
+const agentActivityClock = (): number => agentActivityStore.getState().clock;
+
+export function useAgentActivitySessions(): Readonly<Record<string, SessionAgentActivity>> {
+  return useSyncExternalStore(agentActivityStore.subscribe, agentActivitySessions);
+}
+
+export function useAgentActivityClock(): number {
+  return useSyncExternalStore(agentActivityStore.subscribe, agentActivityClock);
 }

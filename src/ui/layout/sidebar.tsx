@@ -12,6 +12,7 @@ import type { DetectedAgent } from "../../agents/agent-detector.js";
 import type { SessionAgentActivity } from "../../contracts/agent-activity.js";
 import { SubagentRows } from "../components/subagent-rows.js";
 import { subagentRowLines } from "../subagent-rows.js";
+import { useAgentActivityClock } from "../hooks/use-agent-activity.js";
 
 interface SidebarProps {
   sessions: SessionState[];
@@ -31,8 +32,9 @@ export function Sidebar({
   detectedAgents,
   plan = null,
   subagents = {},
-  now = 0,
+  now,
 }: SidebarProps): React.ReactElement {
+  const activityClock = useAgentActivityClock();
   // The orchestrator is pinned first with the sessions it started under it;
   // every row keeps its store position as its number (Alt+N).
   const rows = orderSessionRows(sessions);
@@ -70,7 +72,7 @@ export function Sidebar({
                 width={width - 2}
                 planLine={planLineFor(session.id, role, plan)}
               />
-              <SubagentRows lines={subagentRowLines(Object.values(subagents[session.id] ?? {}), width - 5, now)} />
+              <SubagentRows lines={subagentRowLines(Object.values(subagents[session.id] ?? {}), width - 5, now ?? activityClock)} />
               {closed.map((step) => (
                 <Box key={step.id} paddingX={1} marginLeft={1} height={1}>
                   <Text color={STEP_COLORS[step.status]}>{STEP_GLYPHS[step.status]} </Text>
