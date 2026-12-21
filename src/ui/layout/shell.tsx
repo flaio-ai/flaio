@@ -11,6 +11,9 @@ import type { SessionState } from "../../store/app-store.js";
 import type { DetectedAgent } from "../../agents/agent-detector.js";
 import { useLocalLive } from "../hooks/use-team.js";
 import { activePlanLabel } from "../session-plan.js";
+import { useAgentActivity } from "../hooks/use-agent-activity.js";
+import { attentionBandLine } from "../attention-band.js";
+import { AttentionBand } from "../components/attention-band.js";
 
 interface ShellProps {
   sessions: SessionState[];
@@ -63,6 +66,9 @@ export function Shell({
   const activeSessionState = sessions.find((s) => s.id === activeSessionId);
   const { plan } = useLocalLive();
   const planLabel = activePlanLabel(activeSessionState, plan);
+  const activity = useAgentActivity();
+  const bandLine = attentionBandLine(sessions, activity.sessions, columns);
+  const bandHeight = bandLine === null ? 0 : 1;
 
   // Responsive: if terminal is narrow, use top tabs instead of sidebar
   const useTopTabs = columns < 100;
@@ -70,7 +76,7 @@ export function Shell({
   const showTopTabs = sidebarVisible && useTopTabs;
 
   const topTabsHeight = showTopTabs ? 3 : 0;
-  const mainHeight = rows - statusBarHeight - topTabsHeight;
+  const mainHeight = rows - statusBarHeight - topTabsHeight - bandHeight;
   const mainWidth = showSidebar ? columns - SIDEBAR_WIDTH : columns;
 
   return (
@@ -78,6 +84,8 @@ export function Shell({
       {showTopTabs && (
         <TopTabs sessions={sessions} activeSessionId={activeSessionId} />
       )}
+
+      {bandLine !== null && <AttentionBand line={bandLine} />}
 
       <Box flexDirection="row" height={mainHeight}>
         {showSidebar && (
@@ -87,6 +95,8 @@ export function Shell({
             width={SIDEBAR_WIDTH}
             detectedAgents={detectedAgents}
             plan={plan}
+            subagents={activity.sessions}
+            now={activity.clock}
           />
         )}
 
