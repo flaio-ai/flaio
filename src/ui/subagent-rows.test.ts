@@ -94,4 +94,18 @@ describe("subagentRowLines", () => {
     expect(lines).toHaveLength(4);
     expect(lines.at(-1)?.trim()).toBe("+3 more");
   });
+
+  it("shows blocked and working agents before finished ones, so active agents are never folded away", () => {
+    const agents = [
+      agent({ id: "d1", type: "d1", state: "done", startedAt: 1 }),
+      agent({ id: "d2", type: "d2", state: "done", startedAt: 2 }),
+      agent({ id: "f1", type: "f1", state: "failed", startedAt: 3 }),
+      agent({ id: "w1", type: "w1", state: "working", startedAt: 5 }),
+      agent({ id: "w2", type: "w2", state: "working", startedAt: 4 }),
+      agent({ id: "b1", type: "b1", state: "blocked", startedAt: 6 }),
+    ];
+    const lines = subagentRowLines(agents, 30, 0, 4).map((line) => stripAnsi(line).trim().split(" ")[1]);
+    expect(lines).toEqual(["b1", "w2", "w1", "more"]);
+    expect(agents.map((a) => a.id)).toEqual(["d1", "d2", "f1", "w1", "w2", "b1"]);
+  });
 });

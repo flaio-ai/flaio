@@ -49,13 +49,19 @@ export function subagentRowLine(agent: AgentActivity, width: number, now: number
 
 const moreLine = (hidden: number, width: number): string => composeLine([seg(`+${hidden} more`, (text) => chalk.dim(text))], width);
 
+const STATE_ORDER: Readonly<Record<AgentActivityState, number>> = { blocked: 0, working: 1, idle: 2, failed: 3, done: 4 };
+
+export const agentsByAttention = (agents: readonly AgentActivity[]): AgentActivity[] =>
+  [...agents].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.startedAt - b.startedAt);
+
 export function subagentRowLines(
   agents: readonly AgentActivity[],
   width: number,
   now: number,
   limit: number = SUBAGENT_ROWS_LIMIT,
 ): string[] {
-  const shown = agents.length > limit ? agents.slice(0, limit - 1) : agents;
+  const ordered = agentsByAttention(agents);
+  const shown = ordered.length > limit ? ordered.slice(0, limit - 1) : ordered;
   const hidden = agents.length - shown.length;
   return [...shown.map((agent) => subagentRowLine(agent, width, now)), ...(hidden > 0 ? [moreLine(hidden, width)] : [])];
 }
