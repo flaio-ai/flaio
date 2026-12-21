@@ -17,6 +17,7 @@ export interface AdoptableProcess<D extends AgentProcessMatcher> {
 
 const SCRIPT_INTERPRETERS = new Set(["node", "bun", "deno"]);
 const FLAIO_EXECUTABLE = "flaio";
+const CLAUDE_DESKTOP_BUNDLE = "/Claude.app/Contents/";
 const PID_COLUMN = /^\s*(\d+)\s+(.*)$/;
 const PID_PPID_COLUMNS = /^\s*(\d+)\s+(\d+)?\s*(.*)$/;
 
@@ -79,6 +80,8 @@ export const matchesAgentExecutable = (row: ProcessRow, driver: AgentProcessMatc
 const isFlaioProcess = (row: ProcessRow, selfPid: number): boolean =>
   row.pid === selfPid || executableName(row.executable) === FLAIO_EXECUTABLE;
 
+const isClaudeDesktopProcess = (row: ProcessRow): boolean => row.executable.includes(CLAUDE_DESKTOP_BUNDLE);
+
 export const ancestorsOf = (pid: number, byPid: ReadonlyMap<number, ProcessRow>): ProcessRow[] => {
   const climb = (current: number | null, seen: ReadonlySet<number>): ProcessRow[] => {
     const parent = current === null ? undefined : byPid.get(current);
@@ -98,12 +101,12 @@ export const adoptableAgents = <D extends AgentProcessMatcher>(
   selfPid: number,
 ): AdoptableProcess<D>[] => {
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
-  const isAgentOrFlaio = (row: ProcessRow): boolean =>
-    isFlaioProcess(row, selfPid) || matchingDriver(row, drivers) !== undefined;
+  const isManager = (row: ProcessRow): boolean =>
+    isFlaioProcess(row, selfPid) || isClaudeDesktopProcess(row) || matchingDriver(row, drivers) !== undefined;
+  const isManaged = (row: ProcessRow): boolean => row.pid === selfPid || ancestorsOf(row.pid, byPid).some(isManager);
 
   return rows.flatMap((row) => {
     const driver = matchingDriver(row, drivers);
-    const managed = row.pid === selfPid || ancestorsOf(row.pid, byPid).some(isAgentOrFlaio);
-    return driver && !managed ? [{ row, driver }] : [];
+    return driver && !isManaged(row) ? [{ row, driver }] : [];
   });
 };

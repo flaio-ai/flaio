@@ -36,7 +36,6 @@ describe("AgentDetector", () => {
     await scanOnce(detector);
     expect(detector.detected.map((a) => [a.pid, a.cwd])).toEqual([
       [62620, "/work/62620"],
-      [49748, "/work/49748"],
       [5000, "/work/5000"],
       [5300, "/work/5300"],
       [6000, "/work/6000"],
@@ -63,7 +62,7 @@ describe("AgentDetector", () => {
     const detector = new AgentDetector();
     await scanOnce(detector);
     expect(detector.detected.every((a) => a.cwd === null)).toBe(true);
-    expect(detector.detected).toHaveLength(5);
+    expect(detector.detected).toHaveLength(4);
   });
 
   it("skips ignored pids", async () => {

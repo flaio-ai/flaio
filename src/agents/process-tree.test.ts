@@ -103,7 +103,6 @@ describe("adoptableAgents", () => {
   it("lists only top-level external agents from the host tree", () => {
     expect(adoptablePids(rows)).toEqual([
       [62620, "claude"],
-      [49748, "claude"],
       [5000, "gemini"],
       [5300, "codex"],
       [6000, "claude"],
@@ -114,6 +113,19 @@ describe("adoptableAgents", () => {
     const pids = adoptablePids(rows).map(([pid]) => pid);
     expect(pids).not.toContain(3300);
     expect(pids).not.toContain(20200);
+  });
+
+  it("drops Claude Desktop's code sessions, which adopting would kill under the app", () => {
+    expect(adoptablePids(rows).map(([pid]) => pid)).not.toContain(49748);
+  });
+
+  it("keeps an agent started from a terminal app that is not Claude Desktop", () => {
+    const terminalTable: ProcessRow[] = [
+      { pid: 800, ppid: 1, executable: "/Applications/iTerm.app/Contents/MacOS/iTerm2", command: "iTerm2" },
+      { pid: 801, ppid: 800, executable: "-zsh", command: "-zsh" },
+      { pid: 802, ppid: 801, executable: "claude", command: "claude" },
+    ];
+    expect(adoptablePids(terminalTable)).toEqual([[802, "claude"]]);
   });
 
   it("drops agents started by any Flaio process, with or without a tab", () => {
