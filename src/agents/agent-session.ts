@@ -21,6 +21,7 @@ import {
 } from "./sideband/status-resolver.js";
 import { polledStatusChange, statusToDetailed, STATUS_POLL_INTERVAL_MS } from "./status-poll.js";
 import { sessionMetadataStore, type SessionMetadata } from "./session-metadata.js";
+import { recordAgentActivity, removeSessionActivity } from "../store/agent-activity-store.js";
 import { AttentionTracker, type AnswerResult } from "./attention/tracker.js";
 import type { AttentionResolution, SessionAttention } from "../contracts/live-sessions.js";
 import { trackCliEvent, startSpanAsync, startTransaction } from "../analytics/index.js";
@@ -226,6 +227,7 @@ export class AgentSession extends EventEmitter {
       const resolved = resolver(event);
       if (resolved) this.applyResolvedStatus(resolved);
       if (this.driverName === "claude") this.attention.onHook(event);
+      if (this.driverName === "claude") recordAgentActivity(this.id, event);
 
       if (resolved && resolved.agentStatus !== prevStatus) {
         trackCliEvent("cli_status_transition", {
@@ -553,6 +555,7 @@ export class AgentSession extends EventEmitter {
     this.sideband.removeAllListeners();
     this.sideband.stop();
     sessionMetadataStore.remove(this.id);
+    removeSessionActivity(this.id);
     this.releaseSpawnExtras();
     this.setStatus("exited");
     this.removeAllListeners();

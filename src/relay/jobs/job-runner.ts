@@ -416,6 +416,7 @@ export class JobRunner {
           : {
               permissions: ticketAgentPermissions(job, {
                 flaioPushes: !!git && isCodeChangingJob(job),
+                branchName: wt.branchName,
                 offeredTools: this.deps.offeredTicketTools?.(),
               }),
             }),

@@ -12,17 +12,6 @@
       "count": 1
     }
   },
-  "src/agents/agent-detector.ts": {
-    "functional/immutable-data": {
-      "count": 4
-    },
-    "functional/no-let": {
-      "count": 1
-    },
-    "functional/no-loop-statements": {
-      "count": 4
-    }
-  },
   "src/agents/agent-registry.ts": {
     "functional/immutable-data": {
       "count": 2
