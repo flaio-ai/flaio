@@ -29,7 +29,9 @@ import {
 } from "./relay-store.js";
 import { refreshAuthTokenDetailed, getTokenExpiry, getCurrentUid } from "./relay-auth.js";
 import { appStore, getSessionInstance } from "../store/app-store.js";
-import { replayWithModes } from "../terminal/mode-preamble.js";
+import type { AgentSession } from "../agents/agent-session.js";
+import { chunkSnapshot } from "../terminal/terminal-snapshot.js";
+import { createPtyOutbox, type EncryptedOutbox } from "./encrypted-outbox.js";
 import { settingsStore } from "../store/settings-store.js";
 import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
 import { JobRunner } from "./jobs/job-runner.js";
@@ -81,6 +83,16 @@ const debugLog = makeDebugLog("relay");
 // Per-session tracking
 // ---------------------------------------------------------------------------
 
+function snapshotOf(session: AgentSession | null): string | null {
+  if (!session) return null;
+  try {
+    return session.getReplaySnapshot();
+  } catch (err) {
+    debugLog(`relay: terminal snapshot failed, replaying raw output: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
 interface TrackedSession {
   sessionId: string;
   rawDataUnsub: (() => void) | null;
@@ -95,6 +107,8 @@ interface TrackedSession {
   keyGivenToReadonly: boolean;
   /** Monotonic sequence counter for encrypted PTY data ordering */
   encryptSeq: number;
+  /** Sends encrypted PTY data and replays in the order they were produced. */
+  outbox: EncryptedOutbox;
   /** Throttle timer for metadata sends */
   metadataTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -1409,31 +1423,17 @@ export class RelayClient extends EventEmitter {
     const encryptStart = performance.now();
 
     if (tracked.sck) {
-      // E2E enabled — encrypt with SCK
-      try {
-        const plaintext = Buffer.from(rawData, "utf-8");
-        const encrypted = await encryptData(plaintext, tracked.sck);
-        const seq = tracked.encryptSeq++;
-        this.send({
-          type: "cli_encrypted_pty_data",
-          sessionId: tracked.sessionId,
-          data: encrypted,
-          seq,
-        });
+      await tracked.outbox.enqueue([rawData]);
 
-        // Sample 1 in 100 to avoid event flood
-        if (Math.random() < 0.01) {
-          const encryptMs = performance.now() - encryptStart;
-          trackCliEvent("cli_pty_data_sent", {
-            sessionId: tracked.sessionId,
-            dataLenBytes: rawData.length,
-            encrypted: true,
-            encryptMs: Math.round(encryptMs * 100) / 100,
-          });
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        debugLog(`relay: encrypt PTY data failed: ${message}`);
+      // Sample 1 in 100 to avoid event flood
+      if (Math.random() < 0.01) {
+        const encryptMs = performance.now() - encryptStart;
+        trackCliEvent("cli_pty_data_sent", {
+          sessionId: tracked.sessionId,
+          dataLenBytes: rawData.length,
+          encrypted: true,
+          encryptMs: Math.round(encryptMs * 100) / 100,
+        });
       }
     } else if (this.e2eEnabled) {
       // E2E is enabled but no SCK — key generation must have failed.
@@ -1461,26 +1461,14 @@ export class RelayClient extends EventEmitter {
     }
   }
 
-  private async sendEncryptedReplay(tracked: TrackedSession): Promise<void> {
-    if (!tracked.sck) return;
+  private sendEncryptedReplay(tracked: TrackedSession): Promise<void> {
+    if (!tracked.sck) return Promise.resolve();
+    return tracked.outbox.enqueue(this.replayChunks(tracked.sessionId));
+  }
 
-    const modes = getSessionInstance(tracked.sessionId)?.getReplayModes() ?? null;
-    const chunks = replayWithModes(this.replayBuffer.get(tracked.sessionId), modes);
-    for (const chunk of chunks) {
-      try {
-        const plaintext = Buffer.from(chunk, "utf-8");
-        const encrypted = await encryptData(plaintext, tracked.sck);
-        const seq = tracked.encryptSeq++;
-        this.send({
-          type: "cli_encrypted_pty_data",
-          sessionId: tracked.sessionId,
-          data: encrypted,
-          seq,
-        });
-      } catch {
-        debugLog("relay: failed to encrypt replay chunk");
-      }
-    }
+  private replayChunks(sessionId: string): string[] {
+    const snapshot = snapshotOf(getSessionInstance(sessionId));
+    return snapshot === null ? this.replayBuffer.get(sessionId) : chunkSnapshot(snapshot);
   }
 
   // -------------------------------------------------------------------------
@@ -1596,6 +1584,11 @@ export class RelayClient extends EventEmitter {
       viewerKeys: new Map(),
       keyGivenToReadonly: false,
       encryptSeq: 0,
+      outbox: createPtyOutbox(
+        () => tracked,
+        (msg) => this.send(msg),
+        (err) => debugLog(`relay: encrypt PTY data failed: ${err instanceof Error ? err.message : String(err)}`),
+      ),
       metadataTimer: null,
     };
 

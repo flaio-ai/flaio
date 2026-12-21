@@ -59,6 +59,7 @@
     "@sentry/profiling-node": "^11.28.0",
     "@slack/socket-mode": "^3.2.0",
     "@slack/web-api": "^8.9.0",
+    "@xterm/addon-serialize": "^0.14.0",
     "@xterm/headless": "^6.0.0",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",

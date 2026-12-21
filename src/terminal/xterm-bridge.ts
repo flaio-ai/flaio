@@ -1,6 +1,6 @@
-import type { ReplayModes } from "./mode-preamble.js";
 import xtermHeadless from "@xterm/headless";
 import { wordRangeAt, type RowSelection, type SelectionUnit } from "./selection.js";
+import { createSnapshotter, type Snapshotter } from "./terminal-snapshot.js";
 
 const { Terminal } = xtermHeadless;
 
@@ -147,6 +147,7 @@ export class XtermBridge {
   private cursorShown = true;
   private sgrMouse = false;
   private selection: SelectionState | null = null;
+  private readonly snapshotter: Snapshotter;
 
   constructor(cols: number = 120, rows: number = 40, scrollback: number = 5_000) {
     this.terminal = new Terminal({
@@ -180,6 +181,7 @@ export class XtermBridge {
       return false;
     });
 
+    this.snapshotter = createSnapshotter(this.terminal);
     this.allocateGrid(cols, rows);
   }
 
@@ -321,18 +323,9 @@ export class XtermBridge {
     };
   }
 
-  get replayModes(): ReplayModes {
-    const modes = this.terminal.modes;
-    return {
-      alternateScreen: this.terminal.buffer.active.type === "alternate",
-      mouseTrackingMode: modes.mouseTrackingMode,
-      sgrMouse: this.sgrMouse,
-      applicationCursorKeys: modes.applicationCursorKeysMode,
-      applicationKeypad: modes.applicationKeypadMode,
-      bracketedPaste: modes.bracketedPasteMode,
-      sendFocus: modes.sendFocusMode,
-      cursorVisible: this.cursorShown,
-    };
+  snapshot(): string {
+    this.flushWriteBuffer?.();
+    return this.snapshotter({ sgrMouse: this.sgrMouse, cursorVisible: this.cursorShown });
   }
 
   get cols(): number {
