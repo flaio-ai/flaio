@@ -30,13 +30,18 @@ const sessionNeeds = (session: BandSession, label: string): string[] => {
 const blockedAgentNeeds = (agents: readonly AgentActivity[], label: string): string[] =>
   agents.filter((agent) => agent.state === "blocked").map((agent) => `${label}/${agent.type ?? UNKNOWN} permission`);
 
+const sessionAndAgentNeeds = (session: BandSession, agents: readonly AgentActivity[], label: string): string[] => {
+  const agentNeeds = blockedAgentNeeds(agents, label);
+  const ownPromptIsAnAgents = session.status === "waiting_permission" && agentNeeds.length > 0;
+  return [...(ownPromptIsAnAgents ? [] : sessionNeeds(session, label)), ...agentNeeds];
+};
+
 export function needsYouItems(
   sessions: readonly BandSession[],
   activity: Readonly<Record<string, SessionAgentActivity>>,
 ): string[] {
   return sessions.flatMap((session, index) => {
-    const label = sessionLabel(session, index);
-    return [...sessionNeeds(session, label), ...blockedAgentNeeds(agentsOf(activity, session.id), label)];
+    return sessionAndAgentNeeds(session, agentsOf(activity, session.id), sessionLabel(session, index));
   });
 }
 

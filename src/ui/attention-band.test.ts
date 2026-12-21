@@ -25,6 +25,7 @@ const agent = (id: string, patch: Partial<AgentActivity> = {}): AgentActivity =>
   lastIo: "read",
   startedAt: 0,
   endedAt: null,
+  lastEventAt: 0,
   pulseUntil: null,
   recentCalls: [],
   ...patch,
@@ -53,6 +54,17 @@ describe("needsYouItems", () => {
     const sessions = [session("app", { detailedStatus: { state: "waiting_input", detail: "prompt" } })];
     expect(needsYouItems(sessions, activityOf("app", [agent("x", { state: "blocked", type: null })]))).toEqual(["1 app/n/a permission"]);
     expect(needsYouItems(sessions, {})).toEqual([]);
+  });
+
+  it("lists a subagent's permission prompt once, not again as the parent tab's prompt", () => {
+    const sessions = [session("app", { status: "waiting_permission", currentTool: "Bash" })];
+    const activity = activityOf("app", [agent("x", { state: "blocked" }), agent("y")]);
+    expect(needsYouItems(sessions, activity)).toEqual(["1 app/Explore permission"]);
+  });
+
+  it("still lists the tab's own prompt when only a working subagent runs beside it", () => {
+    const sessions = [session("app", { status: "waiting_permission", currentTool: "Bash" })];
+    expect(needsYouItems(sessions, activityOf("app", [agent("y")]))).toEqual(["1 app permission: Bash"]);
   });
 });
 
