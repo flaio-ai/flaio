@@ -18,5 +18,7 @@ const PATTERNS: readonly RegExp[] = [
   /(?<=(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|credentials)["']?\s{0,4}[=:]\s{0,4}["'])[^"'\s]{8,}/gi,
 ];
 
+const removedKeepingLines = (match: string): string => `${REMOVED}${"\n".repeat(match.split("\n").length - 1)}`;
+
 export const redactSecrets = (text: string): string =>
-  PATTERNS.reduce((current, pattern) => current.replace(pattern, REMOVED), text);
+  PATTERNS.reduce((current, pattern) => current.replace(pattern, removedKeepingLines), text);

@@ -1,4 +1,10 @@
-import { runConfined, type ConfinedDeps, type ConfinedResult } from "../confined/index.js";
+import {
+  confinementPreflight,
+  printable,
+  runConfined,
+  type ConfinedDeps,
+  type ConfinedResult,
+} from "../confined/index.js";
 import type { InvestigationRecord, InvestigationTarget } from "../contracts/investigation.js";
 import { callInvestigations, InvestigationApiError, type InvestigationApi } from "./api.js";
 import { openSnapshot, repositoryAt, type Repository } from "./code.js";
@@ -32,6 +38,14 @@ export interface Investigated {
 
 const defaultDeps: InvestigateDeps = { api: callInvestigations, say: (line) => process.stderr.write(`${line}\n`) };
 
+const FAIL_REPORT_MS = 5_000;
+
+const reportFailure = (api: InvestigationApi, orgId: string, investigationId: string): Promise<unknown> =>
+  Promise.race([
+    api({ op: "fail", orgId, investigationId }).catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, FAIL_REPORT_MS).unref()),
+  ]);
+
 const problemOf = (result: ConfinedResult, noted: string | null): string => {
   if (result.status === "refused") return result.reason;
   if (noted) return noted;
@@ -45,12 +59,15 @@ const codeFor = (repository: Repository | null, target: InvestigationTarget): Re
 
 export async function investigate(options: InvestigateOptions, overrides: Partial<InvestigateDeps> = {}): Promise<Investigated> {
   const { api, confined, say } = { ...defaultDeps, ...overrides };
+  const tell = (line: string): void => say(printable(line));
+  const unconfinable = await confinementPreflight(confined);
+  if (unconfinable) throw new InvestigationApiError("refused", unconfinable);
   const repository = options.useCode ? await repositoryAt(options.cwd) : null;
   const { targets } = await api<{ targets: InvestigationTarget[] }>({ op: "targets" });
   const target = selectTarget(targets, options.product, repository?.repoFullName ?? null);
   const usable = codeFor(repository, target);
   if (options.useCode && !usable) {
-    say("Not reading code: this folder isn't a checkout of one of the product's GitHub repositories.");
+    tell("Not reading code: this folder isn't a checkout of one of the product's GitHub repositories.");
   }
   const code = usable ? await openSnapshot(usable) : null;
   const { orgId, productId } = target;
@@ -62,7 +79,7 @@ export async function investigate(options: InvestigateOptions, overrides: Partia
     ...(options.incidentId ? { incidentId: options.incidentId } : {}),
     ...(code ? { code: { repoFullName: code.repoFullName, commitSha: code.commitSha } } : {}),
   });
-  say(`Investigating issue ${options.issueId} of ${target.productName} (read-only). This can take a few minutes.`);
+  tell(`Investigating issue ${options.issueId} of ${target.productName} (read-only). This can take a few minutes.`);
   const submission = createSubmissionStore();
   const result = await runConfined(
     {
@@ -73,9 +90,8 @@ export async function investigate(options: InvestigateOptions, overrides: Partia
       signal: options.signal,
     },
     confined,
-  );
+  ).finally(() => (submission.getState().record ? undefined : reportFailure(api, orgId, investigationId)));
   const { record, problem } = submission.getState();
-  if (!record) await api({ op: "fail", orgId, investigationId }).catch(() => undefined);
   return { target, record, problem: record ? null : problemOf(result, problem), result };
 }
 

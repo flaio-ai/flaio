@@ -26,8 +26,11 @@ function parseCall(line: string): Call {
   }
 }
 
-const sameToken = (given: unknown, token: string): boolean =>
-  typeof given === "string" && given.length === token.length && timingSafeEqual(Buffer.from(given), Buffer.from(token));
+function sameToken(given: unknown, token: string): boolean {
+  if (typeof given !== "string") return false;
+  const [left, right] = [Buffer.from(given), Buffer.from(token)];
+  return left.length === right.length && timingSafeEqual(left, right);
+}
 
 const refused = (text: string): ToolReply => ({ ok: false, text });
 

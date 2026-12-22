@@ -51,6 +51,20 @@ describe("reading code", () => {
     expect(fs.existsSync(marker)).toBe(false);
   });
 
+  it("removes a secret spanning lines from reads and searches without moving line numbers", async () => {
+    const { root } = repository();
+    const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
+    fs.writeFileSync(path.join(root, "src/fixture.ts"), `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----\nconst after = 1;\n`);
+    git(root, "add", "src/fixture.ts");
+    git(root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture");
+    const code = await openSnapshot((await repositoryAt(root))!);
+    await expect(code.search(body.slice(0, 10))).resolves.toBe("No matches.");
+    await expect(code.search("after")).resolves.toBe("src/fixture.ts:4: const after = 1;");
+    const text = await code.read("src/fixture.ts", 1, 10);
+    expect(text).not.toContain("MIIE");
+    expect(text).toContain("4: const after = 1;");
+  });
+
   it.each([".env", "a/.env.local", "prod.env", "key.pem", "deploy/id_rsa", ".npmrc", "secrets.yaml", ".claude/settings.json"])(
     "treats %s as secret",
     (file) => expect(isDeniedPath(file)).toBe(true),

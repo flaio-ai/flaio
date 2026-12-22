@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { confinedEnv } from "./agent-env.js";
+import { printable } from "./printable.js";
 import { runAgentProcess, type ProcessEnd } from "./process.js";
 import { createRunState, type RunState } from "./run-state.js";
 import { agentToolName, claudeArgs, createRunDirectory, expectedTools } from "./spawn-files.js";
@@ -15,7 +16,7 @@ const defaultDeps = (): ConfinedDeps => ({ command: "claude", platform: process.
 
 const cannotConfine = (reason: string): ConfinedResult => ({
   status: "refused",
-  reason: `Flaio couldn't confine the agent: ${reason}. Nothing was run.`,
+  reason: printable(`Flaio couldn't confine the agent: ${reason}. Nothing was run.`),
 });
 
 function resultOf(end: ProcessEnd, state: RunState, structured: boolean): ConfinedResult {
@@ -28,7 +29,7 @@ function resultOf(end: ProcessEnd, state: RunState, structured: boolean): Confin
     return { status: "failed", reason: "turns", detail: "The run used all its turns", deniedTools };
   }
   if (!final || final.isError || final.subtype !== "success") {
-    const detail = final?.text.slice(0, 300) || "Claude Code ended without a result";
+    const detail = printable(final?.text.slice(0, 300) ?? "") || "Claude Code ended without a result";
     return { status: "failed", reason: "agent_error", detail, deniedTools };
   }
   if (structured && final.output === null) {
@@ -66,13 +67,18 @@ async function execute(request: ConfinedRequest, deps: ConfinedDeps): Promise<Co
   }
 }
 
+export function confinementPreflight(deps: Partial<ConfinedDeps> = {}): Promise<string | null> {
+  const resolved = { ...defaultDeps(), ...deps };
+  return preflightProblem({ ...resolved, env: confinedEnv(resolved.env) });
+}
+
 export async function runConfined(request: ConfinedRequest, deps: Partial<ConfinedDeps> = {}): Promise<ConfinedResult> {
   const resolved = { ...defaultDeps(), ...deps };
   const names = request.tools.map((tool) => tool.name);
   if (!names.every((name) => TOOL_NAME.test(name)) || new Set(names.map(agentToolName)).size !== names.length) {
     return cannotConfine("a tool name isn't valid");
   }
-  const problem = await preflightProblem({ ...resolved, env: confinedEnv(resolved.env) });
+  const problem = await confinementPreflight(resolved);
   if (problem) return { status: "refused", reason: problem };
   return execute(request, resolved).catch((error: unknown) =>
     cannotConfine(error instanceof Error ? error.message : "setting up the run failed"),

@@ -1,15 +1,13 @@
-import { stripVTControlCharacters } from "node:util";
+import { printable } from "../confined/printable.js";
 import type { InvestigationRecord } from "../contracts/investigation.js";
 
-const plain = (value: string): string => stripVTControlCharacters(value).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
-
 export function renderInvestigation({ id, sentryIssueId, issueUrl, status, finding, deniedAttempts }: InvestigationRecord): string {
-  if (!finding) return plain(`Investigation ${id} of issue ${sentryIssueId}: ${status}, no finding.`);
+  if (!finding) return printable(`Investigation ${id} of issue ${sentryIssueId}: ${status}, no finding.`);
   const evidence = finding.evidence.map((item) => {
     const what = item.type === "code" ? `${item.path}:${item.line}` : `event ${item.eventId}`;
     return `  - ${what}${item.url ? `  ${item.url}` : ""}`;
   });
-  return plain(
+  return printable(
     [
       `Finding for issue ${sentryIssueId}${issueUrl ? `  ${issueUrl}` : ""}`,
       "",

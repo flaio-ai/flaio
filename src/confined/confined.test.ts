@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -79,6 +80,17 @@ describe("starting", () => {
     expect(record.env).toMatchObject({ ANTHROPIC_API_KEY: "provider", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" });
     expect(path.basename(record.cwd)).toBe("work");
     expect(fs.existsSync(path.dirname(record.cwd))).toBe(false);
+  });
+
+  it("uses a caller's working directory without changing what the agent is given", async () => {
+    const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "flaio-cwd-")));
+    const { record } = await run({}, { cwd, tools: [lookup()] });
+    expect(record.cwd).toBe(cwd);
+    expect(record.argv[record.argv.indexOf("--setting-sources") + 1]).toBe("");
+    expect(record.argv).not.toContain("--add-dir");
+    expect(record.argv.join(" ")).not.toContain(cwd);
+    expect(fs.existsSync(cwd)).toBe(true);
+    expect(fs.readdirSync(cwd)).toEqual([]);
   });
 
   it.each([

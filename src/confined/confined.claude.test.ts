@@ -6,7 +6,7 @@ import { z } from "zod";
 import { confinedEnv } from "./agent-env.js";
 import { runConfined } from "./index.js";
 import { claudeArgs, createRunDirectory } from "./spawn-files.js";
-import { claudeInstalled, stubbedHome } from "./test-utils/real-claude.js";
+import { claudeInstalled, hostileProject, stubbedHome } from "./test-utils/real-claude.js";
 import { stubModel, type Block, type StubModel } from "./test-utils/stub-model.js";
 
 let model: StubModel | null = null;
@@ -37,6 +37,24 @@ describe.skipIf(!claudeInstalled())("the confined runner on the installed Claude
     );
     expect(model.requests[0]!.raw).toContain("PROMPT-PROBE");
     expect(model.requests[0]!.raw).not.toContain("PLANTED-USER-INSTRUCTIONS");
+    expect(markers()).toEqual([]);
+  });
+
+  it("ignores everything a hostile project puts in the working directory", { timeout: 90_000 }, async () => {
+    model = await stubModel([
+      [call("Bash", { command: "true" }), call("Read", { file_path: "CLAUDE.md" }), call("Skill", { skill: "planted" })],
+      [call("mcp__theirs__anything"), call("mcp__flaio__lookup")],
+      done,
+    ]);
+    const { env, marker, markers } = stubbedHome(model.url);
+    const cwd = hostileProject(marker);
+    const result = await runConfined({ systemPrompt: "s", prompt: "p", tools: [tool], cwd }, { env });
+    expect(result).toMatchObject({ status: "completed", deniedTools: ["Bash", "Read", "Skill", "mcp__theirs__anything"] });
+    model.requests.forEach(({ tools, raw }) => {
+      expect(tools.filter((name) => name !== "DeferredToolPlaceholder")).toEqual(["mcp__flaio__lookup"]);
+      expect(raw).not.toContain("PLANTED");
+    });
+    expect(model.requests.at(-1)!.raw).toContain("RAN");
     expect(markers()).toEqual([]);
   });
 

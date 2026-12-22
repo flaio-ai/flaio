@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runInvestigateCommand } from "../commands/investigate-command.js";
 import { fakeClaude } from "../confined/test-utils/fake-claude.js";
 import { callInvestigations, InvestigationApiError, investigationsUrl } from "./api.js";
 import { investigate, showInvestigation } from "./investigate.js";
@@ -57,13 +58,27 @@ describe("the server", () => {
 describe("a run that yields no finding", () => {
   const options = { issueId: "9001", useCode: false, cwd: process.cwd() };
 
-  it("marks the investigation failed and says why", async () => {
+  it.each([
+    ["an old Claude Code", { command: fakeClaude("2.0.0").command }, "2.0.0 is installed"],
+    ["no Claude Code", { command: "/nonexistent/claude" }, "wasn't found"],
+    ["Windows", { platform: "win32" as const }, "macOS or Linux"],
+  ])("asks the server for nothing with %s, so no daily slot is used", async (_, confined, message) => {
     const { api, requests } = fakeApi("data");
-    const confined = { command: fakeClaude("2.0.0").command };
+    await expect(investigate(options, { api, confined, say: () => undefined })).rejects.toThrow(message);
+    expect(requests).toEqual([]);
+  });
+
+  it("marks a started investigation failed, without waiting for ever", async () => {
+    const { api, requests } = fakeApi("data");
+    const lines: string[] = [];
+    const hostile = fakeApi("data", [{ ...TARGET, productName: "Shop\u001b]52;c;AAAA\u0007\u202e" }]);
+    const confined = { command: fakeClaude().command };
     const outcome = await investigate(options, { api, confined, say: () => undefined });
     expect(outcome.record).toBeNull();
-    expect(outcome.problem).toContain("2.0.0 is installed");
     expect(requests.map((request) => request.op)).toEqual(["targets", "start", "fail"]);
+    await investigate(options, { api: hostile.api, confined, say: (line) => lines.push(line) });
+    expect(lines.join("\n")).toContain("Shop");
+    expect(lines.join("\n")).not.toMatch(/\u001b|\u0007|\u202e/);
   });
 
   it("starts nothing when the server refuses", async () => {
@@ -71,6 +86,20 @@ describe("a run that yields no finding", () => {
       throw new InvestigationApiError("not_available", "Not switched on");
     }) as never;
     await expect(investigate(options, { api, say: () => undefined })).rejects.toThrow("Not switched on");
+  });
+});
+
+describe("the command's output", () => {
+  it("strips control sequences from server messages before printing them", async () => {
+    const written: string[] = [];
+    vi.spyOn(process.stderr, "write").mockImplementation((chunk) => written.push(String(chunk)) > 0);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response('{"error":{"code":"x","message":"bad\\u001b[2J\\u0007 news"}}', { status: 403 })),
+    );
+    await expect(runInvestigateCommand(undefined, { code: true, show: "inv1" })).resolves.toBe(1);
+    expect(written.join("")).toBe("bad news\n");
+    vi.restoreAllMocks();
   });
 });
 

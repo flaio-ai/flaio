@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { shutdownAnalytics, trackCliEvent } from "../analytics/index.js";
+import { printable } from "../confined/printable.js";
 import { renderInvestigation } from "../investigate/render.js";
 
 export interface InvestigateCliOptions {
@@ -12,8 +13,9 @@ export interface InvestigateCliOptions {
 
 const ISSUE_ID = /^[1-9]\d{0,19}$/;
 
-const print = (line: string): void => void process.stdout.write(`${line}\n`);
-const complain = (line: string): void => void process.stderr.write(`${line}\n`);
+const print = (line: string): void => void process.stdout.write(`${printable(line)}\n`);
+const complain = (line: string): void => void process.stderr.write(`${printable(line)}\n`);
+const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 async function show(id: string, product: string | undefined): Promise<number> {
   const { showInvestigation } = await import("../investigate/investigate.js");
@@ -31,8 +33,7 @@ async function start(issueId: string | undefined, options: InvestigateCliOptions
   const { investigate } = await import("../investigate/investigate.js");
   const interrupt = new AbortController();
   const onSignal = (): void => interrupt.abort();
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
+  INTERRUPTS.forEach((signal) => process.on(signal, onSignal));
   const { record, problem } = await investigate({
     issueId,
     product: options.product,
@@ -41,7 +42,7 @@ async function start(issueId: string | undefined, options: InvestigateCliOptions
     useCode: options.code,
     cwd: process.cwd(),
     signal: interrupt.signal,
-  });
+  }).finally(() => INTERRUPTS.forEach((signal) => process.removeListener(signal, onSignal)));
   if (record) print(renderInvestigation(record));
   else complain(`No finding. ${problem}`);
   return record ? 0 : 1;
