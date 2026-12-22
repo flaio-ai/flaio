@@ -117,6 +117,7 @@ Status: ticket and pull request jobs are covered by automated tests. Pull reques
 | `submit_review`      | Deliver a pull request review (review jobs only)               |
 | `search_team_memory` | Search the team's approved notes (ticket jobs and sessions)    |
 | `propose_memory`     | Suggest a note for a human to approve                          |
+| `ask_product`        | Pilot: ask about the product (ticket jobs and the orchestrator) |
 
 Each session sees only the tools of its job type, and only the ones the Flaio that started it can serve: the team memory tools need the Flaio app with `memory.enabled` on, so the headless runner and a `flaio mcp` started by hand offer the ticket tools only. Calls are authenticated with a per-session token.
 
@@ -133,6 +134,16 @@ It works only when your Flaio server has the pilot switched on for your organisa
 The agent has no built-in tools: no shell, no file access, no git and no web. It can only use five Flaio tools: read the issue, read one of its events, search and read the committed code, and record the finding. It cannot read untracked files, `.env` files or key files. Flaio checks this when the agent starts and runs nothing otherwise.
 
 Limits of that: the Claude Code process itself talks to your model provider, and no operating-system firewall is used. The error text (with secrets, email addresses and IP addresses removed where Flaio recognises them) and the code the agent reads go to that provider. Error text can be written by an attacker, so treat a finding as a lead to verify.
+
+### Product agent (pilot)
+
+`flaio product-agent --product <id>` (`--org <id>`, `--model <model>`) answers questions about one product while it runs. Ticket agents and the orchestrator of your teammates ask with the `ask_product` tool; on a terminal you can also type your own questions, and only those can produce proposals (a brief edit or a draft item) that a person accepts on the web.
+
+It works only when your Flaio server has the pilot switched on for your organisation and you have contributor access to the product. It needs Claude Code 2.1.355 or later on macOS or Linux. It makes one short model call when it starts, to check that Claude Code is signed in and can be confined, and one run per question, on your subscription.
+
+`ask_product` is offered only when your Flaio server says the product agent exists. It sends the question, not the product (the server picks it), waits up to 95 seconds, allows five questions an hour per session, and returns reference text with sources, never an approval. Flaio remembers that answer for up to 7 days (a yes or no and a time, in its config directory), so the orchestrator that starts before the connection has the tool from the second launch on.
+
+Each run has no tools, no MCP server, none of your settings or memory files and an empty directory. It sees only the material the server built for that question. Nothing of the material or the answer is written to disk or logged by Flaio; a teammate's question is shown only on an interactive terminal. The material and the question go to your model provider.
 
 ### Headless runner
 
@@ -190,6 +201,7 @@ npm start        # or: npm run dev
 | `flaio daemon`                     | Run the observed-sessions daemon in the foreground (the service runs this)  |
 | `flaio mcp`                        | Run the Flaio MCP server over stdio (started by agent CLIs)                 |
 | `flaio investigate <issue-id>`     | Pilot: read-only investigation of a Sentry issue; `--product`, `--incident`, `--no-code`, `--show <id>` |
+| `flaio product-agent --product <id>` | Pilot: answer questions about a product; `--org`, `--model`               |
 | `flaio runner --once`              | Run one job headless and exit                                               |
 
 The `tickets` and `workspace` commands need `flaio login`.

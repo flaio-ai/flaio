@@ -47,6 +47,7 @@ describe("Flaio MCP server", () => {
     expect(tools.map((t) => t.name).sort()).toEqual(offeredTools("ticket").sort());
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
+        "ask_product",
         "ask_question",
         "cite_team_memory",
         "complete_phase",
@@ -81,7 +82,7 @@ describe("Flaio MCP server", () => {
   });
 
   it("registers only the tools it is given, and its instructions name no other", async () => {
-    const core = offeredTools("ticket").filter((t) => !t.includes("memory"));
+    const core = offeredTools("ticket").filter((t) => !t.includes("memory") && t !== "ask_product");
     const { client } = await connect(async () => ({ ok: true }), "ticket", core);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(

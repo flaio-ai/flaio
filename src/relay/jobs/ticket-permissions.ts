@@ -106,10 +106,11 @@ const ownBranchPushAllow = (branchName: string | null | undefined): string[] =>
 /**
  * Tools of the ticket toolset from outside the ticket loop that a ticket
  * agent may call without a prompt, when it is offered them: they only read
- * (search_team_memory) or only record what the session used
- * (cite_team_memory; a prompt per citation would mean no citations).
+ * (search_team_memory), only record what the session used
+ * (cite_team_memory; a prompt per citation would mean no citations) or ask one
+ * question and return reference text (ask_product).
  */
-export const TICKET_READ_ONLY_EXTENSION_TOOLS: readonly FlaioMcpToolName[] = ["search_team_memory", "cite_team_memory"];
+export const TICKET_READ_ONLY_EXTENSION_TOOLS: readonly FlaioMcpToolName[] = ["search_team_memory", "cite_team_memory", "ask_product"];
 
 function bashRule(command: string): string {
   return `Bash(git ${command}:*)`;

@@ -36,6 +36,7 @@ import {
   type FlaioMcpToolset,
 } from "../contracts/mcp-tools.js";
 import { sendToHookServer } from "../hooks/hook-server.js";
+import { forwardTimeoutMs, unforwarded } from "../product-ask/forward.js";
 import { defaultDaemonSocketPath } from "../agents/sideband/hook-scripts.js";
 import { readWorkspaceState } from "../workspace/ticket-workspace.js";
 import { askDaemonTools, createDaemonToolCaller, resolveDaemonToolset } from "./daemon-tools.js";
@@ -212,12 +213,15 @@ export function createProcessToolCaller(cfg: McpRuntimeConfig, daemonTools: read
   if (!cfg.token) return daemonTools.length === 0 ? standalone : createDaemonToolCaller(cfg, daemonTools, standalone);
 
   return async (tool, input) => {
+    const startedAt = Date.now();
     const response = await sendToHookServer(
       { type: "mcp_tool_call", payload: { token: cfg.token, tool, input, cwd: cfg.worktreePath } },
-      30000,
+      forwardTimeoutMs(tool),
       cfg.socketPath,
     );
     if (!response || response.type !== "mcp_tool_result") {
+      const calm = unforwarded(tool, startedAt);
+      if (calm) return calm;
       log(`Flaio CLI unreachable; handling ${tool} locally (workspace only).`);
       return standalone(tool, input);
     }
