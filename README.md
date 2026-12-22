@@ -141,7 +141,7 @@ Limits of that: the Claude Code process itself talks to your model provider, and
 
 It works only when your Flaio server has the pilot switched on for your organisation and you have contributor access to the product. It needs Claude Code 2.1.355 or later on macOS or Linux. It makes one short model call when it starts, to check that Claude Code is signed in and can be confined, and one run per question, on your subscription.
 
-`ask_product` is offered only when your Flaio server says the product agent exists. It sends the question, not the product (the server picks it), waits up to 95 seconds, allows five questions an hour per session, and returns reference text with sources, never an approval. The orchestrator that Flaio starts at launch is started before the connection to the server, so it does not have the tool yet.
+`ask_product` is offered only when your Flaio server says the product agent exists. It sends the question, not the product (the server picks it), waits up to 95 seconds, allows five questions an hour per session, and returns reference text with sources, never an approval. Flaio remembers that answer for up to 7 days (a yes or no and a time, in its config directory), so the orchestrator that starts before the connection has the tool from the second launch on.
 
 Each run has no tools, no MCP server, none of your settings or memory files and an empty directory. It sees only the material the server built for that question. Nothing of the material or the answer is written to disk or logged by Flaio; a teammate's question is shown only on an interactive terminal. The material and the question go to your model provider.
 

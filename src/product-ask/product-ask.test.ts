@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -18,6 +19,7 @@ import { ASK_FORWARD_TIMEOUT_MS, forwardTimeoutMs, unforwarded } from "./forward
 import { registerAskProductTool } from "./index.js";
 import { ASKS_PER_HOUR, COOLDOWN_MS } from "./limits.js";
 import { ProductAsk } from "./product-ask.js";
+import { REMEMBERED_FOR_MS, rememberedAnswer } from "./remembered.js";
 
 afterEach(() => {
   _clearToolHandlers();
@@ -91,6 +93,87 @@ describe("who is offered ask_product", () => {
   it("takes the question and nothing else", () => {
     expect(AskProductInput.safeParse({ question: "q", productId: "p" }).success).toBe(false);
     expect(AskProductInput.safeParse({ question: " " }).success).toBe(false);
+  });
+});
+
+describe("an orchestrator started before the relay connects", () => {
+  const NOW = 1_900_000_000_000;
+  const account = { relayUrl: "wss://relay.example", uid: "user-1" };
+
+  function launch(before?: { available: boolean; age?: number; scope?: typeof account }) {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "flaio-remembered-")), "product-ask.json");
+    if (before) {
+      rememberedAnswer({ file: () => file, scope: () => before.scope ?? account, now: () => NOW - (before.age ?? 0) }).write(
+        before.available,
+      );
+    }
+    const remembered = rememberedAnswer({ file: () => file, scope: () => account, now: () => NOW });
+    const asker = new ProductAsk({ remembered, timeoutMs: 20 });
+    registerAskProductTool(asker, () => "s1");
+    return { asker, file, offered: () => servableTools("orchestrator").includes("ask_product") };
+  }
+
+  function connect(asker: ProductAsk, orgIds: string[] | null) {
+    const sent: CliProductAskMsg[] = [];
+    asker.setSender((msg) => {
+      sent.push(msg);
+      if (msg.type === "cli_product_agent_hello" && orgIds) {
+        asker.handle({ type: "relay_product_agent_hello", requestId: msg.requestId, orgIds });
+      }
+    });
+    asker.relayConnected();
+    return sent;
+  }
+
+  it("has no tool on a machine that has never seen the feature", () => {
+    const { offered, file } = launch();
+    expect(offered()).toBe(false);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it("has the tool when the remembered answer is yes, and calls stay calm without a connection", async () => {
+    const { asker, offered } = launch({ available: true });
+    expect(offered()).toBe(true);
+    expect(await asker.ask("s1", "q")).toMatchObject({ status: "not_available" });
+  });
+
+  it.each([
+    ["no", { available: false }],
+    ["older than 7 days", { available: true, age: REMEMBERED_FOR_MS + 1 }],
+    ["another account's", { available: true, scope: { ...account, uid: "user-2" } }],
+    ["another relay's", { available: true, scope: { ...account, relayUrl: "wss://other.example" } }],
+  ])("has no tool when the remembered answer is %s", (_name, before) => {
+    expect(launch(before).offered()).toBe(false);
+  });
+
+  it("answers not available at once when the relay now says no, and remembers that", async () => {
+    const { asker, offered } = launch({ available: true });
+    const sent = connect(asker, []);
+    expect(await asker.ask("s1", "q")).toMatchObject({ status: "not_available" });
+    expect(sent.map((msg) => msg.type)).toEqual(["cli_product_agent_hello"]);
+    asker.relayDisconnected();
+    expect(offered()).toBe(false);
+  });
+
+  it("times out cleanly against a relay that never answers", async () => {
+    const { asker } = launch({ available: true });
+    connect(asker, null);
+    expect(await asker.ask("s1", "q")).toMatchObject({ status: "timed_out" });
+  });
+
+  it("remembers a yes in a private file that names no account", () => {
+    const { asker, file } = launch();
+    connect(asker, ["org1"]);
+    const text = fs.readFileSync(file, "utf8");
+    expect(text).toContain('"available":true');
+    expect(text).not.toMatch(/user-1|relay\.example|org1/);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it("ignores an unreadable file", () => {
+    const { offered, file } = launch({ available: true });
+    fs.writeFileSync(file, "not json");
+    expect(offered()).toBe(false);
   });
 });
 

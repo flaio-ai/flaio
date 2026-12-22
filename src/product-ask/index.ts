@@ -5,8 +5,9 @@ import { relayStore } from "../relay/relay-store.js";
 import { appStore } from "../store/app-store.js";
 import { ticketTracker } from "../relay/ticket-tracker.js";
 import { ProductAsk } from "./product-ask.js";
+import { rememberedAnswer } from "./remembered.js";
 
-export const productAsk = new ProductAsk();
+export const productAsk = new ProductAsk({ remembered: rememberedAnswer() });
 
 const sessionOf = ({ sessionId, ticketId }: ToolContext): string | null =>
   sessionId ?? (ticketId ? (ticketTracker.getSessionForTicket(ticketId) ?? null) : null);
