@@ -15,13 +15,22 @@ async function askOnTerminal(question: string, labels: readonly string[]): Promi
   return askChoice(question, labels);
 }
 
+interface Terminal {
+  stdin: { isTTY?: boolean };
+  stdout: { isTTY?: boolean };
+}
+
+/** A person can answer a question: both ends are a terminal and the output is not for a program. */
+export const canAskOnTerminal = ({ json }: Pick<TicketsCreateOptions, "json">, { stdin, stdout }: Terminal): boolean =>
+  json !== true && stdin.isTTY === true && stdout.isTTY === true;
+
 function defaultDeps(opts: TicketsCreateOptions): TicketsCreateDeps {
   if (!settingsStore.getState().loaded) settingsStore.getState().load();
   return {
     uid: getCurrentUid(),
     config: settingsStore.getState().config.workspace,
     cwd: process.cwd(),
-    isInteractive: !opts.json && Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    isInteractive: canAskOnTerminal(opts, process),
     fetchWorkspaces: () => fetchWorkspaces(),
     listProducts: (workspaceId) => listProducts(workspaceId),
     listProductsForRepository: (workspaceId, remoteUrl) => listProductsForRepository(workspaceId, remoteUrl),

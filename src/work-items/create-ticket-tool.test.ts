@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WorkItemApiError, type NewWorkItem } from "../api/work-item-client.js";
+import { createWorkItem, WorkItemApiError, type NewWorkItem } from "../api/work-item-client.js";
 import { CreateTicketInput, CreateTicketOutput } from "../contracts/create-ticket-tool.js";
 import { handleToolCall, ToolInputError, ToolNotAllowedError } from "../mcp/tool-handlers.js";
 import { _clearToolHandlers, servableTools } from "../mcp/tool-registry.js";
@@ -139,6 +139,13 @@ describe("create_ticket", () => {
       },
     });
     await expect(handleToolCall(sessionCtx, "create_ticket", { title: "T" })).rejects.toThrow(/productId[^]*Billing \(p1\)[^]*Docs \(p2\)/);
+  });
+
+  it("tells the agent the ticket may exist after a server error", async () => {
+    const request = vi.fn(async () => Response.json({ error: "Could not reach the workspace, try again", code: "unavailable" }, { status: 503 }));
+    setup({ createWorkItem: (item) => createWorkItem(item, request) });
+    await expect(handleToolCall(sessionCtx, "create_ticket", { title: "T" })).rejects.toThrow(/HTTP 503\)\. The ticket may have been created: check the board/);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it("is offered only while signed in, and never to pull request agents", async () => {

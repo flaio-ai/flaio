@@ -42,6 +42,8 @@ it("needs a board choice only with several boards and no default", () => {
 it("shares a remote without credentials, and never a local path", () => {
   expect(shareableRemote("https://me:ghp_secret@github.com/acme/app.git?x=1")).toBe("https://github.com/acme/app.git");
   expect(shareableRemote("ssh://git@github.com:22/acme/app.git")).toBe("ssh://github.com:22/acme/app.git");
-  expect(shareableRemote("git@github.com:acme/app.git")).toBe("git@github.com:acme/app.git");
+  expect(shareableRemote("git@github.com:acme/app.git")).toBe("ssh://github.com/acme/app.git");
+  expect(shareableRemote("jane.doe@github.com-work:acme/app.git")).toBe("ssh://github.com-work/acme/app.git");
+  expect(shareableRemote("deploy@git.example.com:/srv/app.git")).toBe("ssh://git.example.com/srv/app.git");
   ["/Users/me/app", "../app", "file:///Users/me/app", "C:\\app"].forEach((remote) => expect(shareableRemote(remote)).toBeNull());
 });

@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { offeredTools, type FlaioMcpToolName, type FlaioMcpToolset } from "../contracts/mcp-tools.js";
-import { TICKET_OUTCOME_UNKNOWN } from "../contracts/create-ticket-tool.js";
+import { TICKET_NOT_SENT, TICKET_OUTCOME_UNKNOWN } from "../contracts/create-ticket-tool.js";
 import { requestDaemon } from "../daemon/mcp-client.js";
 import { readWorkspaceState } from "../workspace/ticket-workspace.js";
 import type { McpRuntimeConfig, ToolCaller } from "./server.js";
@@ -20,8 +20,10 @@ export const DAEMON_CALL_TIMEOUT_MS = 30_000;
 export const DAEMON_UNREACHABLE_MESSAGE =
   "The Flaio daemon is not reachable, so its tools are unavailable in this session (run `flaio setup --global`, or check that the flaio daemon service is running)";
 
-const noAnswerMessage = (tool: FlaioMcpToolName): string =>
-  tool === "create_ticket" ? `The Flaio daemon did not answer. ${TICKET_OUTCOME_UNKNOWN}` : DAEMON_UNREACHABLE_MESSAGE;
+function noAnswerMessage(tool: FlaioMcpToolName, isNotSent: boolean): string {
+  if (tool !== "create_ticket") return DAEMON_UNREACHABLE_MESSAGE;
+  return isNotSent ? `${DAEMON_UNREACHABLE_MESSAGE}. ${TICKET_NOT_SENT}` : `The Flaio daemon did not answer. ${TICKET_OUTCOME_UNKNOWN}`;
+}
 
 /** Tools the daemon says it serves; [] when no daemon answers. */
 export async function askDaemonTools(
@@ -67,7 +69,7 @@ export function createDaemonToolCaller(
       { type: "mcp_tool_call", claudePid: cfg.claudePid, cwd: cfg.worktreePath, ...(ticketId ? { ticketId } : {}), tool, input },
       DAEMON_CALL_TIMEOUT_MS,
     );
-    if (!reply || reply.type !== "mcp_tool_result") throw new Error(noAnswerMessage(tool));
+    if (!reply || reply.type !== "mcp_tool_result") throw new Error(noAnswerMessage(tool, reply?.type === "not_sent"));
     if (!reply.ok) throw new Error(reply.error);
     return reply.result;
   };

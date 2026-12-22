@@ -193,7 +193,7 @@ flaio tickets create --title "Fix the login redirect"
 
 The ticket goes to the product of the current repository (GitHub remotes) and to that product's default external board (Jira, Linear or ClickUp). In a terminal Flaio asks when there are several products or boards and no default; with `--json` or without a terminal it never asks. `--board none` keeps the ticket in Flaio only. A ticket with no settled board is created in Flaio, where you choose one.
 
-Every call creates a ticket. If no answer came back, check the board before you run it again. Creation is limited to 30 requests per user every 5 minutes, and needs a Flaio relay that has the ticket creation API.
+Every call creates a ticket. If no answer or a server error came back, check the board before you run it again. Creation is limited to 30 requests per user every 5 minutes, and needs a Flaio relay that has the ticket creation API.
 
 Agents do the same with the `create_ticket` MCP tool: `title`, and optionally `description`, `acceptanceCriteria`, `productId` and `board`. It answers with the ticket id, the board URL and `sync`: `pending` (goes to `board`), `needs_board` (created; a person chooses one of `boards` in Flaio) or `none` (stays in Flaio). It is offered while you are signed in, also to sessions Flaio did not start when the daemon serves them, and the agent asks for permission to use it. On a ticket, the new ticket goes to that ticket's product. When Flaio cannot tell it and the workspace has several products, nothing is created and the agent is asked to call again with `productId`.
 

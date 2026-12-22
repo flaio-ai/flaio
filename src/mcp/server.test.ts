@@ -1,10 +1,13 @@
+import { once } from "node:events";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLAIO_MCP_TOOLSETS, offeredTools, type FlaioMcpToolName, type FlaioMcpToolset } from "../contracts/mcp-tools.js";
+import { TICKET_OUTCOME_UNKNOWN } from "../contracts/create-ticket-tool.js";
 import { ticketPhaseBus } from "../contracts/ticket-phase-bus.js";
 import { HookServer } from "../hooks/hook-server.js";
 import { readWorkspace, writeBrief } from "../workspace/ticket-workspace.js";
@@ -186,9 +189,31 @@ describe("Flaio MCP server", () => {
 });
 
 describe("create_ticket when the Flaio CLI does not answer", () => {
-  it("says the ticket may exist instead of running standalone", async () => {
-    const cfg = resolveMcpRuntimeConfig({ ticket: "t1" }, { FLAIO_MCP_TOKEN: "t".repeat(64), FLAIO_HOOK_SOCKET: path.join(wt, "gone.sock") }, wt);
-    await expect(createProcessToolCaller(cfg)("create_ticket", { title: "T" })).rejects.toThrow(/may have been created/);
+  const createOver = (socket: string) =>
+    createProcessToolCaller(resolveMcpRuntimeConfig({ ticket: "t1" }, { FLAIO_MCP_TOKEN: "t".repeat(64), FLAIO_HOOK_SOCKET: socket }, wt))("create_ticket", { title: "T" });
+
+  it("says nothing was sent when no Flaio CLI listens, instead of running standalone", async () => {
+    await expect(createOver(path.join(wt, "gone.sock"))).rejects.toThrow("The Flaio CLI did not answer. Nothing was sent, so no ticket was created.");
+    const stale = path.join(wt, "stale.sock");
+    fs.writeFileSync(stale, "");
+    await expect(createOver(stale)).rejects.toThrow("The Flaio CLI did not answer. Nothing was sent, so no ticket was created.");
+  });
+
+  it("says the ticket may exist when the CLI takes the request and never answers", async () => {
+    const socket = path.join(wt, "cli.sock");
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const failure = expect(createOver(socket)).rejects.toThrow(TICKET_OUTCOME_UNKNOWN);
+      const [conn] = (await once(server, "connection")) as [net.Socket];
+      await once(conn, "data");
+      await vi.advanceTimersByTimeAsync(30_000);
+      await failure;
+    } finally {
+      vi.useRealTimers();
+      server.close();
+    }
   });
 });
 

@@ -80,7 +80,7 @@ export async function listProductsForRepository(workspaceId: string, remoteUrl: 
 export const listProducts = (workspaceId: string, request: ApiRequest = apiRequest): Promise<ProductEntry[]> =>
   listProductsForRepository(workspaceId, null, request).then(({ products }) => products);
 
-/** Creates one ticket. Never retried: a repeated request would create a second ticket. */
+/** Creates one ticket. Never retried: a repeated request would create a second ticket. A server error can follow the write, so it is no refusal. */
 export async function createWorkItem(item: NewWorkItem, request: ApiRequest = apiRequest): Promise<CreatedWorkItem> {
   const res = await send(
     request,
@@ -88,6 +88,7 @@ export async function createWorkItem(item: NewWorkItem, request: ApiRequest = ap
     { method: "POST", body: JSON.stringify(item) },
     (reason) => `No answer from the Flaio relay: ${reason}. ${TICKET_OUTCOME_UNKNOWN}`,
   );
+  if (res.status >= 500) throw new Error(`The Flaio relay answered with an error (HTTP ${res.status}). ${TICKET_OUTCOME_UNKNOWN}`);
   if (!res.ok) throw await refusalOf(res, "create the ticket");
   return parseReply(CreatedWorkItemSchema, await jsonOf(res), `The server sent an invalid answer. ${TICKET_OUTCOME_UNKNOWN}`);
 }

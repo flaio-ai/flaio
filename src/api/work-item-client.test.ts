@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { TICKET_OUTCOME_UNKNOWN } from "../contracts/create-ticket-tool.js";
 import { billing, created } from "../work-items/work-items.fixtures.js";
 import { createWorkItem, listProducts, listProductsForRepository, WorkItemApiError } from "./work-item-client.js";
 
@@ -72,6 +73,15 @@ describe("createWorkItem", () => {
     await expect(createWorkItem(item, request)).rejects.toThrow(/fetch failed.*may have been created/);
     expect(request).toHaveBeenCalledTimes(1);
     await expect(createWorkItem(item, async () => json(201, { ok: 1 }))).rejects.toThrow(/may have been created/);
+  });
+
+  it.each([500, 502, 503, 504])("treats HTTP %i as an unknown outcome, not a refusal, and does not repeat the request", async (status) => {
+    const request = vi.fn(async () => json(status, { error: "Could not reach the workspace, try again", code: "unavailable" }));
+    const failure = await createWorkItem(item, request).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(WorkItemApiError);
+    expect(String(failure)).toBe(`Error: The Flaio relay answered with an error (HTTP ${status}). ${TICKET_OUTCOME_UNKNOWN}`);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it("passes sign-in errors through", async () => {

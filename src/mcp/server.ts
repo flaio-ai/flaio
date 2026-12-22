@@ -35,7 +35,7 @@ import {
   type FlaioMcpToolName,
   type FlaioMcpToolset,
 } from "../contracts/mcp-tools.js";
-import { TICKET_OUTCOME_UNKNOWN } from "../contracts/create-ticket-tool.js";
+import { TICKET_NOT_SENT, TICKET_OUTCOME_UNKNOWN } from "../contracts/create-ticket-tool.js";
 import { sendToHookServer } from "../hooks/hook-server.js";
 import { defaultDaemonSocketPath } from "../agents/sideband/hook-scripts.js";
 import { readWorkspaceState } from "../workspace/ticket-workspace.js";
@@ -219,7 +219,7 @@ export function createProcessToolCaller(cfg: McpRuntimeConfig, daemonTools: read
       cfg.socketPath,
     );
     if (!response || response.type !== "mcp_tool_result") {
-      if (tool === "create_ticket") throw new Error(`The Flaio CLI did not answer. ${TICKET_OUTCOME_UNKNOWN}`);
+      if (tool === "create_ticket") throw new Error(`The Flaio CLI did not answer. ${response?.type === "not_sent" ? TICKET_NOT_SENT : TICKET_OUTCOME_UNKNOWN}`);
       log(`Flaio CLI unreachable; handling ${tool} locally (workspace only).`);
       return standalone(tool, input);
     }

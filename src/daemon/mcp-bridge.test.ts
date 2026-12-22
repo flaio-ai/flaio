@@ -219,7 +219,7 @@ describe("flaio mcp -> daemon over the socket", () => {
     expect(tools).toEqual([]);
     expect(await resolveDaemonToolset(cfg, tools)).toBe("ticket");
     expect(resolveOfferedTools(cfg, tools)).not.toContain("search_team_memory");
-    expect(await requestDaemon(sock, { type: "mcp_hello" }, 300)).toBeNull();
+    expect(await requestDaemon(sock, { type: "mcp_hello" }, 300)).toEqual({ type: "not_sent" });
   });
 
   it("keeps a ticket toolset (explicit, or a bound ticket) and only adds the memory tools", async () => {

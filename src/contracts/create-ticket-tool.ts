@@ -9,8 +9,11 @@ export const NEW_TICKET_LIMITS = { title: 500, description: 20_000, criteria: 30
 /** `board` value that keeps the ticket in Flaio only. */
 export const NO_BOARD = "none";
 
-/** What a caller is told when no answer came back: a repeated call could create a second ticket. */
+/** What a caller is told when no answer, or a server error, came back: a repeated call could create a second ticket. */
 export const TICKET_OUTCOME_UNKNOWN = "The ticket may have been created: check the board before you try again.";
+
+/** What a caller is told when the request never left: calling again is safe. */
+export const TICKET_NOT_SENT = "Nothing was sent, so no ticket was created.";
 
 export const CreateTicketInput = z.object({
   title: z.string().trim().min(1).max(NEW_TICKET_LIMITS.title),

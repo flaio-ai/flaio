@@ -1,9 +1,9 @@
 import { Command } from "commander";
 import { describe, expect, it, vi } from "vitest";
-import { WorkItemApiError, type CreatedWorkItem, type NewWorkItem, type ProductEntry } from "../api/work-item-client.js";
+import { createWorkItem, WorkItemApiError, type CreatedWorkItem, type NewWorkItem, type ProductEntry } from "../api/work-item-client.js";
 import { billing, created, docs, DOCS, PAY, PLAT } from "../work-items/work-items.fixtures.js";
 import { runTicketsCreate, type TicketsCreateDeps, type TicketsCreateOptions } from "./tickets-create-flow.js";
-import { registerTicketsCreateCommand } from "./tickets-create.js";
+import { canAskOnTerminal, registerTicketsCreateCommand } from "./tickets-create.js";
 
 const payRef = { attachmentId: "a1", resourceId: "10001" };
 const REMOTE = "git@github.com:acme/app.git";
@@ -224,6 +224,24 @@ describe("tickets create in a terminal", () => {
     const h = harness({ isInteractive: true, ...catalog([docs]) }, [new Error("No answer from the Flaio relay")]);
     expect(await h.run()).toBe(1);
     expect(h.sent).toHaveLength(1);
+  });
+
+  it("says the ticket may exist after a server error, and does not send it again", async () => {
+    const request = vi.fn(async () => Response.json({ error: "Could not reach the workspace, try again", code: "unavailable" }, { status: 503 }));
+    const h = harness({ isInteractive: true, ...catalog([docs]), createWorkItem: (item) => createWorkItem(item, request) });
+    expect(await h.run()).toBe(1);
+    expect(h.text.err).toBe("The Flaio relay answered with an error (HTTP 503). The ticket may have been created: check the board before you try again.\n");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("canAskOnTerminal", () => {
+  const tty = { isTTY: true };
+  it("asks only when both ends are a terminal and the output is not JSON", () => {
+    expect(canAskOnTerminal({}, { stdin: tty, stdout: tty })).toBe(true);
+    expect(canAskOnTerminal({ json: true }, { stdin: tty, stdout: tty })).toBe(false);
+    expect(canAskOnTerminal({}, { stdin: {}, stdout: tty })).toBe(false);
+    expect(canAskOnTerminal({}, { stdin: tty, stdout: {} })).toBe(false);
   });
 });
 
