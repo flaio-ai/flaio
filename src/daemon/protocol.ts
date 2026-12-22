@@ -179,3 +179,37 @@ export function parseMcpMessage(line: string): McpToDaemonMsg | null {
   const pid = typeof raw.claudePid === "number" && Number.isInteger(raw.claudePid) && raw.claudePid > 0 ? raw.claudePid : 0;
   return { type: "mcp_tool_call", claudePid: pid, cwd: str(raw.cwd, 4096), tool, input: raw.input };
 }
+
+// ---- version check ---------------------------------------------------------------
+//
+// After an update, `flaio` asks the running daemon which version it runs
+// (daemon_version; reply `daemon_version`). A daemon built before this request
+// existed drops the connection without a reply, which the asker reads as
+// "outdated".
+
+export interface DaemonVersionRequest {
+  type: "daemon_version";
+}
+
+export interface DaemonVersionReply {
+  v: 1;
+  type: "daemon_version";
+  version: string;
+  pid: number;
+}
+
+/** Parse a version request line. Null for anything else or another protocol version. */
+export function parseDaemonVersionRequest(line: string): DaemonVersionRequest | null {
+  const raw = parseJsonLine(line);
+  if (!isRecord(raw) || raw.v !== DAEMON_PROTOCOL_VERSION || raw.type !== "daemon_version") return null;
+  return { type: "daemon_version" };
+}
+
+/** Parse the daemon's version reply. Null for anything else. */
+export function parseDaemonVersionReply(line: string): DaemonVersionReply | null {
+  const raw = parseJsonLine(line);
+  if (!isRecord(raw) || raw.v !== DAEMON_PROTOCOL_VERSION || raw.type !== "daemon_version") return null;
+  if (typeof raw.version !== "string" || raw.version === "") return null;
+  const pid = typeof raw.pid === "number" && Number.isInteger(raw.pid) ? raw.pid : 0;
+  return { v: 1, type: "daemon_version", version: raw.version.slice(0, 64), pid };
+}
