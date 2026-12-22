@@ -55,7 +55,7 @@ These sessions appear in Flaio as "observed": status, model, cost and a read-onl
 
 ### Team memory
 
-After `flaio login`, notes your team approved on the Flaio platform reach your agents. Ticket agents and interactive Claude Code sessions get two MCP tools: `search_team_memory`, and `propose_memory`, which suggests a note that a teammate must approve on the platform before anyone else sees it. Interactive Claude Code sessions also start with the notes already delivered for the same directory, marked as reference material. Flaio writes nothing into `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` or `~/.claude` for this. Set `memory.enabled` to `false` to switch it off.
+After `flaio login`, notes your team approved on the Flaio platform reach your agents. Ticket agents and interactive Claude Code sessions get two MCP tools: `search_team_memory`, and `propose_memory`, which suggests a note that a teammate must approve on the platform before anyone else sees it. Interactive Claude Code sessions also start with the notes already delivered for the same directory, marked as reference material. Flaio writes nothing into `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` or `~/.claude` for this. An agent can also propose a note for the product its work belongs to (scope `product`): the platform picks the product and applies your organisation's approval setting. Set `memory.enabled` to `false` to switch it off.
 
 ### Remote access
 

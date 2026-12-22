@@ -111,6 +111,15 @@ describe("DaemonMcpBridge", () => {
     expect(await pending).toMatchObject({ ok: true, result: { proposalId: "p1", status: "pending" } });
   });
 
+  it("forwards a product note from an observed session", async () => {
+    const { memory, bridge, sent } = setupBridge();
+    const pending = bridge.handle({ type: "mcp_tool_call", claudePid: 4242, cwd: "/work/app", tool: "propose_memory", input: { title: "T", body: "B", scope: "product" } });
+    await Promise.resolve();
+    expect(sent[0]).toMatchObject({ type: "cli_memory_propose", sessionId: "obs-1", scope: "product" });
+    memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p1", error: null, status: "active" });
+    expect(await pending).toMatchObject({ ok: true, result: { proposalId: "p1" } });
+  });
+
   it("answers errors as results: bad input, other tools, no session to cite on, relay down", async () => {
     const { bridge } = setupBridge();
     expect(await bridge.handle({ type: "mcp_tool_call", claudePid: 4242, cwd: "/work/app", tool: "search_team_memory", input: { query: "" } })).toMatchObject({

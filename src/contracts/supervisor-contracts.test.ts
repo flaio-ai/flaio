@@ -13,6 +13,7 @@ import {
   ListSessionsOutput,
   NotifyUserInput,
   ProposeMemoryInput,
+  TeamMemoryItemOutputSchema,
   ReadSessionInput,
   ScheduleInput,
   SearchTeamMemoryInput,
@@ -148,6 +149,8 @@ describe("orchestrator, team memory and handoff tool contracts", () => {
 
     expect(ProposeMemoryInput.parse({ title: "T", body: "B" }).scope).toBe("repo");
     expect(ProposeMemoryInput.safeParse({ title: "T", body: "B", scope: "world" }).success).toBe(false);
+    expect(ProposeMemoryInput.parse({ title: "T", body: "B", scope: "product" }).scope).toBe("product");
+    expect(TeamMemoryItemOutputSchema.shape.scope.safeParse("product").success).toBe(false);
     expect(ProposeMemoryInput.safeParse({ title: "T", body: "x".repeat(TEAM_MEMORY_LIMITS.body + 1) }).success).toBe(false);
   });
 

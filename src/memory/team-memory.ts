@@ -41,6 +41,7 @@ import {
   CITE_NEEDS_SESSION_MESSAGE,
   MEMORY_DISABLED_MESSAGE,
   RELAY_NOT_CONNECTED_MESSAGE,
+  proposeFailureReason,
   proposeOutcome,
   type CiteResult,
   type MemoryCaller,
@@ -54,6 +55,7 @@ export {
   PROPOSE_ACTIVE_MESSAGE,
   PROPOSE_PENDING_MESSAGE,
   PROPOSE_UNKNOWN_MESSAGE,
+  PRODUCT_SCOPE_UNSUPPORTED_MESSAGE,
   RELAY_NOT_CONNECTED_MESSAGE,
   type CiteResult,
   type MemoryCaller,
@@ -266,7 +268,7 @@ export class TeamMemory {
     });
     const result = await promise;
     if (result.error !== null || result.proposalId === null) {
-      throw new MemoryRequestError(`The note was not added: ${result.error ?? "no id returned"}`);
+      throw new MemoryRequestError(`The note was not added: ${proposeFailureReason(proposal.scope, result.error)}`);
     }
     return proposeOutcome(result.proposalId, result.status);
   }

@@ -236,8 +236,8 @@ export const SearchTeamMemoryOutput = z.object({ entries: z.array(TeamMemoryItem
 export const ProposeMemoryInput = z.object({
   title: z.string().min(1).max(TEAM_MEMORY_LIMITS.title),
   body: z.string().min(1).max(TEAM_MEMORY_LIMITS.body),
-  /** Who the entry is for: this repository (default), the team, or the whole organisation. */
-  scope: TeamMemoryScopeSchema.default("repo"),
+  /** Who the entry is for: this repository (default), the product of this work, the team, or the whole organisation. */
+  scope: z.enum(["repo", "product", "team", "org"]).default("repo"),
   /** What sort of note: convention, gotcha (a pitfall), decision, or summary. */
   kind: z.enum(KNOWLEDGE_KINDS).optional(),
   /** workspace (default): every member of the org. team: a private note for your team only. */

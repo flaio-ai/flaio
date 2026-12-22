@@ -4,7 +4,7 @@
 // Pure; ./team-memory.ts does the I/O and re-exports these names.
 // ---------------------------------------------------------------------------
 
-import type { KnowledgeKind, KnowledgeVisibility, TeamMemoryScope } from "../contracts/supervisor.js";
+import type { KnowledgeKind, KnowledgeVisibility, ProposalScope } from "../contracts/supervisor.js";
 import type { RelayMemoryProposeResultMsg } from "../relay/relay-protocol.js";
 
 export const MEMORY_DISABLED_MESSAGE =
@@ -21,6 +21,16 @@ export const PROPOSE_PENDING_MESSAGE =
   "Added as pending: this organisation requires approval, so agents get the note once a teammate approves it on the Flaio platform.";
 export const PROPOSE_UNKNOWN_MESSAGE =
   "Added. The note is live at once, unless this organisation requires approval: then a teammate approves it first.";
+
+const SCOPE_ERROR_WITHOUT_PRODUCT = 'scope must be "repo", "team" or "org".';
+
+export const PRODUCT_SCOPE_UNSUPPORTED_MESSAGE =
+  'this Flaio platform does not take product notes yet. Use scope "repo" instead; do not retry scope "product".';
+
+export function proposeFailureReason(scope: ProposalScope, error: string | null): string {
+  if (scope === "product" && error === SCOPE_ERROR_WITHOUT_PRODUCT) return PRODUCT_SCOPE_UNSUPPORTED_MESSAGE;
+  return error ?? "no id returned";
+}
 
 /** What propose_memory added. */
 export interface ProposeOutcome {
@@ -40,7 +50,7 @@ export interface MemoryCaller {
 export interface ProposeInput {
   title: string;
   body: string;
-  scope: TeamMemoryScope;
+  scope: ProposalScope;
   kind?: KnowledgeKind;
   visibility?: KnowledgeVisibility;
 }
