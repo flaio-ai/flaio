@@ -11,6 +11,7 @@ export async function runProductAgentCommand(options: ProductAgentOptions): Prom
   const interrupt = new AbortController();
   const onSignal = (): void => interrupt.abort();
   INTERRUPTS.forEach((signal) => process.on(signal, onSignal));
+  process.stdout.on("error", onSignal);
   return runProductAgent(options, { signal: interrupt.signal, interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) })
     .catch((error: unknown) => {
       process.stderr.write(`${printable(error instanceof Error ? error.message : String(error))}\n`);

@@ -6,6 +6,7 @@ export interface FakeRun {
   output?: unknown;
   tool?: string;
   hang?: boolean;
+  stubborn?: boolean;
   fail?: boolean;
   init?: Record<string, unknown>;
 }
@@ -19,9 +20,10 @@ const fs = require("node:fs");
 const argv = process.argv.slice(2);
 if (argv[0] === "--version") { console.log(VERSION + " (Claude Code)"); process.exit(0); }
 const prompt = fs.readFileSync(0, "utf8");
-fs.appendFileSync(RECORD, JSON.stringify({ argv, prompt }) + "\\n");
 const line = prompt.split("\\n").find((l) => l.startsWith("SCENARIO:"));
 const run = line ? JSON.parse(line.slice("SCENARIO:".length)) : PROBE;
+if (run.stubborn) process.on("SIGTERM", () => {});
+fs.appendFileSync(RECORD, JSON.stringify({ argv, prompt, pid: process.pid, cwd: process.cwd() }) + "\\n");
 const emit = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
 emit({ type: "system", subtype: "init", tools: ["StructuredOutput"], mcp_servers: [], permissionMode: "dontAsk",
   slash_commands: [], skills: [], plugins: [], claude_code_version: VERSION, model: "fake", ...run.init });
@@ -43,7 +45,7 @@ export function fakeAnswerer(probe: FakeRun = {}, version = "2.1.355") {
     `const NOT_KNOWN = ${JSON.stringify(NOT_KNOWN)};`,
   ].join("\n");
   fs.writeFileSync(command, `#!${process.execPath}\n${constants}\n${PROGRAM}`, { mode: 0o755 });
-  const runs = (): { argv: string[]; prompt: string }[] =>
+  const runs = (): { argv: string[]; prompt: string; pid: number; cwd: string }[] =>
     fs.existsSync(record)
       ? fs.readFileSync(record, "utf8").trim().split("\n").map((entry) => JSON.parse(entry))
       : [];

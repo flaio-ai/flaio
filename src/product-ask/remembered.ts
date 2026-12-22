@@ -51,7 +51,7 @@ export function rememberedAnswer(deps: RememberedDeps = {}): RememberedAnswer {
   const file = deps.file ?? (() => path.join(getConfigDir(), FILE_NAME));
   const scope = deps.scope ?? currentScope;
   const now = deps.now ?? Date.now;
-  const fresh = (at: number): boolean => now() - at <= REMEMBERED_FOR_MS;
+  const fresh = (at: number): boolean => at <= now() && now() - at <= REMEMBERED_FOR_MS;
   const keyNow = (): string | null => {
     const current = scope();
     return current ? createHash("sha256").update(`${current.relayUrl}\n${current.uid}`).digest("hex") : null;

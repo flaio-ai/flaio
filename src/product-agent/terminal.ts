@@ -16,13 +16,19 @@ export interface TerminalOutput {
 
 const clock = (at: Date): string => at.toTimeString().slice(0, 5);
 
+const quotedLines = (text: string): string =>
+  text
+    .split(/\r\n|[\r\n\u000b\u000c\u0085\u2028\u2029]/)
+    .map((line) => `  | ${line}`)
+    .join("\n");
+
 export function createTerminal(out: TerminalOutput = process.stdout, now: () => Date = () => new Date()): Terminal {
   const say = (line: string): void => void out.write(`${printable(line)}\n`);
   return {
     say,
     question: ({ origin, question, round }) => {
       const who = origin === "person" ? "your question" : "a question from a teammate's agent";
-      const shown = out.isTTY && origin === "agent" ? `:\n  ${question}` : "";
+      const shown = out.isTTY && origin === "agent" ? `:\n${quotedLines(question)}` : "";
       say(`${clock(now())} ${round > 1 ? "more material for" : "answering"} ${who}${shown}`);
     },
   };

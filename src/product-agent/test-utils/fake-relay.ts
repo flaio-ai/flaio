@@ -6,9 +6,10 @@ export interface FakeRelayOptions {
   orgIds?: string[] | null;
   productName?: string;
   accept?: (orgId: string) => boolean;
+  refuseAuth?: boolean;
 }
 
-export async function fakeRelay({ orgIds = ["org1"], productName = "Widgets", accept = () => true }: FakeRelayOptions = {}) {
+export async function fakeRelay({ orgIds = ["org1"], productName = "Widgets", accept = () => true, refuseAuth = false }: FakeRelayOptions = {}) {
   const received: Received[] = [];
   const sockets: WebSocket[] = [];
   const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
@@ -19,7 +20,7 @@ export async function fakeRelay({ orgIds = ["org1"], productName = "Widgets", ac
     socket.on("message", (raw) => {
       const msg = JSON.parse(raw.toString()) as Received;
       received.push(msg);
-      if (msg.type === "cli_auth") send({ type: "relay_auth_ok" });
+      if (msg.type === "cli_auth") send(refuseAuth ? { type: "relay_auth_fail", reason: "no" } : { type: "relay_auth_ok" });
       if (msg.type === "cli_product_agent_hello" && orgIds) {
         send({ type: "relay_product_agent_hello", requestId: msg["requestId"], orgIds });
       }

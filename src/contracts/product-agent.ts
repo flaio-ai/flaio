@@ -73,7 +73,7 @@ export const ProductAgentInboundSchema = z.discriminatedUnion("type", [
 export type ProductAgentInbound = z.infer<typeof ProductAgentInboundSchema>;
 
 export type CliProductAgentMsg =
-  | { type: "cli_auth"; token: string }
+  | { type: "cli_auth"; token: string; role: "product_answerer" }
   | { type: "cli_pong" }
   | { type: "cli_product_agent_hello"; requestId: string }
   | { type: "cli_product_agent_register"; requestId: string; orgId: string; productId: string }

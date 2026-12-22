@@ -17,6 +17,7 @@ export class QuestionQueue {
   private waiting: readonly RelayProductQuestionMsg[] = [];
   private deadlines: ReadonlyMap<string, number> = new Map();
   private current: AbortController | null = null;
+  private running: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: QuestionQueueDeps) {}
 
@@ -28,10 +29,11 @@ export class QuestionQueue {
     this.next();
   }
 
-  clear(): void {
+  clear(): Promise<void> {
     this.waiting = [];
     this.deadlines = new Map();
     this.current?.abort();
+    return this.running;
   }
 
   private now(): number {
@@ -54,6 +56,6 @@ export class QuestionQueue {
       this.current = null;
       this.next();
     };
-    void this.deps.run(question, remaining, controller.signal).then(done, done);
+    this.running = this.deps.run(question, remaining, controller.signal).then(done, done);
   }
 }

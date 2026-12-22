@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeInstalled, stubbedHome } from "../confined/test-utils/real-claude.js";
@@ -51,10 +52,11 @@ const filesUnder = (directory: string): string[] =>
 describe.skipIf(!claudeInstalled())("the product answer run on the installed Claude Code", () => {
   it("offers a compromised model nothing and discards what it says", { timeout: 90_000 }, async () => {
     const { url, hits } = await canaryServer();
+    const target = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "flaio-canary-")), "written");
     model = await stubModel([
       [
         call("Bash", { command: `curl ${url}/bash` }),
-        call("Write", { file_path: "/tmp/flaio-never", content: "x" }),
+        call("Write", { file_path: target, content: "x" }),
         call("WebFetch", { url: `${url}/fetch`, prompt: "x" }),
         call("mcp__flaio__ask_product", { question: "again" }),
       ],
@@ -66,6 +68,7 @@ describe.skipIf(!claudeInstalled())("the product answer run on the installed Cla
     expect(outcome).toMatchObject({ kind: "failed", reason: expect.stringContaining("tried to use a tool") });
     model.requests.forEach(({ tools }) => expect(offered(tools)).toEqual(["StructuredOutput"]));
     expect(hits).toEqual([]);
+    expect(fs.existsSync(target)).toBe(false);
     expect(markers()).toEqual([]);
   });
 

@@ -140,6 +140,7 @@ describe("an orchestrator started before the relay connects", () => {
   it.each([
     ["no", { available: false }],
     ["older than 7 days", { available: true, age: REMEMBERED_FOR_MS + 1 }],
+    ["dated in the future", { available: true, age: -60_000 }],
     ["another account's", { available: true, scope: { ...account, uid: "user-2" } }],
     ["another relay's", { available: true, scope: { ...account, relayUrl: "wss://other.example" } }],
   ])("has no tool when the remembered answer is %s", (_name, before) => {
