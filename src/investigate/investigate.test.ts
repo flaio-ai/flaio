@@ -81,11 +81,13 @@ describe("a run that yields no finding", () => {
     expect(lines.join("\n")).not.toMatch(/\u001b|\u0007|\u202e/);
   });
 
-  it("starts nothing when the server refuses", async () => {
-    const api = (async () => {
+  it("surfaces the server's refusal once the machine passes the check", async () => {
+    const api = vi.fn(async () => {
       throw new InvestigationApiError("not_available", "Not switched on");
-    }) as never;
-    await expect(investigate(options, { api, say: () => undefined })).rejects.toThrow("Not switched on");
+    });
+    const confined = { command: fakeClaude().command };
+    await expect(investigate(options, { api: api as never, confined, say: () => undefined })).rejects.toThrow("Not switched on");
+    expect(api).toHaveBeenCalledExactlyOnceWith({ op: "targets" });
   });
 });
 
