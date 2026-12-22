@@ -134,6 +134,14 @@ The agent has no built-in tools: no shell, no file access, no git and no web. It
 
 Limits of that: the Claude Code process itself talks to your model provider, and no operating-system firewall is used. The error text (with secrets, email addresses and IP addresses removed where Flaio recognises them) and the code the agent reads go to that provider. Error text can be written by an attacker, so treat a finding as a lead to verify.
 
+### Product agent (pilot)
+
+`flaio product-agent --product <id>` (`--org <id>`, `--model <model>`) answers questions about one product while it runs. Ticket agents and the orchestrator of your teammates ask with the `ask_product` tool; on a terminal you can also type your own questions, and only those can produce proposals (a brief edit or a draft item) that a person accepts on the web.
+
+It works only when your Flaio server has the pilot switched on for your organisation and you have contributor access to the product. It needs Claude Code 2.1.355 or later on macOS or Linux. It makes one short model call when it starts, to check that Claude Code is signed in and can be confined, and one run per question, on your subscription.
+
+Each run has no tools, no MCP server, none of your settings or memory files and an empty directory. It sees only the material the server built for that question. Nothing of the material or the answer is written to disk or logged by Flaio; a teammate's question is shown only on an interactive terminal. The material and the question go to your model provider.
+
 ### Headless runner
 
 `flaio runner --once` runs exactly one job without the terminal UI and exits. It is meant for a throwaway container started by the Flaio platform: it reads `FLAIO_RUNNER_TOKEN`, `FLAIO_RELAY_URL` and `FLAIO_JOB_ID` from the environment, uses OpenCode, and only accepts `pr_review` jobs.
@@ -190,6 +198,7 @@ npm start        # or: npm run dev
 | `flaio daemon`                     | Run the observed-sessions daemon in the foreground (the service runs this)  |
 | `flaio mcp`                        | Run the Flaio MCP server over stdio (started by agent CLIs)                 |
 | `flaio investigate <issue-id>`     | Pilot: read-only investigation of a Sentry issue; `--product`, `--incident`, `--no-code`, `--show <id>` |
+| `flaio product-agent --product <id>` | Pilot: answer questions about a product; `--org`, `--model`               |
 | `flaio runner --once`              | Run one job headless and exit                                               |
 
 The `tickets` and `workspace` commands need `flaio login`.
