@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { z } from "zod";
+import { CreateTicketInput, CreateTicketOutput } from "./create-ticket-tool.js";
 import { KNOWLEDGE_KINDS, KNOWLEDGE_VISIBILITIES, SESSION_CONTEXT_LIMITS, TEAM_MEMORY_LAYERS, TEAM_MEMORY_LIMITS } from "./supervisor.js";
 
 export const FLAIO_MCP_SERVER_NAME = "flaio";
@@ -296,6 +297,8 @@ export const FLAIO_MCP_TOOLS = {
   search_team_memory: { input: SearchTeamMemoryInput, output: SearchTeamMemoryOutput },
   propose_memory: { input: ProposeMemoryInput, output: ProposeMemoryOutput },
   cite_team_memory: { input: CiteTeamMemoryInput, output: CiteTeamMemoryOutput },
+  // Tickets
+  create_ticket: { input: CreateTicketInput, output: CreateTicketOutput },
 } as const;
 
 export type FlaioMcpToolName = keyof typeof FLAIO_MCP_TOOLS;
@@ -340,6 +343,9 @@ export const FLAIO_MCP_MEMORY_TOOLS = [
   "cite_team_memory",
 ] as const satisfies readonly FlaioMcpExtensionToolName[];
 
+/** Tools that write to the Flaio board, for sessions with or without a ticket (src/work-items). */
+export const FLAIO_MCP_BOARD_TOOLS = ["create_ticket"] as const satisfies readonly FlaioMcpExtensionToolName[];
+
 /** @deprecated submit_review is registered in FLAIO_MCP_TOOLS; kept for imports of the Wave 0 name. */
 export const FLAIO_MCP_PR_TOOLS = {
   submit_review: FLAIO_MCP_TOOLS.submit_review,
@@ -351,16 +357,16 @@ export type FlaioMcpPrToolName = keyof typeof FLAIO_MCP_PR_TOOLS;
  * Which tools an agent session may see and call. Ticket jobs keep the ticket
  * tools; a pr_review agent can only read its brief, report progress and submit
  * one review; a pr_fix agent reports progress and completes the phase (the CLI
- * commits and pushes afterwards). The team memory tools are part of the
- * ticket, orchestrator and session toolsets; pull request agents read
- * untrusted content and get no memory tools.
+ * commits and pushes afterwards). The team memory tools and create_ticket are
+ * part of the ticket, orchestrator and session toolsets; pull request agents
+ * read untrusted content and get neither.
  */
 export type TicketBoundToolset = "ticket" | "pr_review" | "pr_fix";
 
 /**
  * Toolsets of sessions that have no ticket: the `orchestrator` (supervisor)
  * session, which watches and controls the user's other sessions, and a plain
- * interactive `session`, which only gets the team memory tools.
+ * interactive `session`, which gets the team memory tools and create_ticket.
  */
 export type SessionBoundToolset = "orchestrator" | "session";
 
@@ -375,11 +381,12 @@ export const FLAIO_MCP_TOOLSETS: Record<FlaioMcpToolset, readonly FlaioMcpToolNa
     "report_progress",
     "complete_phase",
     ...FLAIO_MCP_MEMORY_TOOLS,
+    ...FLAIO_MCP_BOARD_TOOLS,
   ],
   pr_review: ["get_ticket_context", "report_progress", "submit_review"],
   pr_fix: ["get_ticket_context", "report_progress", "complete_phase"],
-  orchestrator: [...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS],
-  session: [...FLAIO_MCP_MEMORY_TOOLS],
+  orchestrator: [...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, ...FLAIO_MCP_BOARD_TOOLS],
+  session: [...FLAIO_MCP_MEMORY_TOOLS, ...FLAIO_MCP_BOARD_TOOLS],
 };
 
 export function isFlaioMcpToolset(value: unknown): value is FlaioMcpToolset {

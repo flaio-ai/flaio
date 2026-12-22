@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkItemApiError, type NewWorkItem } from "../api/work-item-client.js";
+import { CreateTicketInput, CreateTicketOutput } from "../contracts/create-ticket-tool.js";
+import { handleToolCall, ToolInputError, ToolNotAllowedError } from "../mcp/tool-handlers.js";
+import { _clearToolHandlers, servableTools } from "../mcp/tool-registry.js";
+import type { CreateTicketDeps } from "./create-ticket-tool.js";
+import { registerCreateTicketTool } from "./index.js";
+import { billing, created, docs, PAY, PLAT } from "./work-items.fixtures.js";
+
+const payRef = { attachmentId: "a1", resourceId: "10001" };
+const sessionCtx = { ticketId: null, jobId: null, sessionId: "s1", worktreePath: "/repo", toolset: "session" as const };
+const ticketCtx = { ...sessionCtx, ticketId: "t1", toolset: "ticket" as const };
+
+let sent: NewWorkItem[];
+
+function setup(overrides: Partial<CreateTicketDeps> = {}) {
+  const deps: CreateTicketDeps = {
+    uid: () => "me",
+    currentWorkspaceId: () => "acme",
+    loadTicket: async () => ({ orgId: "other-org", productId: "p2" }),
+    listProducts: vi.fn(async () => [billing, docs]),
+    repositoryRemote: vi.fn(async () => "https://github.com/acme/app"),
+    createWorkItem: async (item) => {
+      sent.push(item);
+      return created({ state: "pending", target: PAY, targets: [PAY, PLAT] });
+    },
+    ...overrides,
+  };
+  registerCreateTicketTool(deps);
+  return deps;
+}
+
+beforeEach(() => {
+  sent = [];
+  _clearToolHandlers();
+});
+afterEach(_clearToolHandlers);
+
+describe("create_ticket", () => {
+  it("files in the current workspace by repository, marked as made over MCP", async () => {
+    const deps = setup();
+    const out = await handleToolCall(sessionCtx, "create_ticket", { title: " Retry ", description: "Why", acceptanceCriteria: ["Retries 3 times"] });
+    expect(out).toMatchObject({ id: "local_1", url: "https://flaio.ai/w/acme/board", product: "Billing", sync: "pending", board: "Jira · PAY Payments", boards: [] });
+    expect(sent).toEqual([
+      {
+        workspaceId: "acme",
+        title: "Retry",
+        description: "Why",
+        acceptanceCriteria: ["Retries 3 times"],
+        remoteUrl: "https://github.com/acme/app",
+        createdVia: "mcp",
+      },
+    ]);
+    expect(deps.repositoryRemote).toHaveBeenCalledWith("/repo");
+  });
+
+  it("returns needs_board with the boards when no board resolves", async () => {
+    setup({ createWorkItem: async () => created({ state: "needs_target", targets: [PAY, PLAT] }) });
+    const out = await handleToolCall(sessionCtx, "create_ticket", { title: "T" });
+    expect(out).toMatchObject({ sync: "needs_board", board: null, boards: ["Jira · PAY Payments", "Jira · PLAT Platform"] });
+    expect(out.message).toMatch(/Do not create it again/);
+  });
+
+  it("in a ticket session uses the ticket's workspace and product, unless another product is named", async () => {
+    setup();
+    await handleToolCall(ticketCtx, "create_ticket", { title: "T" });
+    await handleToolCall(ticketCtx, "create_ticket", { title: "T", productId: "p1" });
+    expect(sent).toEqual([
+      { workspaceId: "other-org", title: "T", productId: "p2", createdVia: "mcp" },
+      { workspaceId: "other-org", title: "T", productId: "p1", createdVia: "mcp" },
+    ]);
+  });
+
+  it("falls back to the repository when the ticket names no product; a ticket without an org is personal", async () => {
+    setup({ loadTicket: async () => ({ orgId: null }) });
+    await handleToolCall(ticketCtx, "create_ticket", { title: "T" });
+    expect(sent).toEqual([{ workspaceId: "u_me", title: "T", remoteUrl: "https://github.com/acme/app", createdVia: "mcp" }]);
+  });
+
+  it("creates nothing when the session's ticket cannot be read", async () => {
+    setup({
+      loadTicket: async () => {
+        throw new Error("Not Found");
+      },
+    });
+    await expect(handleToolCall(ticketCtx, "create_ticket", { title: "T" })).rejects.toThrow(/not created.*Not Found/);
+    expect(sent).toEqual([]);
+  });
+
+  it("sends a named board, and null for none", async () => {
+    setup();
+    await handleToolCall(sessionCtx, "create_ticket", { title: "T", board: "PAY" });
+    await handleToolCall(sessionCtx, "create_ticket", { title: "T", board: "None", productId: "p1" });
+    expect(sent.map(({ productId, syncTarget }) => ({ productId, syncTarget }))).toEqual([
+      { productId: "p1", syncTarget: payRef },
+      { productId: "p1", syncTarget: null },
+    ]);
+    await expect(handleToolCall(sessionCtx, "create_ticket", { title: "T", board: "nope" })).rejects.toThrow(/Boards to choose from/);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("lists the products when one has to be named", async () => {
+    setup({
+      createWorkItem: async () => {
+        throw new WorkItemApiError("Choose", { code: "product_required", products: [billing, docs] });
+      },
+    });
+    await expect(handleToolCall(sessionCtx, "create_ticket", { title: "T" })).rejects.toThrow(/productId[^]*Billing \(p1\)[^]*Docs \(p2\)/);
+  });
+
+  it("is offered only while signed in, and never to pull request agents", async () => {
+    setup({ uid: () => null });
+    expect(servableTools("session")).toEqual([]);
+    await expect(handleToolCall(sessionCtx, "create_ticket", { title: "T" })).rejects.toThrow(/flaio login/);
+    await expect(handleToolCall({ ...ticketCtx, toolset: "pr_review" }, "create_ticket", { title: "T" })).rejects.toBeInstanceOf(ToolNotAllowedError);
+    _clearToolHandlers();
+    setup();
+    (["ticket", "orchestrator", "session"] as const).forEach((toolset) => expect(servableTools(toolset)).toContain("create_ticket"));
+  });
+
+  it("validates its input", async () => {
+    setup();
+    await expect(handleToolCall(sessionCtx, "create_ticket", { title: "  " })).rejects.toBeInstanceOf(ToolInputError);
+    expect(CreateTicketInput.safeParse({ title: "x".repeat(501) }).success).toBe(false);
+    expect(CreateTicketInput.safeParse({ title: "x", acceptanceCriteria: Array(31).fill("a") }).success).toBe(false);
+    expect(CreateTicketOutput.safeParse({ id: "x", sync: "needs_target" }).success).toBe(false);
+  });
+});

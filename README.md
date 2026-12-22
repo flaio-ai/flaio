@@ -117,8 +117,9 @@ Status: ticket and pull request jobs are covered by automated tests. Pull reques
 | `submit_review`      | Deliver a pull request review (review jobs only)               |
 | `search_team_memory` | Search the team's approved notes (ticket jobs and sessions)    |
 | `propose_memory`     | Suggest a note for a human to approve                          |
+| `create_ticket`      | Create a new ticket on the Flaio board                         |
 
-Each session sees only the tools of its job type, and only the ones the Flaio that started it can serve: the team memory tools need the Flaio app with `memory.enabled` on, so the headless runner and a `flaio mcp` started by hand offer the ticket tools only. Calls are authenticated with a per-session token.
+Each session sees only the tools of its job type, and only the ones the Flaio that started it can serve: the team memory tools need the Flaio app with `memory.enabled` on and `create_ticket` needs it signed in, so the headless runner and a `flaio mcp` started by hand offer the ticket tools only. Calls are authenticated with a per-session token.
 
 ### Claude Code plugin
 
@@ -174,6 +175,7 @@ npm start        # or: npm run dev
 | `flaio portal [sessionId]`         | Attach to a session of the running app; `--list` prints a table             |
 | `flaio tickets list`               | List tickets; `--column`, `--search`, `--limit`, `--json`                   |
 | `flaio tickets get <id>`           | Show one ticket; `--json`                                                   |
+| `flaio tickets create --title <t>` | Create a ticket on the Flaio board; `--description`, `--description-file`, `--product`, `--board`, `--workspace`, `--json`. Asks for a product or board when there is a choice and a terminal |
 | `flaio tickets update <id>`        | Update title, description, column, plan, working directory, agent, model    |
 | `flaio setup-hooks`                | Install status hooks for Claude Code and Gemini CLI; `--check` reports only |
 | `flaio setup --global`             | Show Claude Code sessions Flaio did not start (hooks, MCP, daemon service); `--uninstall` undoes it, `--dry-run` only shows the plan, `--yes` skips the question |

@@ -23,8 +23,11 @@ import { DaemonSocketServer } from "./socket-server.js";
 
 const note = (id: string, title: string): TeamMemoryItem => ({ id, title, body: "deploy with the workflow", scope: "repo", updatedAt: 1 });
 
-function setupBridge(opts: { enabled?: boolean; connected?: boolean } = {}) {
+const ticketResult = { id: "local_1", url: "https://flaio.ai/w/o/board", product: "Billing", sync: "none" as const, board: null, boards: [], message: "Ticket created." };
+
+function setupBridge(opts: { enabled?: boolean; connected?: boolean; signedIn?: boolean } = {}) {
   const sent: Array<CliMemorySearchMsg | CliMemoryProposeMsg | CliMemoryUsageMsg> = [];
+  const ticketCalls: unknown[] = [];
   const sessions = new Map([["obs-1", { pid: 4242, cwd: "/work/app" }]]);
   let n = 0;
   const memory = new TeamMemory({
@@ -38,12 +41,18 @@ function setupBridge(opts: { enabled?: boolean; connected?: boolean } = {}) {
   const bridge = new DaemonMcpBridge({
     memory,
     isEnabled: () => opts.enabled ?? true,
+    canCreateTickets: () => opts.signedIn ?? false,
+    createTicket: async (caller, input) => {
+      ticketCalls.push({ caller, input });
+      if (input.title === "fail") throw new Error("Could not create the ticket: no access.");
+      return ticketResult;
+    },
     findSession: (pid, cwd) => {
       for (const [id, s] of sessions) if (s.pid === pid && (!cwd || s.cwd === cwd)) return id;
       return null;
     },
   });
-  return { memory, bridge, sent };
+  return { memory, bridge, sent, ticketCalls };
 }
 
 describe("daemon protocol: MCP requests", () => {
@@ -83,6 +92,25 @@ describe("DaemonMcpBridge", () => {
       tools: ["search_team_memory", "propose_memory", "cite_team_memory"],
     });
     expect(await setupBridge({ enabled: false }).bridge.handle({ type: "mcp_hello" })).toMatchObject({ tools: [] });
+  });
+
+  it("serves create_ticket while signed in, also with memory off", async () => {
+    expect(await setupBridge({ enabled: false, signedIn: true }).bridge.handle({ type: "mcp_hello" })).toMatchObject({ tools: ["create_ticket"] });
+  });
+
+  it("creates a ticket for the caller's directory and bound ticket, and answers failures as results", async () => {
+    const { bridge, ticketCalls } = setupBridge({ signedIn: true });
+    const call = (input: unknown, ticketId?: string) =>
+      bridge.handle({ type: "mcp_tool_call", claudePid: 1, cwd: "/work/app", ...(ticketId ? { ticketId } : {}), tool: "create_ticket", input });
+    expect(await call({ title: " Retry " }, "t1")).toEqual({ v: 1, type: "mcp_tool_result", ok: true, result: ticketResult });
+    expect(await call({ title: "Other" })).toMatchObject({ ok: true });
+    expect(ticketCalls).toEqual([
+      { caller: { ticketId: "t1", cwd: "/work/app" }, input: { title: "Retry" } },
+      { caller: { ticketId: null, cwd: "/work/app" }, input: { title: "Other" } },
+    ]);
+    expect(await call({ title: "fail" })).toMatchObject({ ok: false, error: "Could not create the ticket: no access." });
+    expect(await call({ title: "  " })).toMatchObject({ ok: false, error: expect.stringContaining("Invalid input for create_ticket") });
+    expect(ticketCalls).toHaveLength(3);
   });
 
   it("searches for the observed session of the calling claude, and cites what it found", async () => {
@@ -148,8 +176,8 @@ describe("flaio mcp -> daemon over the socket", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  async function startDaemonSocket() {
-    const ctx = setupBridge();
+  async function startDaemonSocket(opts: Parameters<typeof setupBridge>[0] = {}) {
+    const ctx = setupBridge(opts);
     ctx.memory.handleTeamMemory({ type: "relay_team_memory", sessionId: "obs-1", orgId: "o", repoFullName: "acme/app", entries: [note("n1", "Deploys")] });
     server = new DaemonSocketServer({ socketPath: sock, onRequest: () => {}, onMcpRequest: (msg) => ctx.bridge.handle(msg) });
     await server.start();
@@ -169,6 +197,15 @@ describe("flaio mcp -> daemon over the socket", () => {
     const call = createProcessToolCaller({ ...cfg, toolset }, tools);
     await expect(call("search_team_memory", { query: "deploy", limit: 5 })).resolves.toEqual({ entries: [note("n1", "Deploys")] });
     await expect(call("cite_team_memory", { ids: ["zzz"], why: "x" })).resolves.toEqual({ recorded: [], unknown: ["zzz"] });
+  });
+
+  it("routes create_ticket with the bound ticket over the socket", async () => {
+    const { ticketCalls } = await startDaemonSocket({ signedIn: true });
+    const cfg = resolveMcpRuntimeConfig({ ticket: "t1" }, { FLAIO_DAEMON_SOCKET: sock, CLAUDE_PID: "4242" }, "/work/app", 1);
+    const tools = await askDaemonTools(cfg);
+    expect(resolveOfferedTools(cfg, tools)).toContain("create_ticket");
+    await expect(createProcessToolCaller(cfg, tools)("create_ticket", { title: "T" })).resolves.toEqual(ticketResult);
+    expect(ticketCalls).toEqual([{ caller: { ticketId: "t1", cwd: "/work/app" }, input: { title: "T" } }]);
   });
 
   it("uses the parent pid when CLAUDE_PID is not set", () => {

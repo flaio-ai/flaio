@@ -53,8 +53,8 @@ export async function listTickets(opts: ListTicketsOptions = {}) {
   return (await res.json()) as { tickets: Record<string, unknown>[] };
 }
 
-export async function getTicket(ticketId: string) {
-  const res = await apiRequest(`/api/tickets/${encodeURIComponent(ticketId)}`);
+export async function getTicket(ticketId: string, options: Pick<RequestInit, "signal"> = {}) {
+  const res = await apiRequest(`/api/tickets/${encodeURIComponent(ticketId)}`, options);
   if (!res.ok) throw new Error(`Failed to get ticket: ${res.statusText}`);
   return (await res.json()) as { ticket: Record<string, unknown> };
 }

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createDaemonToolCaller, DAEMON_UNREACHABLE_MESSAGE, resolveDaemonToolset } from "./daemon-tools.js";
 
 const missingSocket = path.join(os.tmpdir(), `flaio-no-daemon-${process.pid}.sock`);
-const cfg = { daemonSocket: missingSocket, claudePid: 42, worktreePath: path.join(os.tmpdir(), "flaio-no-workspace") };
+const cfg = { ticketId: null, daemonSocket: missingSocket, claudePid: 42, worktreePath: path.join(os.tmpdir(), "flaio-no-workspace") };
 
 describe("createDaemonToolCaller", () => {
   it("sends tools the daemon does not serve to the standalone caller", async () => {
@@ -20,6 +20,13 @@ describe("createDaemonToolCaller", () => {
   it("fails a daemon tool with the unreachable message when no daemon listens", async () => {
     const caller = createDaemonToolCaller(cfg, ["search_team_memory"], async () => "standalone");
     await expect(caller("search_team_memory", { query: "x" })).rejects.toThrow(DAEMON_UNREACHABLE_MESSAGE);
+  });
+});
+
+describe("create_ticket without an answer", () => {
+  it("warns that the ticket may exist", async () => {
+    const caller = createDaemonToolCaller(cfg, ["create_ticket"], async () => "standalone");
+    await expect(caller("create_ticket", { title: "T" })).rejects.toThrow(/may have been created/);
   });
 });
 

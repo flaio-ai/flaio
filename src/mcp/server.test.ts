@@ -50,6 +50,7 @@ describe("Flaio MCP server", () => {
         "ask_question",
         "cite_team_memory",
         "complete_phase",
+        "create_ticket",
         "get_ticket_context",
         "propose_memory",
         "record_decision",
@@ -81,14 +82,14 @@ describe("Flaio MCP server", () => {
   });
 
   it("registers only the tools it is given, and its instructions name no other", async () => {
-    const core = offeredTools("ticket").filter((t) => !t.includes("memory"));
+    const core = offeredTools("ticket").filter((t) => !t.includes("memory") && t !== "create_ticket");
     const { client } = await connect(async () => ({ ok: true }), "ticket", core);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
       ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan"],
     );
     expect(client.getInstructions()).toContain("complete_phase");
-    expect(client.getInstructions()).not.toMatch(/memory/i);
+    expect(client.getInstructions()).not.toMatch(/memory|create_ticket/i);
 
     // A tool outside the toolset is ignored even when it is named.
     const review = await connect(async () => ({ ok: true }), "pr_review", ["submit_review", "search_team_memory", "submit_plan"]);
@@ -181,6 +182,13 @@ describe("Flaio MCP server", () => {
     } finally {
       await hookServer.stop();
     }
+  });
+});
+
+describe("create_ticket when the Flaio CLI does not answer", () => {
+  it("says the ticket may exist instead of running standalone", async () => {
+    const cfg = resolveMcpRuntimeConfig({ ticket: "t1" }, { FLAIO_MCP_TOKEN: "t".repeat(64), FLAIO_HOOK_SOCKET: path.join(wt, "gone.sock") }, wt);
+    await expect(createProcessToolCaller(cfg)("create_ticket", { title: "T" })).rejects.toThrow(/may have been created/);
   });
 });
 
@@ -277,6 +285,13 @@ describe("server instructions", () => {
   it("ask an agent to cite notes that changed its work only when it has cite_team_memory", () => {
     expect(buildServerInstructions("session", ["search_team_memory", "cite_team_memory"])).toMatch(/cite it with cite_team_memory/);
     expect(buildServerInstructions("session", ["search_team_memory"])).not.toMatch(/cite_team_memory/);
+  });
+
+  it("tell every toolset that has create_ticket when to use it", () => {
+    for (const toolset of ["ticket", "orchestrator", "session"] as const) {
+      expect(buildServerInstructions(toolset, ["create_ticket"])).toMatch(/create_ticket adds a new ticket to the Flaio board/);
+      expect(buildServerInstructions(toolset, ["search_team_memory"])).not.toMatch(/create_ticket/);
+    }
   });
 
   it("ask a session agent to add what it learned, at most twice, when it has propose_memory", () => {
