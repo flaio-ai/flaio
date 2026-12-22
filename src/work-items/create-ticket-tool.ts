@@ -30,6 +30,8 @@ const NOT_SIGNED_IN = "Not logged in. Run `flaio login` first.";
 interface TicketScope {
   workspaceId: string;
   productId?: string;
+  /** The session's ticket belongs to a board item whose product the relay did not name. */
+  isProductUnknown?: boolean;
 }
 
 const textOrNull = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -39,6 +41,7 @@ function scopeOfTicket(ticket: Readonly<Record<string, unknown>>, uid: string): 
   return {
     workspaceId: resolveWorkspaceId({ workspaceId: ticket.workspaceId, orgId: textOrNull(ticket.orgId), uid }),
     ...(productId ? { productId } : {}),
+    isProductUnknown: ticket.productId === undefined && textOrNull(ticket.workItemId) !== null,
   };
 }
 
@@ -57,12 +60,21 @@ async function scopeOf(deps: CreateTicketDeps, { ticketId }: CreateTicketCaller)
   return ticketId === null ? { workspaceId } : scopeOfTicket(await loadSessionTicket(deps, ticketId), uid);
 }
 
+const chooseProductError = (products: readonly ProductEntry[], reason = ""): Error =>
+  new Error(`The ticket was not created: ${reason}call create_ticket again with the productId it belongs to.\n${bulletList(products.map(productLabel))}`);
+
+/** The only product of the workspace. With several, the caller has to name one: the repository may belong to another product than the ticket. */
+async function productOfUnknownTicket(deps: CreateTicketDeps, workspaceId: string): Promise<string | undefined> {
+  const products = await deps.listProducts(workspaceId);
+  if (products.length > 1) throw chooseProductError(products, "Flaio could not tell the product of this session's ticket, so ");
+  return products[0]?.id;
+}
+
 async function destinationOf(deps: CreateTicketDeps, scope: TicketScope, input: CreateTicketToolInput): Promise<TicketDestination> {
-  const productId = input.productId ?? scope.productId;
-  const inProduct: TicketDestination = productId === undefined ? {} : { productId };
-  if (input.board === undefined) return inProduct;
-  if (isNoBoard(input.board)) return { ...inProduct, syncTarget: null };
-  return destinationForBoard(await deps.listProducts(scope.workspaceId), input.board, productId);
+  const named = input.productId ?? scope.productId;
+  if (input.board !== undefined && !isNoBoard(input.board)) return destinationForBoard(await deps.listProducts(scope.workspaceId), input.board, named);
+  const productId = named === undefined && scope.isProductUnknown ? await productOfUnknownTicket(deps, scope.workspaceId) : named;
+  return { ...(productId === undefined ? {} : { productId }), ...(input.board === undefined ? {} : { syncTarget: null }) };
 }
 
 const SYNC_OUTPUT = { none: "none", pending: "pending", needs_target: "needs_board" } as const;
@@ -89,7 +101,7 @@ function toolOutput({ item, product, url, sync }: CreatedWorkItem): CreateTicket
 function withChoices(err: unknown): unknown {
   if (!(err instanceof WorkItemApiError) || err.code !== "product_required") return err;
   if (err.products.length === 0) return new Error("The ticket was not created: you have no products in this workspace.");
-  return new Error(`The ticket was not created: call create_ticket again with the productId it belongs to.\n${bulletList(err.products.map(productLabel))}`);
+  return chooseProductError(err.products);
 }
 
 export async function createTicketFromTool(

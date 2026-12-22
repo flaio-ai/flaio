@@ -13,6 +13,7 @@ import {
   refOf,
   type TicketDestination,
 } from "../work-items/destination.js";
+import { boardsOfRepository, productWithBoards } from "../work-items/repository-boards.js";
 import { createdText, failureText, productLine } from "./tickets-create-output.js";
 
 export interface TicketsCreateOptions {
@@ -49,7 +50,7 @@ interface Choice {
   destination: TicketDestination;
   /** The product line was printed above the board question. */
   isProductPrinted?: boolean;
-  /** Several products, none named: the server goes by the repository. */
+  /** Several products, none named: the repository settled it. */
   isProductFromRepository?: boolean;
 }
 
@@ -88,9 +89,9 @@ const askProduct = (deps: TicketsCreateDeps, products: readonly ProductEntry[]):
   choose(deps, "Product for this ticket", products.map((product) => ({ label: product.name, value: product })));
 
 /** The product's destination, asking for a board when it has several and no default. */
-async function choiceIn(deps: TicketsCreateDeps, product: ProductEntry): Promise<Choice> {
-  if (!deps.isInteractive || !needsBoardChoice(product)) return { destination: { productId: product.id } };
-  deps.out(`${productLine(product.name, false)}\n`);
+async function choiceIn(deps: TicketsCreateDeps, product: ProductEntry, isProductFromRepository = false): Promise<Choice> {
+  if (!deps.isInteractive || !needsBoardChoice(product)) return { destination: { productId: product.id }, isProductFromRepository };
+  deps.out(`${productLine(product.name, isProductFromRepository)}\n`);
   const syncTarget = await choose(deps, "Board for this ticket", [
     ...product.syncTargets.map((target) => ({ label: boardLabel(target), value: refOf(target) })),
     { label: FLAIO_ONLY_LABEL, value: null },
@@ -98,19 +99,34 @@ async function choiceIn(deps: TicketsCreateDeps, product: ProductEntry): Promise
   return { destination: { productId: product.id, syncTarget }, isProductPrinted: true };
 }
 
-/** No product or board flag: the server finds the product from the repository, unless a board has to be asked for first. */
-async function unnamedChoice(deps: TicketsCreateDeps, workspaceId: string): Promise<Choice> {
-  if (!deps.isInteractive) return { destination: {} };
-  const products = await deps.listProducts(workspaceId);
-  const [first, ...others] = products;
-  if (first && others.length === 0) return choiceIn(deps, first);
-  return products.some(needsBoardChoice) ? choiceIn(deps, await askProduct(deps, products)) : { destination: {}, isProductFromRepository: true };
+const BY_REPOSITORY: Choice = { destination: {}, isProductFromRepository: true };
+
+/** The repository's product, asking for its board when it needs one; asks for the product when the repository settles none. */
+async function choiceInRepository(deps: TicketsCreateDeps, ticket: NewWorkItem, products: readonly ProductEntry[]): Promise<Choice> {
+  const remoteUrl = await deps.repositoryRemote(deps.cwd);
+  if (remoteUrl === null) return choiceIn(deps, await askProduct(deps, products));
+  return boardsOfRepository(deps.createWorkItem, { ...ticket, remoteUrl }).then(
+    (boards) => {
+      const product = productWithBoards(products, boards);
+      return product ? choiceIn(deps, product, true) : BY_REPOSITORY;
+    },
+    (err: unknown) => choiceAfter(deps, err, BY_REPOSITORY),
+  );
 }
 
-async function choiceOf(deps: TicketsCreateDeps, workspaceId: string, { product, board }: TicketsCreateOptions): Promise<Choice> {
-  if (product === undefined && board === undefined) return unnamedChoice(deps, workspaceId);
+/** No product or board flag: the repository settles the product, and a board is asked for when that product needs one. */
+async function unnamedChoice(deps: TicketsCreateDeps, ticket: NewWorkItem): Promise<Choice> {
+  if (!deps.isInteractive) return { destination: {} };
+  const products = await deps.listProducts(ticket.workspaceId);
+  const [first, ...others] = products;
+  if (first && others.length === 0) return choiceIn(deps, first);
+  return products.some(needsBoardChoice) ? choiceInRepository(deps, ticket, products) : BY_REPOSITORY;
+}
+
+async function choiceOf(deps: TicketsCreateDeps, ticket: NewWorkItem, { product, board }: TicketsCreateOptions): Promise<Choice> {
+  if (product === undefined && board === undefined) return unnamedChoice(deps, ticket);
   if (product === undefined && board !== undefined && isNoBoard(board)) return { destination: { syncTarget: null } };
-  const products = await deps.listProducts(workspaceId);
+  const products = await deps.listProducts(ticket.workspaceId);
   const named = product === undefined ? undefined : findProduct(products, product);
   if (board !== undefined && !isNoBoard(board)) return { destination: destinationForBoard(products, board, named?.id) };
   if (!named) return { destination: {} };
@@ -135,9 +151,9 @@ async function createTicket(deps: TicketsCreateDeps, opts: TicketsCreateOptions)
   if (title === "") throw new Error("The title is empty. Pass one with --title.");
   const workspaceId = await workspaceIdOf(deps, opts.workspace);
   const description = await descriptionOf(deps, opts);
-  const choice = await choiceOf(deps, workspaceId, opts);
-  const remoteUrl = choice.destination.productId === undefined ? await deps.repositoryRemote(deps.cwd) : null;
   const ticket: NewWorkItem = { workspaceId, title, ...(description ? { description } : {}), createdVia: "cli" };
+  const choice = await choiceOf(deps, ticket, opts);
+  const remoteUrl = choice.destination.productId === undefined ? await deps.repositoryRemote(deps.cwd) : null;
   const createIn = (chosen: Choice, remote: string | null): Promise<Creation> =>
     deps.createWorkItem({ ...ticket, ...chosen.destination, ...(remote ? { remoteUrl: remote } : {}) }).then((created) => ({ created, choice: chosen }));
   return createIn(choice, remoteUrl).catch(async (err: unknown) => createIn(await choiceAfter(deps, err, choice), null));

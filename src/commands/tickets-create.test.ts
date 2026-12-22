@@ -1,13 +1,16 @@
 import { Command } from "commander";
 import { describe, expect, it, vi } from "vitest";
-import { WorkItemApiError, type CreatedWorkItem, type NewWorkItem } from "../api/work-item-client.js";
-import { billing, created, docs, PAY, PLAT } from "../work-items/work-items.fixtures.js";
+import { WorkItemApiError, type CreatedWorkItem, type NewWorkItem, type SyncTarget } from "../api/work-item-client.js";
+import { billing, created, docs, DOCS, PAY, PLAT } from "../work-items/work-items.fixtures.js";
+import { UNCHOSEN_BOARD } from "../work-items/repository-boards.js";
 import { runTicketsCreate, type TicketsCreateDeps, type TicketsCreateOptions } from "./tickets-create-flow.js";
 import { registerTicketsCreateCommand } from "./tickets-create.js";
 
 const payRef = { attachmentId: "a1", resourceId: "10001" };
 const REMOTE = "git@github.com:acme/app.git";
 const productRequired = new WorkItemApiError("Could not create the ticket: Choose the product.", { code: "product_required", products: [billing, docs] });
+
+const boardsRefusal = (targets: SyncTarget[]) => new WorkItemApiError("Could not create the ticket: Not a board.", { code: "invalid_sync_target", targets });
 
 function harness(overrides: Partial<TicketsCreateDeps> = {}, answers: Array<CreatedWorkItem | Error> = [created()]) {
   const sent: NewWorkItem[] = [];
@@ -142,10 +145,51 @@ describe("tickets create in a terminal", () => {
     expect(h.sent[0]).toEqual({ workspaceId: "acme", title: "Retry", productId: "p1", createdVia: "cli" });
   });
 
-  it("asks for the product first when one of several needs a board", async () => {
-    const h = harness({ isInteractive: true });
+  it("asks nothing in a repository whose product has one board, though another product has several", async () => {
+    const h = harness({ isInteractive: true }, [boardsRefusal([DOCS]), created({ state: "pending", target: DOCS }, { id: "p2", name: "Docs" })]);
+    expect(await h.run()).toBe(0);
+    expect(h.questions).toEqual([]);
+    expect(h.sent).toEqual([
+      { workspaceId: "acme", title: "Retry", remoteUrl: REMOTE, syncTarget: UNCHOSEN_BOARD, createdVia: "cli" },
+      { workspaceId: "acme", title: "Retry", productId: "p2", createdVia: "cli" },
+    ]);
+    expect(h.text.out).toContain("Product: Docs (from this repository)\n");
+  });
+
+  it("asks only for the board when the repository's product needs one", async () => {
+    const h = harness({ isInteractive: true }, [boardsRefusal([PAY, PLAT])]);
     await h.run();
-    expect(h.questions.map(({ question }) => question)).toEqual(["Product for this ticket", "Board for this ticket"]);
+    expect(h.questions.map(({ question }) => question)).toEqual(["Board for this ticket"]);
+    expect(h.sent[1]).toEqual({ workspaceId: "acme", title: "Retry", productId: "p1", syncTarget: payRef, createdVia: "cli" });
+    expect(h.text.out.match(/Product: .*/g)).toEqual(["Product: Billing (from this repository)"]);
+  });
+
+  it("asks nothing when the repository's product has no board", async () => {
+    const h = harness({ isInteractive: true }, [boardsRefusal([])]);
+    await h.run();
+    expect(h.questions).toEqual([]);
+    expect(h.sent[1]).toEqual({ workspaceId: "acme", title: "Retry", remoteUrl: REMOTE, createdVia: "cli" });
+  });
+
+  it("asks for the product, then its board, when no repository settles it", async () => {
+    const unlinked = harness({ isInteractive: true }, [productRequired]);
+    const noRemote = harness({ isInteractive: true, repositoryRemote: async () => null });
+    await unlinked.run();
+    await noRemote.run();
+    [unlinked, noRemote].forEach((h) => {
+      expect(h.questions.map(({ question }) => question)).toEqual(["Product for this ticket", "Board for this ticket"]);
+      expect(h.sent.at(-1)).toEqual({ workspaceId: "acme", title: "Retry", productId: "p1", syncTarget: payRef, createdVia: "cli" });
+    });
+    expect(noRemote.sent).toHaveLength(1);
+  });
+
+  it("stops when asking for the repository's boards fails, or creates a ticket after all", async () => {
+    const offline = harness({ isInteractive: true }, [new Error("No answer from the Flaio relay")]);
+    const lenient = harness({ isInteractive: true }, [created()]);
+    expect(await offline.run()).toBe(1);
+    expect(await lenient.run()).toBe(1);
+    expect(lenient.text.err).toMatch(/may have been created/);
+    [offline, lenient].forEach((h) => expect(h.sent).toHaveLength(1));
   });
 
   it("lets the repository decide between products that need no board", async () => {

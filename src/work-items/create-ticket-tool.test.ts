@@ -17,7 +17,7 @@ function setup(overrides: Partial<CreateTicketDeps> = {}) {
   const deps: CreateTicketDeps = {
     uid: () => "me",
     currentWorkspaceId: () => "acme",
-    loadTicket: async () => ({ orgId: "other-org", productId: "p2" }),
+    loadTicket: async () => ({ orgId: "other-org", workItemId: "local_9" }),
     listProducts: vi.fn(async () => [billing, docs]),
     repositoryRemote: vi.fn(async () => "https://github.com/acme/app"),
     createWorkItem: async (item) => {
@@ -61,8 +61,29 @@ describe("create_ticket", () => {
     expect(out.message).toMatch(/Do not create it again/);
   });
 
-  it("in a ticket session uses the ticket's workspace and product, unless another product is named", async () => {
-    setup();
+  it("never guesses from the repository when the ticket's product is not known: the agent has to name it", async () => {
+    const deps = setup();
+    const refusal = /not created[^]*productId[^]*Billing \(p1\)[^]*Docs \(p2\)/;
+    await expect(handleToolCall(ticketCtx, "create_ticket", { title: "T" })).rejects.toThrow(refusal);
+    await expect(handleToolCall(ticketCtx, "create_ticket", { title: "T", board: "none" })).rejects.toThrow(refusal);
+    expect(sent).toEqual([]);
+    expect(deps.listProducts).toHaveBeenCalledWith("other-org");
+    await handleToolCall(ticketCtx, "create_ticket", { title: "T", productId: "p2" });
+    await handleToolCall(ticketCtx, "create_ticket", { title: "T", board: "PAY" });
+    expect(sent.map(({ workspaceId, productId, remoteUrl }) => ({ workspaceId, productId, remoteUrl }))).toEqual([
+      { workspaceId: "other-org", productId: "p2", remoteUrl: undefined },
+      { workspaceId: "other-org", productId: "p1", remoteUrl: undefined },
+    ]);
+  });
+
+  it("uses the only product when the ticket's product is not known", async () => {
+    setup({ listProducts: async () => [docs] });
+    await handleToolCall(ticketCtx, "create_ticket", { title: "T" });
+    expect(sent).toEqual([{ workspaceId: "other-org", title: "T", productId: "p2", createdVia: "mcp" }]);
+  });
+
+  it("uses the ticket's product when the relay names it, unless another product is named", async () => {
+    setup({ loadTicket: async () => ({ orgId: "other-org", workItemId: "local_9", productId: "p2" }) });
     await handleToolCall(ticketCtx, "create_ticket", { title: "T" });
     await handleToolCall(ticketCtx, "create_ticket", { title: "T", productId: "p1" });
     expect(sent).toEqual([
@@ -71,10 +92,14 @@ describe("create_ticket", () => {
     ]);
   });
 
-  it("falls back to the repository when the ticket names no product; a ticket without an org is personal", async () => {
+  it("falls back to the repository when the ticket has no board item, or one without a product; a ticket without an org is personal", async () => {
     setup({ loadTicket: async () => ({ orgId: null }) });
     await handleToolCall(ticketCtx, "create_ticket", { title: "T" });
-    expect(sent).toEqual([{ workspaceId: "u_me", title: "T", remoteUrl: "https://github.com/acme/app", createdVia: "mcp" }]);
+    _clearToolHandlers();
+    setup({ loadTicket: async () => ({ orgId: null, workItemId: "local_9", productId: null }) });
+    await handleToolCall(ticketCtx, "create_ticket", { title: "T" });
+    const expected = { workspaceId: "u_me", title: "T", remoteUrl: "https://github.com/acme/app", createdVia: "mcp" };
+    expect(sent).toEqual([expected, expected]);
   });
 
   it("creates nothing when the session's ticket cannot be read", async () => {

@@ -17,7 +17,7 @@ export const CreateTicketInput = z.object({
   description: z.string().trim().max(NEW_TICKET_LIMITS.description).optional(),
   /** One checkable statement each. */
   acceptanceCriteria: z.array(z.string().trim().min(1).max(NEW_TICKET_LIMITS.criterion)).max(NEW_TICKET_LIMITS.criteria).optional(),
-  /** Product id. Default: the product of the session's ticket, else of its repository, else the only one. */
+  /** Product id. Default: the product of the session's ticket, else of its repository, else the only one. Required when the ticket's product cannot be told. */
   productId: z.string().trim().min(1).max(NEW_TICKET_LIMITS.reference).optional(),
   /** Name, key or id of a linked board of the product, or "none". Default: the product's default board. */
   board: z.string().trim().min(1).max(NEW_TICKET_LIMITS.reference).optional(),
