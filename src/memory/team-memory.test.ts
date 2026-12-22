@@ -10,6 +10,7 @@ import {
   PROPOSE_ACTIVE_MESSAGE,
   PROPOSE_PENDING_MESSAGE,
   PROPOSE_UNKNOWN_MESSAGE,
+  PRODUCT_SCOPE_UNSUPPORTED_MESSAGE,
   TeamMemory,
 } from "./team-memory.js";
 import { USAGE_FLUSH_DELAY_MS } from "./usage-reporter.js";
@@ -253,6 +254,36 @@ describe("propose", () => {
     const outcome = await pending;
     expect(outcome).toEqual({ proposalId: "p2", status: "pending", message: PROPOSE_PENDING_MESSAGE });
     expect(outcome.message).toContain("approves");
+  });
+
+  it("sends a product note without naming a product and reports what the relay did", async () => {
+    const { memory, sent } = setup();
+    const pending = memory.propose({ sessionId: "s1" }, { title: "T", body: "B", scope: "product" });
+    expect(sent).toEqual([
+      { type: "cli_memory_propose", requestId: "req1", sessionId: "s1", repoFullName: null, title: "T", body: "B", scope: "product" },
+    ]);
+    memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p1", error: null, status: "pending" });
+    await expect(pending).resolves.toEqual({ proposalId: "p1", status: "pending", message: PROPOSE_PENDING_MESSAGE });
+  });
+
+  it("tells the agent to use a repo note when the relay predates product notes, and sends nothing more", async () => {
+    const { memory, sent } = setup();
+    const pending = memory.propose({ sessionId: "s1" }, { title: "T", body: "B", scope: "product" });
+    const failed = expect(pending).rejects.toThrow(`The note was not added: ${PRODUCT_SCOPE_UNSUPPORTED_MESSAGE}`);
+    memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: null, error: 'scope must be "repo", "team" or "org".' });
+    await failed;
+    expect(sent).toHaveLength(1);
+  });
+
+  it.each([
+    ["product", "This session's work has no product you can add a note to. Use scope \"repo\"."],
+    ["repo", 'scope must be "repo", "team" or "org".'],
+  ] as const)("passes the relay's own error through for a %s note", async (scope, error) => {
+    const { memory } = setup();
+    const pending = memory.propose({ sessionId: "s1" }, { title: "T", body: "B", scope });
+    const failed = expect(pending).rejects.toThrow(`The note was not added: ${error}`);
+    memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: null, error });
+    await failed;
   });
 
   it("does not mix up search and propose answers that share an id", async () => {
