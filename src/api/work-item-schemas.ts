@@ -23,7 +23,11 @@ const TrackerLinkSchema = z.object({
   url: z.string().regex(/^https:\/\/[\x21-\x7e]+$/).nullable(),
 });
 
-export const ProductListSchema = z.object({ products: z.array(ProductSchema) });
+export const ProductListSchema = z.object({
+  products: z.array(ProductSchema),
+  /** The product holding the repository that was asked about; null when none does or the relay does not say. */
+  repositoryProductId: z.string().min(1).nullable().default(null),
+});
 
 export const CreatedWorkItemSchema = z.object({
   item: z.object({ id: nameSchema, workspaceId: z.string(), title: z.string(), column: nameSchema, assigneeUids: z.array(z.string()) }),
@@ -48,6 +52,7 @@ export const RefusalSchema = z.object({
 export type SyncTargetRef = z.output<typeof SyncTargetRefSchema>;
 export type SyncTarget = z.output<typeof SyncTargetSchema>;
 export type ProductEntry = z.output<typeof ProductSchema>;
+export type ProductList = z.output<typeof ProductListSchema>;
 export type CreatedWorkItem = z.output<typeof CreatedWorkItemSchema>;
 export type Refusal = z.output<typeof RefusalSchema>;
 

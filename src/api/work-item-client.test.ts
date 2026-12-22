@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { billing, created } from "../work-items/work-items.fixtures.js";
-import { createWorkItem, listProducts, WorkItemApiError } from "./work-item-client.js";
+import { createWorkItem, listProducts, listProductsForRepository, WorkItemApiError } from "./work-item-client.js";
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -26,6 +26,20 @@ describe("listProducts", () => {
   it("removes terminal control sequences from names", async () => {
     const [product] = await listProducts("acme", async () => json(200, { products: [{ ...billing, name: "Bil\u001b[31mling\u0007" }] }));
     expect(product?.name).toBe("Billing");
+  });
+});
+
+describe("listProductsForRepository", () => {
+  it("sends the remote and returns the product that holds it", async () => {
+    const request = vi.fn(async () => json(200, { products: [billing], repositoryProductId: "p1" }));
+    expect(await listProductsForRepository("acme", "git@github.com:acme/app.git", request)).toEqual({ products: [billing], repositoryProductId: "p1" });
+    expect(request).toHaveBeenCalledWith("/api/products?workspaceId=acme&remoteUrl=git%40github.com%3Aacme%2Fapp.git", expect.anything());
+  });
+
+  it("names no product without a match, or on a relay that does not say", async () => {
+    const replies = [{ products: [billing], repositoryProductId: null }, { products: [billing] }];
+    const lists = await Promise.all(replies.map((reply) => listProductsForRepository("acme", null, async () => json(200, reply))));
+    expect(lists.map(({ repositoryProductId }) => repositoryProductId)).toEqual([null, null]);
   });
 });
 

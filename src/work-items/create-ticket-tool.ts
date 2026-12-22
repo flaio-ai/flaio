@@ -30,7 +30,7 @@ const NOT_SIGNED_IN = "Not logged in. Run `flaio login` first.";
 interface TicketScope {
   workspaceId: string;
   productId?: string;
-  /** The session's ticket belongs to a board item whose product the relay did not name. */
+  /** The session's ticket belongs to a board item, and the relay named no product for it: it has none, or could not be told. */
   isProductUnknown?: boolean;
 }
 
@@ -41,7 +41,7 @@ function scopeOfTicket(ticket: Readonly<Record<string, unknown>>, uid: string): 
   return {
     workspaceId: resolveWorkspaceId({ workspaceId: ticket.workspaceId, orgId: textOrNull(ticket.orgId), uid }),
     ...(productId ? { productId } : {}),
-    isProductUnknown: ticket.productId === undefined && textOrNull(ticket.workItemId) !== null,
+    isProductUnknown: productId === null && textOrNull(ticket.workItemId) !== null,
   };
 }
 

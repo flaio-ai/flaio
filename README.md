@@ -195,7 +195,7 @@ The ticket goes to the product of the current repository (GitHub remotes) and to
 
 Every call creates a ticket. If no answer came back, check the board before you run it again. Creation is limited to 30 requests per user every 5 minutes, and needs a Flaio relay that has the ticket creation API.
 
-Agents do the same with the `create_ticket` MCP tool: `title`, and optionally `description`, `acceptanceCriteria`, `productId` and `board`. It answers with the ticket id, the board URL and `sync`: `pending` (goes to `board`), `needs_board` (created; a person chooses one of `boards` in Flaio) or `none` (stays in Flaio). It is offered while you are signed in, also to sessions Flaio did not start when the daemon serves them, and the agent asks for permission to use it. On a ticket in a workspace with several products, the agent may be asked to call again with `productId`.
+Agents do the same with the `create_ticket` MCP tool: `title`, and optionally `description`, `acceptanceCriteria`, `productId` and `board`. It answers with the ticket id, the board URL and `sync`: `pending` (goes to `board`), `needs_board` (created; a person chooses one of `boards` in Flaio) or `none` (stays in Flaio). It is offered while you are signed in, also to sessions Flaio did not start when the daemon serves them, and the agent asks for permission to use it. On a ticket, the new ticket goes to that ticket's product. When Flaio cannot tell it and the workspace has several products, nothing is created and the agent is asked to call again with `productId`.
 
 ### Workspaces
 

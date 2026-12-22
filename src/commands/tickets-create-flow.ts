@@ -2,7 +2,7 @@
 // person is there to answer), create the ticket, print it. Returns the exit code.
 
 import { currentWorkspace, resolveWorkspace, type WorkspaceEntry } from "../account/workspace-selection.js";
-import { WorkItemApiError, type CreatedWorkItem, type NewWorkItem, type ProductEntry } from "../api/work-item-client.js";
+import { WorkItemApiError, type CreatedWorkItem, type NewWorkItem, type ProductEntry, type ProductList } from "../api/work-item-client.js";
 import type { WorkspaceConfig } from "../config/config.js";
 import {
   boardLabel,
@@ -13,7 +13,6 @@ import {
   refOf,
   type TicketDestination,
 } from "../work-items/destination.js";
-import { boardsOfRepository, productWithBoards } from "../work-items/repository-boards.js";
 import { createdText, failureText, productLine } from "./tickets-create-output.js";
 
 export interface TicketsCreateOptions {
@@ -34,6 +33,7 @@ export interface TicketsCreateDeps {
   isInteractive: boolean;
   fetchWorkspaces: () => Promise<WorkspaceEntry[]>;
   listProducts: (workspaceId: string) => Promise<ProductEntry[]>;
+  listProductsForRepository: (workspaceId: string, remoteUrl: string | null) => Promise<ProductList>;
   createWorkItem: (item: NewWorkItem) => Promise<CreatedWorkItem>;
   repositoryRemote: (cwd: string) => Promise<string | null>;
   readTextFile: (path: string) => Promise<string>;
@@ -99,34 +99,21 @@ async function choiceIn(deps: TicketsCreateDeps, product: ProductEntry, isProduc
   return { destination: { productId: product.id, syncTarget }, isProductPrinted: true };
 }
 
-const BY_REPOSITORY: Choice = { destination: {}, isProductFromRepository: true };
-
-/** The repository's product, asking for its board when it needs one; asks for the product when the repository settles none. */
-async function choiceInRepository(deps: TicketsCreateDeps, ticket: NewWorkItem, products: readonly ProductEntry[]): Promise<Choice> {
-  const remoteUrl = await deps.repositoryRemote(deps.cwd);
-  if (remoteUrl === null) return choiceIn(deps, await askProduct(deps, products));
-  return boardsOfRepository(deps.createWorkItem, { ...ticket, remoteUrl }).then(
-    (boards) => {
-      const product = productWithBoards(products, boards);
-      return product ? choiceIn(deps, product, true) : BY_REPOSITORY;
-    },
-    (err: unknown) => choiceAfter(deps, err, BY_REPOSITORY),
-  );
-}
-
-/** No product or board flag: the repository settles the product, and a board is asked for when that product needs one. */
-async function unnamedChoice(deps: TicketsCreateDeps, ticket: NewWorkItem): Promise<Choice> {
+/** No product or board flag: the only product, else the repository's, else the one the person picks. */
+async function unnamedChoice(deps: TicketsCreateDeps, workspaceId: string): Promise<Choice> {
   if (!deps.isInteractive) return { destination: {} };
-  const products = await deps.listProducts(ticket.workspaceId);
+  const { products, repositoryProductId } = await deps.listProductsForRepository(workspaceId, await deps.repositoryRemote(deps.cwd));
   const [first, ...others] = products;
-  if (first && others.length === 0) return choiceIn(deps, first);
-  return products.some(needsBoardChoice) ? choiceInRepository(deps, ticket, products) : BY_REPOSITORY;
+  if (!first) return { destination: {} };
+  if (others.length === 0) return choiceIn(deps, first);
+  const ofRepository = products.find(({ id }) => id === repositoryProductId);
+  return ofRepository ? choiceIn(deps, ofRepository, true) : choiceIn(deps, await askProduct(deps, products));
 }
 
-async function choiceOf(deps: TicketsCreateDeps, ticket: NewWorkItem, { product, board }: TicketsCreateOptions): Promise<Choice> {
-  if (product === undefined && board === undefined) return unnamedChoice(deps, ticket);
+async function choiceOf(deps: TicketsCreateDeps, workspaceId: string, { product, board }: TicketsCreateOptions): Promise<Choice> {
+  if (product === undefined && board === undefined) return unnamedChoice(deps, workspaceId);
   if (product === undefined && board !== undefined && isNoBoard(board)) return { destination: { syncTarget: null } };
-  const products = await deps.listProducts(ticket.workspaceId);
+  const products = await deps.listProducts(workspaceId);
   const named = product === undefined ? undefined : findProduct(products, product);
   if (board !== undefined && !isNoBoard(board)) return { destination: destinationForBoard(products, board, named?.id) };
   if (!named) return { destination: {} };
@@ -152,7 +139,7 @@ async function createTicket(deps: TicketsCreateDeps, opts: TicketsCreateOptions)
   const workspaceId = await workspaceIdOf(deps, opts.workspace);
   const description = await descriptionOf(deps, opts);
   const ticket: NewWorkItem = { workspaceId, title, ...(description ? { description } : {}), createdVia: "cli" };
-  const choice = await choiceOf(deps, ticket, opts);
+  const choice = await choiceOf(deps, workspaceId, opts);
   const remoteUrl = choice.destination.productId === undefined ? await deps.repositoryRemote(deps.cwd) : null;
   const createIn = (chosen: Choice, remote: string | null): Promise<Creation> =>
     deps.createWorkItem({ ...ticket, ...chosen.destination, ...(remote ? { remoteUrl: remote } : {}) }).then((created) => ({ created, choice: chosen }));

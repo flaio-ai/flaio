@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import type { Command } from "commander";
 import { trackCliEvent } from "../analytics/index.js";
-import { createWorkItem, listProducts } from "../api/work-item-client.js";
+import { createWorkItem, listProducts, listProductsForRepository } from "../api/work-item-client.js";
 import { fetchWorkspaces } from "../api/workspace-client.js";
 import { getCurrentUid } from "../relay/relay-auth.js";
 import { settingsStore } from "../store/settings-store.js";
@@ -24,6 +24,7 @@ function defaultDeps(opts: TicketsCreateOptions): TicketsCreateDeps {
     isInteractive: !opts.json && Boolean(process.stdin.isTTY && process.stdout.isTTY),
     fetchWorkspaces: () => fetchWorkspaces(),
     listProducts: (workspaceId) => listProducts(workspaceId),
+    listProductsForRepository: (workspaceId, remoteUrl) => listProductsForRepository(workspaceId, remoteUrl),
     createWorkItem: (item) => createWorkItem(item),
     repositoryRemote,
     readTextFile: (path) => fs.readFile(path, "utf-8"),

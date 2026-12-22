@@ -11,10 +11,11 @@ import {
   type CreatedWorkItem,
   type NewWorkItem,
   type ProductEntry,
+  type ProductList,
   type Refusal,
 } from "./work-item-schemas.js";
 
-export type { CreatedWorkItem, NewWorkItem, ProductEntry, SyncTarget, SyncTargetRef } from "./work-item-schemas.js";
+export type { CreatedWorkItem, NewWorkItem, ProductEntry, ProductList, SyncTarget, SyncTargetRef } from "./work-item-schemas.js";
 
 /** Short enough that looking up, listing and creating fit in the 30 seconds an MCP tool call gets. */
 const REQUEST_TIMEOUT_MS = 8_000;
@@ -67,13 +68,17 @@ function parseReply<S extends z.ZodType>(schema: S, body: unknown, problem: stri
   return parsed.data;
 }
 
-/** The products of a workspace the user can see, each with its writable boards. */
-export async function listProducts(workspaceId: string, request: ApiRequest = apiRequest): Promise<ProductEntry[]> {
-  const path = `/api/products?${new URLSearchParams({ workspaceId }).toString()}`;
+/** The products of a workspace the user can see, each with its writable boards, and which of them holds the repository. */
+export async function listProductsForRepository(workspaceId: string, remoteUrl: string | null, request: ApiRequest = apiRequest): Promise<ProductList> {
+  const path = `/api/products?${new URLSearchParams({ workspaceId, ...(remoteUrl === null ? {} : { remoteUrl }) }).toString()}`;
   const res = await send(request, path, {}, (reason) => `Could not reach the Flaio relay to list products: ${reason}`);
   if (!res.ok) throw await refusalOf(res, "list products");
-  return parseReply(ProductListSchema, await jsonOf(res), "The server sent an invalid product list").products;
+  return parseReply(ProductListSchema, await jsonOf(res), "The server sent an invalid product list");
 }
+
+/** The products of a workspace the user can see, each with its writable boards. */
+export const listProducts = (workspaceId: string, request: ApiRequest = apiRequest): Promise<ProductEntry[]> =>
+  listProductsForRepository(workspaceId, null, request).then(({ products }) => products);
 
 /** Creates one ticket. Never retried: a repeated request would create a second ticket. */
 export async function createWorkItem(item: NewWorkItem, request: ApiRequest = apiRequest): Promise<CreatedWorkItem> {
