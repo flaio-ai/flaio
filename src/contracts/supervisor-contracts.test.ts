@@ -59,7 +59,7 @@ describe("orchestrator, team memory and handoff tool contracts", () => {
     ]);
     expect(sorted(FLAIO_MCP_MEMORY_TOOLS)).toEqual(["cite_team_memory", "propose_memory", "search_team_memory"]);
     expect(sorted(Object.keys(FLAIO_MCP_TOOLS))).toEqual(
-      sorted([...FLAIO_MCP_CORE_TOOLS, ...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS]),
+      sorted([...FLAIO_MCP_CORE_TOOLS, ...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, "ask_product"]),
     );
   });
 
@@ -74,7 +74,7 @@ describe("orchestrator, team memory and handoff tool contracts", () => {
     }
     expect(sorted(FLAIO_MCP_TOOLSETS.session)).toEqual(sorted(FLAIO_MCP_MEMORY_TOOLS));
     expect(sorted(FLAIO_MCP_TOOLSETS.orchestrator)).toEqual(
-      sorted([...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS]),
+      sorted([...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, "ask_product"]),
     );
   });
 

@@ -117,6 +117,7 @@ Status: ticket and pull request jobs are covered by automated tests. Pull reques
 | `submit_review`      | Deliver a pull request review (review jobs only)               |
 | `search_team_memory` | Search the team's approved notes (ticket jobs and sessions)    |
 | `propose_memory`     | Suggest a note for a human to approve                          |
+| `ask_product`        | Pilot: ask about the product (ticket jobs and the orchestrator) |
 
 Each session sees only the tools of its job type, and only the ones the Flaio that started it can serve: the team memory tools need the Flaio app with `memory.enabled` on, so the headless runner and a `flaio mcp` started by hand offer the ticket tools only. Calls are authenticated with a per-session token.
 
@@ -139,6 +140,8 @@ Limits of that: the Claude Code process itself talks to your model provider, and
 `flaio product-agent --product <id>` (`--org <id>`, `--model <model>`) answers questions about one product while it runs. Ticket agents and the orchestrator of your teammates ask with the `ask_product` tool; on a terminal you can also type your own questions, and only those can produce proposals (a brief edit or a draft item) that a person accepts on the web.
 
 It works only when your Flaio server has the pilot switched on for your organisation and you have contributor access to the product. It needs Claude Code 2.1.355 or later on macOS or Linux. It makes one short model call when it starts, to check that Claude Code is signed in and can be confined, and one run per question, on your subscription.
+
+`ask_product` is offered only when your Flaio server says the product agent exists. It sends the question, not the product (the server picks it), waits up to 95 seconds, allows five questions an hour per session, and returns reference text with sources, never an approval. The orchestrator that Flaio starts at launch is started before the connection to the server, so it does not have the tool yet.
 
 Each run has no tools, no MCP server, none of your settings or memory files and an empty directory. It sees only the material the server built for that question. Nothing of the material or the answer is written to disk or logged by Flaio; a teammate's question is shown only on an interactive terminal. The material and the question go to your model provider.
 

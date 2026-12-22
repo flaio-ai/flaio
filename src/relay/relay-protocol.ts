@@ -1,3 +1,4 @@
+import type { CliProductAskMsg, RelayAskProductResultMsg, RelayProductAgentHelloMsg } from "../contracts/product-agent.js";
 import type {
   Job,
   JobKind,
@@ -403,6 +404,7 @@ export type CliToRelayMsg =
   | CliSessionSummaryMsg
   | CliMemorySearchMsg
   | Live.CliMemoryProposeMsg
+  | CliProductAskMsg
   | Live.CliToRelayLiveMsg;
 
 // ---------------------------------------------------------------------------
@@ -773,7 +775,9 @@ export type RelayToCliMsg =
   | RelayPlatformEventMsg
   | RelayTeamMemoryMsg
   | RelayMemorySearchResultMsg
-  | Live.RelayMemoryProposeResultMsg;
+  | Live.RelayMemoryProposeResultMsg
+  | RelayProductAgentHelloMsg
+  | RelayAskProductResultMsg;
 
 // ---------------------------------------------------------------------------
 // Relay → Browser messages

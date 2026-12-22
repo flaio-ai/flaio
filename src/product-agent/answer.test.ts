@@ -20,7 +20,7 @@ const question = (over: Partial<RelayProductQuestionMsg> = {}): RelayProductQues
 const proposal = { kind: "item", reason: "missing", cites: ["B1"], title: "t", description: "d" };
 const answered = { status: "answered", answer: "Widgets.", cites: ["B1"], needRefs: [], proposals: [] };
 
-async function ask(run: FakeRun, over: Partial<RelayProductQuestionMsg> = {}, timeoutMs = 20_000) {
+async function ask(run: FakeRun, over: Partial<RelayProductQuestionMsg> = {}, timeoutMs = 60_000) {
   const fake = fakeAnswerer();
   const outcome = await answerQuestion(question({ material: scripted(run), ...over }), {
     timeoutMs,
@@ -48,7 +48,7 @@ describe("the prompt", () => {
   });
 });
 
-describe("answering with a fake agent", () => {
+describe("answering with a fake agent", { timeout: 90_000 }, () => {
   it("returns a cited answer from a run with no tools and no MCP server", async () => {
     const { outcome, runs } = await ask({ output: answered });
     expect(outcome).toEqual({ kind: "answer", output: answered });

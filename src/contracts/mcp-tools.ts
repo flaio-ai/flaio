@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { z } from "zod";
+import { AskProductInput, AskProductOutput } from "./ask-product.js";
 import { KNOWLEDGE_KINDS, KNOWLEDGE_VISIBILITIES, SESSION_CONTEXT_LIMITS, TEAM_MEMORY_LAYERS, TEAM_MEMORY_LIMITS } from "./supervisor.js";
 
 export const FLAIO_MCP_SERVER_NAME = "flaio";
@@ -296,6 +297,7 @@ export const FLAIO_MCP_TOOLS = {
   search_team_memory: { input: SearchTeamMemoryInput, output: SearchTeamMemoryOutput },
   propose_memory: { input: ProposeMemoryInput, output: ProposeMemoryOutput },
   cite_team_memory: { input: CiteTeamMemoryInput, output: CiteTeamMemoryOutput },
+  ask_product: { input: AskProductInput, output: AskProductOutput },
 } as const;
 
 export type FlaioMcpToolName = keyof typeof FLAIO_MCP_TOOLS;
@@ -375,10 +377,11 @@ export const FLAIO_MCP_TOOLSETS: Record<FlaioMcpToolset, readonly FlaioMcpToolNa
     "report_progress",
     "complete_phase",
     ...FLAIO_MCP_MEMORY_TOOLS,
+    "ask_product",
   ],
   pr_review: ["get_ticket_context", "report_progress", "submit_review"],
   pr_fix: ["get_ticket_context", "report_progress", "complete_phase"],
-  orchestrator: [...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS],
+  orchestrator: [...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, "ask_product"],
   session: [...FLAIO_MCP_MEMORY_TOOLS],
 };
 

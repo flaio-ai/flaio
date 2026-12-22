@@ -73,6 +73,7 @@ import { recordViewerKey, wrapForCurrentKey, type ViewerKeyState } from "./sessi
 import { applyWebAnswer } from "./web-answer.js";
 import { createBackpressureResync, isBackedUp } from "./backpressure-resync.js";
 import { teamMemory } from "../memory/index.js";
+import { productAsk } from "../product-ask/index.js";
 import { servableTools } from "../mcp/tool-registry.js";
 import { sessionMetadataStore } from "../agents/session-metadata.js";
 import { trackCliEvent, startTransaction } from "../analytics/index.js";
@@ -325,6 +326,7 @@ export class RelayClient extends EventEmitter {
     this.replayBuffer = new ReplayBuffer(maxKB);
     this.jobRunner = this.createJobRunner();
     teamMemory.setSender((msg) => this.send(msg));
+    productAsk.setSender((msg) => this.send(msg));
   }
 
   private get e2eEnabled(): boolean {
@@ -744,6 +746,11 @@ export class RelayClient extends EventEmitter {
 
       case "relay_memory_propose_result":
         teamMemory.handleProposeResult(msg);
+        break;
+
+      case "relay_product_agent_hello":
+      case "relay_ask_product_result":
+        productAsk.handle(msg);
         break;
 
       case "relay_answer_attention":

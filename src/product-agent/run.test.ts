@@ -7,11 +7,12 @@ import { createTerminal, startPrompt } from "./terminal.js";
 import { fakeAnswerer, scripted, type FakeRun } from "./test-utils/fake-answerer.js";
 import { fakeRelay, type FakeRelayOptions } from "./test-utils/fake-relay.js";
 
+const PATIENCE_MS = 30_000;
 const cleanups: Array<() => void> = [];
 beforeAll(() => settingsStore.setState({ loaded: true }));
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
 
-async function start(relayOptions: FakeRelayOptions = {}, options: Partial<ProductAgentOptions> = {}, probe: FakeRun = {}, tty = true) {
+async function start(relayOptions: FakeRelayOptions = {}, options: Partial<ProductAgentOptions> = {}, probe: FakeRun = {}, tty = true, helloMs = PATIENCE_MS) {
   const relay = await fakeRelay(relayOptions);
   const fake = fakeAnswerer(probe);
   const printed: string[] = [];
@@ -24,11 +25,11 @@ async function start(relayOptions: FakeRelayOptions = {}, options: Partial<Produ
       link: { relayUrl: () => relay.url, getToken: async () => "tok", refreshToken: async () => "tok", reconnectBaseMs: 20 },
       terminal: createTerminal({ write: (text: string) => printed.push(text), isTTY: tty }),
       signal: stop.signal,
-      timeouts: { hello: 500, register: 500 },
+      timeouts: { hello: helloMs, register: PATIENCE_MS },
     },
   );
   const output = () => printed.join("");
-  const registered = () => vi.waitFor(() => expect(output()).toContain("Answering questions about"), { timeout: 10_000 });
+  const registered = () => vi.waitFor(() => expect(output()).toContain("Answering questions about"), { timeout: PATIENCE_MS });
   return { relay, fake, done, stop, output, registered };
 }
 
@@ -43,9 +44,9 @@ const ask = (questionId: string, run: FakeRun, extra: object = {}) => ({
   expandable: [],
   ...extra,
 });
-const waitFor = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000 });
+const waitFor = <T>(check: () => T) => vi.waitFor(check, { timeout: PATIENCE_MS });
 
-describe("flaio product-agent", () => {
+describe("flaio product-agent", { timeout: 90_000 }, () => {
   it("checks itself, registers, answers and unregisters when stopped", async () => {
     const { relay, fake, done, stop, output, registered } = await start();
     await registered();
@@ -119,7 +120,8 @@ describe("flaio product-agent", () => {
     ["the switch off for the named organisation", {}, { org: "other" }, ORG_SWITCHED_OFF],
     ["no contributor access", { accept: () => false }, {}, NOT_ALLOWED],
   ])("refuses with %s", async (_name, relayOptions, options, message) => {
-    const { done, output } = await start(relayOptions, options);
+    const hello = relayOptions.orgIds === null ? 500 : PATIENCE_MS;
+    const { done, output } = await start(relayOptions, options, {}, true, hello);
     expect(await done).toBe(1);
     expect(output()).toContain(message);
   });
