@@ -124,6 +124,16 @@ Each session sees only the tools of its job type, and only the ones the Flaio th
 
 [`plugin/`](plugin/README.md) is a Claude Code plugin with the same MCP server, `/flaio:ticket <id>` to load a ticket into a session, `/flaio:handoff` to write a handoff note, and a Stop hook that asks for a handoff note before a ticket session ends.
 
+### Sentry investigations (pilot)
+
+`flaio investigate <sentry-issue-id>` has a Claude Code agent look into one Sentry issue of one of your products and saves a finding: likely cause, confidence, impact, evidence and what was not checked. "Cause unknown" is a valid answer. Run it inside a checkout of one of the product's repositories to let it read the code.
+
+It works only when your Flaio server has the pilot switched on for your organisation, Sentry is attached to the product and you have contributor access. It needs Claude Code 2.1.355 or later on macOS or Linux, signed in through your subscription or through provider environment variables (`apiKeyHelper` and environment set in Claude Code settings files are not read). Nothing starts on its own.
+
+The agent has no built-in tools: no shell, no file access, no git and no web. It can only use five Flaio tools: read the issue, read one of its events, search and read the committed code, and record the finding. It cannot read untracked files, `.env` files or key files. Flaio checks this when the agent starts and runs nothing otherwise.
+
+Limits of that: the Claude Code process itself talks to your model provider, and no operating-system firewall is used. The error text (with secrets, email addresses and IP addresses removed where Flaio recognises them) and the code the agent reads go to that provider. Error text can be written by an attacker, so treat a finding as a lead to verify.
+
 ### Headless runner
 
 `flaio runner --once` runs exactly one job without the terminal UI and exits. It is meant for a throwaway container started by the Flaio platform: it reads `FLAIO_RUNNER_TOKEN`, `FLAIO_RELAY_URL` and `FLAIO_JOB_ID` from the environment, uses OpenCode, and only accepts `pr_review` jobs.
@@ -179,6 +189,7 @@ npm start        # or: npm run dev
 | `flaio setup --global`             | Show Claude Code sessions Flaio did not start (hooks, MCP, daemon service); `--uninstall` undoes it, `--dry-run` only shows the plan, `--yes` skips the question |
 | `flaio daemon`                     | Run the observed-sessions daemon in the foreground (the service runs this)  |
 | `flaio mcp`                        | Run the Flaio MCP server over stdio (started by agent CLIs)                 |
+| `flaio investigate <issue-id>`     | Pilot: read-only investigation of a Sentry issue; `--product`, `--incident`, `--no-code`, `--show <id>` |
 | `flaio runner --once`              | Run one job headless and exit                                               |
 
 The `tickets` and `workspace` commands need `flaio login`.
