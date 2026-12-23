@@ -130,6 +130,13 @@ describe("orchestrator system prompt", () => {
     expect(prompt).toContain("use the `key` that create_ticket returns");
   });
 
+  it("gives one rule for branches: it names them only for tickets started without a ticketId", () => {
+    const prompt = buildOrchestratorSystemPrompt({ tools, allowedDirs: [], playbook: null });
+    expect(prompt).toContain("When you start a session for a ticket without a ticketId");
+    expect(prompt).toContain("For a ticket assigned from the board, say neither");
+    expect(prompt).toContain("Give a session you start without a ticketId a clear first prompt");
+  });
+
   it("tells it what to do with a ticket assigned from the board", () => {
     const prompt = buildOrchestratorSystemPrompt({ tools, allowedDirs: [], playbook: null });
     expect(prompt).toContain("\n# Tickets assigned from the board\n");
