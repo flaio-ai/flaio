@@ -18,8 +18,14 @@ async function originOptions(repoRoot: string, timeoutMs: number): Promise<SafeG
   return { auth: true, trusted, config: blanks, timeoutMs };
 }
 
-/** Asks origin itself: the branch may be newer than the last fetch. Rejects when origin cannot be asked. */
+async function hasOrigin(repoRoot: string): Promise<boolean> {
+  const { stdout } = await runSafeGit(repoRoot, ["remote"]);
+  return stdout.split("\n").includes(ORIGIN);
+}
+
+/** Asks origin itself: the branch may be newer than the last fetch. False without an origin; rejects when it cannot be asked. */
 export async function isOnOrigin(repoRoot: string, branchName: string): Promise<boolean> {
+  if (!(await hasOrigin(repoRoot))) return false;
   const options = await originOptions(repoRoot, REMOTE_CHECK_TIMEOUT_MS);
   const { stdout } = await runSafeGit(repoRoot, ["ls-remote", "--heads", ORIGIN, `refs/heads/${branchName}`], options);
   return stdout.trim() !== "";

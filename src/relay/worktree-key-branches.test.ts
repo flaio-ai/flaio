@@ -139,7 +139,32 @@ describe("createWorktree with a ticket key", () => {
     git(repo, "fetch", "-q", "origin");
     git(repo, "remote", "set-url", "origin", path.join(root, "gone.git"));
     expect(await createWorktree(repo, "fetched", login)).toMatchObject({ branchName: "ticket/fetched" });
-    expect(await createWorktree(repo, "offline", { key: "PAY-13", title: "Free" })).toMatchObject({ branchName: "PAY-13-free" });
+  });
+
+  it.each([
+    ["with no recorded branch", login],
+    ["whose branch the relay recorded", { ...login, branch: "PAY-12-fix-login" }],
+    ["renamed since the relay recorded its branch", { ...login, title: "Renamed", branch: "PAY-12-fix-login" }],
+  ])("stays off a person's branch it could not see while origin was away, for a ticket %s", async (_name, naming) => {
+    const origin = path.join(root, "origin.git");
+    git(root, "init", "-q", "--bare", "-b", "main", origin);
+    git(repo, "push", "-q", origin, "main");
+    const base = git(repo, "rev-parse", "HEAD");
+    const person = path.join(root, "person");
+    git(root, "clone", "-q", origin, person);
+    const theirs = commit(person, "theirs.txt");
+    git(person, "push", "-q", "origin", "main:refs/heads/PAY-12-fix-login");
+    git(repo, "remote", "add", "origin", path.join(root, "away.git"));
+
+    const info = await createWorktree(repo, "t1", naming);
+    expect(info).toMatchObject({ branchName: "ticket/t1" });
+    expect(branches()).toEqual(["main", "ticket/t1"]);
+    expect(markOf("PAY-12-fix-login")).toBe("");
+
+    git(repo, "remote", "set-url", "origin", origin);
+    await prepareTicketBranch(worktree("t1"), info?.branchName ?? "");
+    expect(git(worktree("t1"), "rev-parse", "HEAD")).toBe(base);
+    expect(git(origin, "rev-parse", "PAY-12-fix-login")).toBe(theirs);
   });
 
   describe("on another checkout", () => {
@@ -187,11 +212,11 @@ describe("createWorktree with a ticket key", () => {
       expect(await createWorktree(repo, "t1", { ...login, branch })).toMatchObject({ branchName: "PAY-12-fix-login" });
     });
 
-    it("names a new branch when the recorded one was never pushed, and keeps its name when origin is away", async () => {
+    it("names a new branch when the recorded one was never pushed, and uses ticket/<id> when origin is away", async () => {
       await pushFromFirstCheckout(login);
       expect(await createWorktree(repo, "t2", { key: "PAY-13", title: "New", branch: "PAY-13-old" })).toMatchObject({ branchName: "PAY-13-new" });
       git(repo, "remote", "set-url", "origin", path.join(root, "gone.git"));
-      expect(await createWorktree(repo, "t3", { key: "PAY-14", title: "New", branch: "PAY-14-old" })).toMatchObject({ branchName: "PAY-14-old" });
+      expect(await createWorktree(repo, "t3", { key: "PAY-14", title: "New", branch: "PAY-14-old" })).toMatchObject({ branchName: "ticket/t3" });
     });
   });
 

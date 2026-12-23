@@ -37,6 +37,8 @@ describe("what the debug log says about a failed git call", () => {
     vi.mocked(isOnOrigin).mockResolvedValue(true);
     vi.mocked(fetchFromOrigin).mockResolvedValue("refs/remotes/origin/ticket/t1");
     await branchFor("ticket/t1");
+    vi.mocked(isOnOrigin).mockResolvedValue(false);
+    await branchFor();
 
     const said = logged.join("\n");
     for (const step of ["could not ask origin", "could not create", "could not fetch", "could not continue"]) expect(said).toContain(step);

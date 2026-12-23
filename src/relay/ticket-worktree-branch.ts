@@ -9,7 +9,9 @@
 // neither marked nor pushed to.
 // Otherwise the branch is named by the key. Any other key-named branch that exists
 // here or on origin without this ticket's mark belongs to a person: it is
-// never adopted, and the ticket gets `ticket/<id>` instead.
+// never adopted, and the ticket gets `ticket/<id>` instead. So it does when
+// origin cannot be asked: a key-named branch marked now would be fast-forwarded
+// to, and pushed onto, a person's branch of that name once origin is back.
 // ---------------------------------------------------------------------------
 
 import { makeDebugLog } from "../connectors/debug.js";
@@ -40,14 +42,15 @@ const idBranchName = (manifestKey: string): string => `ticket/${manifestKey}`;
 
 const withoutRemoteName = (ref: string): string => ref.slice(ref.indexOf("/") + 1);
 
-async function isTaken(repoRoot: string, branchName: string, localBranches: readonly string[]): Promise<boolean> {
-  if (isBranchNameTaken(branchName, localBranches)) return true;
+/** Why a new branch may not have this name; null when it may. */
+async function reasonNotToUse(repoRoot: string, branchName: string, localBranches: readonly string[]): Promise<string | null> {
+  const isSomeoneElses = `branch ${branchName} exists and Flaio did not create it for this ticket`;
+  if (isBranchNameTaken(branchName, localBranches)) return isSomeoneElses;
   const fetched = await refsUnder(repoRoot, "refs/remotes");
-  if (isBranchNameTaken(branchName, fetched.map(withoutRemoteName))) return true;
-  return isOnOrigin(repoRoot, branchName).catch((err: Error) => {
-    debugLog(`worktree: could not ask origin for ${branchName}: ${gitFailureReason(err)}`);
-    return false;
-  });
+  if (isBranchNameTaken(branchName, fetched.map(withoutRemoteName))) return isSomeoneElses;
+  return isOnOrigin(repoRoot, branchName)
+    .then((isThere) => (isThere ? isSomeoneElses : null))
+    .catch((err: Error) => `could not ask origin for ${branchName} (${gitFailureReason(err)})`);
 }
 
 /** Creates the branch and marks it; a branch that cannot be marked is removed again. */
@@ -63,8 +66,9 @@ async function newTicketBranch(repoRoot: string, { manifestKey, naming }: Ticket
   const fallback = { branchName: idBranchName(manifestKey), exists: false };
   const keyed = keyedBranchName(naming.key, naming.title ?? "");
   if (keyed === null) return fallback;
-  if (await isTaken(repoRoot, keyed, localBranches)) {
-    debugLog(`worktree: branch ${keyed} exists and Flaio did not create it for ticket ${manifestKey}; using ${fallback.branchName}`);
+  const reason = await reasonNotToUse(repoRoot, keyed, localBranches);
+  if (reason !== null) {
+    debugLog(`worktree: ${reason}; using ${fallback.branchName}`);
     return fallback;
   }
   return createMarkedBranch(repoRoot, keyed, manifestKey)
@@ -92,16 +96,14 @@ async function continueRecordedBranch(repoRoot: string, { manifestKey, naming }:
   const idBranch = idBranchName(manifestKey);
   if (recorded !== idBranch && !isKeyedBranchName(recorded)) return null;
   const startPoint = await fetchRecorded(repoRoot, recorded).catch((err: Error) => {
-    debugLog(`worktree: could not fetch ${recorded} from origin (${gitFailureReason(err)}); it starts at HEAD`);
+    debugLog(`worktree: could not fetch ${recorded} from origin (${gitFailureReason(err)}); using ${idBranch} from HEAD`);
     return "HEAD";
   });
   if (startPoint === null) return null;
-  const branchName = startPoint === "HEAD" ? recorded : idBranch;
-  const created = branchName === idBranch ? runSafeGit(repoRoot, ["branch", "--no-track", branchName, startPoint]) : createMarkedBranch(repoRoot, branchName, manifestKey);
-  return created
-    .then(() => ({ branchName, exists: true }))
+  return runSafeGit(repoRoot, ["branch", "--no-track", idBranch, startPoint])
+    .then(() => ({ branchName: idBranch, exists: true }))
     .catch((err: Error) => {
-      debugLog(`worktree: could not continue ${branchName}: ${gitFailureReason(err)}`);
+      debugLog(`worktree: could not continue ${recorded} on ${idBranch}: ${gitFailureReason(err)}`);
       return null;
     });
 }
