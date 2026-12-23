@@ -727,6 +727,7 @@ export class JobRunner {
           ticketId: ticket.id,
           ticketTitle: ticket.title,
           orchestratorNote: options.orchestratorNote,
+          isWithoutPlan: isStartedWithoutPlan(options),
           resumed: resume,
           freshAfterPrevious: !resume && hadPrevious,
           hasMcp,
@@ -1448,6 +1449,9 @@ export class JobRunner {
     this.sendLegacyStatus(run, "done");
   }
 }
+
+/** A ticket is handed off before it has a plan, so one started to implement has none. */
+const isStartedWithoutPlan = ({ handoffReport }: RunJobOptions): boolean => handoffReport?.outcome === "started" && handoffReport.mode === "implement";
 
 function handoffClaim({ handoffReport }: RunJobOptions): Pick<CliJobClaimedMsg, "handoff"> {
   return handoffReport ? { handoff: handoffReport } : {};

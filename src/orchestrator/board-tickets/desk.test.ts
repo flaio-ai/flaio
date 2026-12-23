@@ -220,6 +220,19 @@ describe("the orchestrator starts a held ticket", () => {
     expect(`${prompt}\n${await brief()}`).not.toMatch(/do not modify files/i);
   });
 
+  it("implement: does not say a plan was approved, because there is none", async () => {
+    await rig.desk.take(assigned());
+    await rig.desk.start("t1", { mode: "implement" });
+    const prompt = rig.sessions[0]?.spawned?.prompt ?? "";
+    expect(prompt).not.toContain("plan has been approved");
+    expect(prompt).toContain("There is no approved plan. Implement the ticket from its brief");
+  });
+
+  it("an implement job after an approved plan still says so", async () => {
+    await rig.desk.take(jobMsg(tmp, { kind: "implement" }));
+    expect(rig.sessions[0]?.spawned?.prompt).toContain("The plan has been approved. Implement it");
+  });
+
   it("shows a hostile title without anything that acts on a terminal or hides in it", async () => {
     const title = "Fix\u001b]52;c;ZXZpbA==\u0007 \u001b[2Jlo\u200bgin\u202e\u2066\r\nnow\u0000\u007f\u009b31m\u2028\ufeffok\u200d";
     await rig.desk.take(assigned({ ticket: { key: "PAY-12", title } }));

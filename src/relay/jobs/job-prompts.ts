@@ -28,6 +28,12 @@ const KIND_INSTRUCTIONS: Record<JobKind, string> = {
   pr_fix: "Apply the selected review findings, run the relevant tests, commit and push.",
 };
 
+const IMPLEMENT_WITHOUT_PLAN =
+  "There is no approved plan. Implement the ticket from its brief, run the relevant tests, and commit your changes on the current branch.";
+
+const kindInstruction = (kind: JobKind, isWithoutPlan: boolean | undefined): string =>
+  kind === "implement" && isWithoutPlan ? IMPLEMENT_WITHOUT_PLAN : KIND_INSTRUCTIONS[kind];
+
 const PLAN_KINDS: ReadonlySet<JobKind> = new Set(["plan", "revise_plan"]);
 
 export function isPlanKind(kind: JobKind): boolean {
@@ -52,6 +58,8 @@ export interface JobPromptOptions {
    * branch too. False keeps the prompt silent about pushing.
    */
   flaioPushes?: boolean;
+  /** The ticket went straight to implementation: nobody made or approved a plan. */
+  isWithoutPlan?: boolean;
   /** What the orchestrator that started this session adds to the job. */
   orchestratorNote?: string;
 }
@@ -88,7 +96,7 @@ export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromp
       parts.push("Earlier work on this ticket happened in another session; rely on the brief and the git history of this branch for that context.");
     }
   }
-  parts.push("", `Job: ${job.kind}`, KIND_INSTRUCTIONS[job.kind]);
+  parts.push("", `Job: ${job.kind}`, kindInstruction(job.kind, opts.isWithoutPlan));
 
   if (job.prompt?.trim()) {
     parts.push("", "Instructions for this run:", job.prompt.trim());
