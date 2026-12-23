@@ -1,3 +1,4 @@
+import { runJobHandoffFrom } from "../contracts/board-ticket.js";
 import { z } from "zod";
 import { RelayAskProductResultSchema, RelayProductAgentHelloSchema } from "../contracts/product-agent.js";
 import { PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
@@ -8,6 +9,7 @@ import {
   TeamMemoryItemSchema,
   TeamMemoryPromptSchema,
 } from "./relay-message-schemas-live.js";
+import { PrFixInputSchema, PrJobSubjectSchema } from "./relay-pr-job-schemas.js";
 
 export { AttentionAnswerSchema, TeamMemoryItemSchema } from "./relay-message-schemas-live.js";
 
@@ -203,33 +205,6 @@ const JobKindSchema = z.enum([
   "pr_fix",
 ]);
 
-// Pull requests (Wave 0). Mirrors PrJobSubject / PrFixInput in contracts/agent-loop.ts.
-const PrJobSubjectSchema = z.object({
-  type: z.literal("pr"),
-  owner: z.string(),
-  repo: z.string(),
-  number: z.number().int(),
-  headSha: z.string(),
-  headRef: z.string(),
-  baseRef: z.string(),
-  isFork: z.boolean(),
-});
-
-const PrFixInputSchema = z.object({
-  findingIds: z.array(z.string()),
-  target: z.enum(["same_branch", "new_branch"]),
-  newBranchName: z.string().optional(),
-  maintainerCanModify: z.boolean().optional(),
-  headRepository: z.string().max(200).optional(),
-  pushPermission: z
-    .object({
-      repository: z.string().max(200),
-      push: z.literal(true),
-      checkedAt: z.number(),
-    })
-    .optional(),
-});
-
 const TicketAgentSessionSchema = z.object({
   id: z.string(),
   driver: z.string(),
@@ -292,6 +267,7 @@ const RelayRunJobSchema = z.object({
   }),
   briefMarkdown: z.string().max(512 * 1024),
   systemInstructions: z.array(z.string()),
+  handoff: z.unknown().transform((block) => runJobHandoffFrom(block) ?? undefined).optional(),
 });
 
 const RelayCancelJobSchema = z.object({

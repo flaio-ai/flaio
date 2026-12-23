@@ -45,6 +45,8 @@ export interface TrackedTicket {
   lastJobKind?: JobKind;
   /** Number of plans submitted for this ticket (plan_submitted iteration). */
   planIterations?: number;
+  /** The orchestrator started this ticket's session: its later jobs stay the orchestrator's. */
+  orchestratorOwned?: boolean;
   /** epoch ms the ticket's last job ended (completed, failed, cancelled). Drives cleanup. */
   lastJobFinishedAt?: number;
   updatedAt?: number;
@@ -73,6 +75,7 @@ const TrackedTicketSchema = z.object({
   agentCwd: z.string().nullable().optional(),
   lastJobKind: z.enum(["plan", "implement", "revise_plan", "review_fixes", "ci_fix", "answer_resume"]).optional(),
   planIterations: z.number().optional(),
+  orchestratorOwned: z.boolean().optional(),
   lastJobFinishedAt: z.number().optional(),
   updatedAt: z.number().optional(),
 });

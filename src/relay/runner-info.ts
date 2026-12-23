@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { CliRunnerRegisterMsg } from "./relay-protocol.js";
 import { cappedMachineLabel } from "./machine-label.js";
+import { ORCHESTRATOR_HANDOFF_CAPABILITY } from "../contracts/board-ticket.js";
 
 const execFile = promisify(execFileCb);
 
@@ -84,6 +85,8 @@ export interface RunnerRegistrationInput {
    * workspace: a missing value means personal, to this relay and older ones.
    */
   workspaceId?: string;
+  /** Read when the message is complete, so it says what is true when it leaves. Omitted: no orchestrator in this process. */
+  orchestratorRunning?: () => boolean;
 }
 
 function labelField(label: string | undefined): { label?: string } {
@@ -109,6 +112,8 @@ export async function buildRunnerRegisterMsg(input: RunnerRegistrationInput): Pr
       // orgId stays null: the relay derives the org from workspaceId and keeps
       // it only for a verified member. Relays that predate workspaces ignore it.
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      capabilities: [ORCHESTRATOR_HANDOFF_CAPABILITY],
+      orchestrator: { running: input.orchestratorRunning?.() ?? false },
     },
   };
 }

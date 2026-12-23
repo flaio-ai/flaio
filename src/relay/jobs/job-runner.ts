@@ -26,7 +26,7 @@ import { isPrJobKind, type Job, type JobKind, type TicketAgentSession, type Tick
 import type { SessionOutcome } from "../../contracts/supervisor.js";
 import { TICKET_WORKSPACE_DIR, TICKET_WORKSPACE_FILES, type FlaioMcpToolName } from "../../contracts/mcp-tools.js";
 import { ticketPhaseBus, type TicketPhaseBus, type TicketPhaseBusEvents } from "../../contracts/ticket-phase-bus.js";
-import { isSafeAgentArg, type AgentStatus, type BaseDriver, type TicketSpawnConfig, type TicketSpawnOptions } from "../../agents/drivers/base-driver.js";
+import { isSafeAgentArg, type AgentStatus, type BaseDriver, type TicketSpawnConfig } from "../../agents/drivers/base-driver.js";
 import type { AgentSessionInfo } from "../../agents/agent-session.js";
 import {
   DEFAULT_DRIVER_NAME,
@@ -46,6 +46,7 @@ import {
   type McpSpawnConfigProvider,
   type TicketWorkspaceWriter,
 } from "./job-seams.js";
+import type { JobAgentSession, ResolvedWorktree } from "./job-host.js";
 import { buildJobPrompt, isPlanKind } from "./job-prompts.js";
 import { PrJobRunner, type PrJobOptions } from "./pr-job-runner.js";
 import { describeTicketPush, type TicketBranchState, type TicketGitOps } from "./ticket-git.js";
@@ -59,26 +60,9 @@ import {
   type RunJobOptions,
 } from "./legacy-mapper.js";
 
+export type { JobAgentSession, ResolvedWorktree } from "./job-host.js";
+
 const debugLog = makeDebugLog("jobs");
-
-/** The subset of AgentSession the runner uses (lets tests pass a fake). */
-export interface JobAgentSession {
-  readonly id: string;
-  readonly status: AgentStatus;
-  startTicket(options: Omit<TicketSpawnOptions, "cwd">, extraEnv?: Record<string, string>): Promise<TicketSpawnConfig>;
-  write(data: string): void;
-  onRawData(listener: (data: string) => void): () => void;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors EventEmitter's signature
-  on(event: string, listener: (...args: any[]) => void): unknown;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors EventEmitter's signature
-  removeListener(event: string, listener: (...args: any[]) => void): unknown;
-}
-
-export interface ResolvedWorktree {
-  effectiveCwd: string;
-  worktreePath: string | null;
-  branchName: string | null;
-}
 
 export interface JobRunnerDeps {
   send(msg: CliToRelayMsg): void;
@@ -87,7 +71,7 @@ export interface JobRunnerDeps {
   resolveWorktree(resolvedCwd: string, ticketId: string, useWorktree: boolean, naming: TicketBranchNaming): Promise<ResolvedWorktree>;
   getDriver(name: string): BaseDriver | undefined;
   /** Create (but do not start) a PTY-hosted agent session. */
-  createSession(driverName: string, cwd: string, opts: { print: boolean }): JobAgentSession | null;
+  createSession(driverName: string, cwd: string, opts: { print: boolean; forOrchestrator?: boolean }): JobAgentSession | null;
   getSession(sessionId: string): JobAgentSession | null;
   closeSession(sessionId: string): void;
   /**
@@ -453,6 +437,13 @@ export class JobRunner {
     return this.spawnRun(ctx, false);
   }
 
+  /** Send the claims of running jobs that came with a handoff block again (after a reconnect). */
+  repeatHandoffClaims(): void {
+    [...this.runs.values()]
+      .filter((run) => !run.finished && !run.legacy && run.ctx.options.handoffReport)
+      .forEach((run) => this.handleDuplicate(run.ctx.msg));
+  }
+
   /** relay_cancel_job: stop the agent for that job. */
   cancelJob(msg: RelayCancelJobMsg): boolean {
     if (this.prJobs.cancel(msg)) return true;
@@ -570,6 +561,7 @@ export class JobRunner {
       debugLog(`jobs: duplicate relay_run_job ${job.id} (running) — re-sending cli_job_claimed`);
       this.deps.send({
         type: "cli_job_claimed",
+        ...handoffClaim(run.ctx.options),
         jobId: job.id,
         ticketId: ticket.id,
         runnerId: run.ctx.runnerId,
@@ -734,6 +726,7 @@ export class JobRunner {
       : buildJobPrompt(job, {
           ticketId: ticket.id,
           ticketTitle: ticket.title,
+          orchestratorNote: options.orchestratorNote,
           resumed: resume,
           freshAfterPrevious: !resume && hadPrevious,
           hasMcp,
@@ -742,7 +735,7 @@ export class JobRunner {
           flaioPushes: !!ctx.git && isCodeChangingJob(job),
         });
 
-    const session = this.deps.createSession(ctx.driverName, ctx.workdir, { print });
+    const session = this.deps.createSession(ctx.driverName, ctx.workdir, { print, ...(options.parent ? { forOrchestrator: true } : {}) });
     if (!session) {
       this.releaseMcp(ctx);
       this.reportStartFailure(job, legacy, `Failed to create agent session (driver "${ctx.driverName}")`);
@@ -772,6 +765,7 @@ export class JobRunner {
       aliases: new Set(),
     };
     this.runs.set(ticket.id, run);
+    options.parent?.adopt(session.id);
 
     if (legacy) {
       this.deps.send({
@@ -784,6 +778,7 @@ export class JobRunner {
     } else {
       this.deps.send({
         type: "cli_job_claimed",
+        ...handoffClaim(options),
         jobId: job.id,
         ticketId: ticket.id,
         runnerId: ctx.runnerId,
@@ -1452,6 +1447,10 @@ export class JobRunner {
     });
     this.sendLegacyStatus(run, "done");
   }
+}
+
+function handoffClaim({ handoffReport }: RunJobOptions): Pick<CliJobClaimedMsg, "handoff"> {
+  return handoffReport ? { handoff: handoffReport } : {};
 }
 
 function safeDispose(mcp: McpSpawnConfig | undefined): void {

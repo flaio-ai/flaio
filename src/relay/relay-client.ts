@@ -38,7 +38,12 @@ import { settingsStore } from "../store/settings-store.js";
 import { getAllDrivers, getDriver } from "../agents/agent-registry.js";
 import { JobRunner } from "./jobs/job-runner.js";
 import { flaioTicketGit } from "./jobs/ticket-git.js";
+import { createJobSession } from "./jobs/job-session.js";
+import { createBoardTicketDesk } from "./board-ticket-wiring.js";
+import type { BoardTicketDesk } from "../orchestrator/board-tickets/desk.js";
+import { isOrchestratorRunning } from "../orchestrator/board-tickets/running.js";
 import { buildRunnerRegisterMsg } from "./runner-info.js";
+import { startRunnerHeartbeat } from "./runner-heartbeat.js";
 import { machineLabel } from "./machine-label.js";
 import { registrationWorkspaceId } from "../account/workspace-selection.js";
 import { flushSessionSummaries, markSessionOutcome, startSessionSummaries } from "./session-summary.js";
@@ -314,9 +319,11 @@ export class RelayClient extends EventEmitter {
 
   // Ticket job path (session continuity)
   private jobRunner: JobRunner;
+  /** Tickets assigned from the board to this machine's orchestrator. */
+  private readonly boardTickets: BoardTicketDesk;
 
   // Runner presence for the job orchestrator
-  private runnerHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private stopRunnerHeartbeat: (() => void) | null = null;
   private readonly runnerHeartbeatMs: number;
   static readonly RUNNER_HEARTBEAT_MS = 30_000;
 
@@ -326,6 +333,7 @@ export class RelayClient extends EventEmitter {
     const maxKB = settingsStore.getState().config.relay.maxReplayBufferKB;
     this.replayBuffer = new ReplayBuffer(maxKB);
     this.jobRunner = this.createJobRunner();
+    this.boardTickets = createBoardTicketDesk({ send: (msg) => this.send(msg), runner: this.jobRunner });
     teamMemory.setSender((msg) => this.send(msg));
     productAsk.setSender((msg) => this.send(msg));
   }
@@ -376,6 +384,7 @@ export class RelayClient extends EventEmitter {
     if (!this.started) return;
     this.started = false;
     this.shouldReconnect = false;
+    this.boardTickets.dropAll();
 
     // First, while the socket is still open; the work below gives it time to leave.
     if (options.shuttingDown) {
@@ -1002,6 +1011,7 @@ export class RelayClient extends EventEmitter {
         maxConcurrent: settingsStore.getState().config.agents.maxConcurrentJobs,
         label: machineLabel(settingsStore.getState().config.relay, process.env),
         workspaceId: registrationWorkspaceId(settingsStore.getState().config.workspace, getCurrentUid()),
+        orchestratorRunning: isOrchestratorRunning,
       });
     } catch (err) {
       debugLog(`relay: building runner registration failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -1010,37 +1020,29 @@ export class RelayClient extends EventEmitter {
     // The connection changed while gathering: the new one registers itself.
     if (!ws || this.ws !== ws) return;
     // Read the job list only now: it must match what is running when the message leaves.
-    this.send({ ...msg, activeJobIds: this.jobRunner.activeJobIds() });
+    this.send({ ...msg, activeJobIds: this.boardTickets.activeJobIds() });
+    this.boardTickets.repeatClaims();
     debugLog(`relay: registered runner ${msg.runner.id} (drivers: ${msg.runner.drivers.join(", ") || "none"})`);
 
-    const runnerId = msg.runner.id;
-    this.runnerHeartbeatTimer = setInterval(() => {
-      if (this.ws !== ws) {
-        this.clearRunnerHeartbeat();
-        return;
-      }
-      this.send({
-        type: "cli_runner_heartbeat",
-        runnerId,
-        activeJobs: this.jobRunner.activeJobCount(),
-        activeJobIds: this.jobRunner.activeJobIds(),
-      });
-    }, this.runnerHeartbeatMs);
-    this.runnerHeartbeatTimer.unref?.();
+    this.stopRunnerHeartbeat = startRunnerHeartbeat({
+      runnerId: msg.runner.id,
+      intervalMs: this.runnerHeartbeatMs,
+      desk: this.boardTickets,
+      isConnected: () => this.ws === ws,
+      send: (heartbeat) => this.send(heartbeat),
+    });
   }
 
   private clearRunnerHeartbeat(): void {
-    if (this.runnerHeartbeatTimer) {
-      clearInterval(this.runnerHeartbeatTimer);
-      this.runnerHeartbeatTimer = null;
-    }
+    this.stopRunnerHeartbeat?.();
+    this.stopRunnerHeartbeat = null;
   }
 
   /** Remove tickets (and clean worktrees) whose last job ended long ago. */
   private async cleanupTickets(opts: { retentionMs: number; only?: string[] }): Promise<void> {
     try {
       const { removed, kept } = await cleanupTickets(
-        { tracker: ticketTracker, isBusy: (id) => this.jobRunner.isTicketBusy(id) },
+        { tracker: ticketTracker, isBusy: (id) => this.jobRunner.isTicketBusy(id) || this.boardTickets.heldTicket(id) !== null },
         opts,
       );
       if (removed.length || kept.length) {
@@ -1281,9 +1283,7 @@ export class RelayClient extends EventEmitter {
       resolveWorktree: (resolvedCwd, ticketId, useWorktree, naming) =>
         this.resolveWorktree(resolvedCwd, ticketId, useWorktree, naming),
       getDriver: (name) => getDriver(name),
-      // Print-mode runs: minimal scrollback (raw output is captured separately)
-      createSession: (driverName, cwd, { print }) =>
-        appStore.getState().createSession(driverName, cwd, undefined, undefined, print ? 1 : undefined, "job"),
+      createSession: createJobSession,
       getSession: (sessionId) => getSessionInstance(sessionId),
       closeSession: (sessionId) => appStore.getState().closeSession(sessionId),
       markSessionOutcome: (sessionId, outcome) => markSessionOutcome(sessionId, outcome),
@@ -1309,11 +1309,11 @@ export class RelayClient extends EventEmitter {
 
   private handleRunJob(msg: RelayRunJobMsg): void {
     debugLog(`relay: run job ${msg.job.id} (${msg.job.kind}) ticket=${msg.ticket.id}`);
-    this.runJobSafely("relay_run_job", () => this.jobRunner.runJob(msg));
+    this.runJobSafely("relay_run_job", () => this.boardTickets.take(msg));
   }
 
   private handleCancelJob(msg: RelayCancelJobMsg): void {
-    if (this.jobRunner.cancelJob(msg)) return;
+    if (this.boardTickets.cancel(msg) || this.jobRunner.cancelJob(msg)) return;
     // Nothing running: a cancel for a finished ticket means the platform is
     // done with it — drop its local state now (unsaved work is kept).
     if (ticketTracker.get(msg.ticketId)?.status === "done") {

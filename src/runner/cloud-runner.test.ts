@@ -220,6 +220,23 @@ describe("CloudRunner", () => {
     expect(relay.ofType("cli_job_usage")).toHaveLength(1);
   });
 
+  it("reports nothing about an orchestrator in its heartbeats", async () => {
+    const relay = standardRelay();
+    const h = harness(relay, {
+      config: { heartbeatMs: 5 },
+      onRun: (ctx) => {
+        void vi.waitFor(() => expect(relay.ofType("cli_runner_heartbeat").length).toBeGreaterThan(0)).finally(() => completeJob(ctx));
+      },
+    });
+    expect(await h.runner.run()).toBe(RUNNER_EXIT.OK);
+    expect(relay.ofType("cli_runner_heartbeat")[0]).toEqual({
+      type: "cli_runner_heartbeat",
+      runnerId: expect.any(String),
+      activeJobs: expect.any(Number),
+      activeJobIds: expect.any(Array),
+    });
+  });
+
   it("runs the assigned job end to end and reports usage", async () => {
     const relay = standardRelay();
     const h = harness(relay, { onRun: (ctx) => queueMicrotask(() => completeJob(ctx)) });
@@ -234,6 +251,9 @@ describe("CloudRunner", () => {
     expect(reg.runner.kind).toBe("cloud");
     expect(reg.runner.repos).toEqual(["github.com/acme/web"]);
     expect(reg.runner.maxConcurrent).toBe(1);
+    // A cloud runner has no orchestrator and must never look like a machine that has one.
+    expect(reg.runner).not.toHaveProperty("capabilities");
+    expect(reg.runner).not.toHaveProperty("orchestrator");
 
     const ran = h.jobRunner.runJob.mock.calls[0][0] as RelayRunJobMsg;
     expect(ran.ticket.driverName).toBe("opencode");

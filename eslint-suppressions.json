@@ -411,10 +411,10 @@
   },
   "src/orchestrator/tools.ts": {
     "functional/immutable-data": {
-      "count": 5
+      "count": 4
     },
     "functional/no-let": {
-      "count": 3
+      "count": 2
     },
     "functional/no-loop-statements": {
       "count": 4
