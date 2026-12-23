@@ -2,7 +2,7 @@ import http from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import * as Sentry from "@sentry/node";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sentryOptions } from "../analytics/sentry.js";
 import { openProviderAccess } from "./agent-env.js";
 import { startCredentialForwarder, upstreamUrl } from "./credential-forwarder.js";
@@ -116,6 +116,14 @@ describe("credential forwarder", () => {
       expect(upstream.seen).toEqual([]);
     },
   );
+
+  it("listens on the loopback address only", async () => {
+    const createServer = vi.spyOn(http, "createServer");
+    const forwarder = await forwarderTo("http://127.0.0.1:1");
+    const server = createServer.mock.results.at(-1)?.value as http.Server;
+    createServer.mockRestore();
+    expect(server.address()).toMatchObject({ address: "127.0.0.1", family: "IPv4", port: Number(new URL(forwarder.url).port) });
+  });
 
   it("streams: a chunk arrives while the upstream is still answering", async () => {
     let finish = () => {};
