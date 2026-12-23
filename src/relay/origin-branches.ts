@@ -39,6 +39,22 @@ export async function fetchFromOrigin(repoRoot: string, branchName: string): Pro
   return trackingRef;
 }
 
+const DEFAULT_BRANCH_LINE = /^ref: refs\/heads\/(\S+)\tHEAD$/m;
+
+/** The branch origin's HEAD names, asked now: refs/remotes/origin/HEAD is absent or stale in many checkouts. Rejects when origin names none. */
+async function defaultBranchOfOrigin(repoRoot: string): Promise<string> {
+  const options = await originOptions(repoRoot, REMOTE_CHECK_TIMEOUT_MS);
+  const { stdout } = await runSafeGit(repoRoot, ["ls-remote", "--symref", ORIGIN, "HEAD"], options);
+  const name = DEFAULT_BRANCH_LINE.exec(stdout)?.[1];
+  if (name === undefined) throw new Error("origin names no default branch");
+  return name;
+}
+
+/** Fetches origin's default branch and answers its remote-tracking ref. Rejects when it cannot be determined or fetched. */
+export async function fetchDefaultBranch(repoRoot: string): Promise<string> {
+  return fetchFromOrigin(repoRoot, await defaultBranchOfOrigin(repoRoot));
+}
+
 /** The commit a ref points at. Rejects when there is none. */
 export async function commitOf(repoRoot: string, ref: string): Promise<string> {
   const { stdout } = await runSafeGit(repoRoot, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
@@ -46,14 +62,13 @@ export async function commitOf(repoRoot: string, ref: string): Promise<string> {
 }
 
 const NOT_AN_ANCESTOR = 1;
-const MISSING_COMMIT = 128;
 
-/** True only when git finds `sha` in the history of `tip`; a commit this repository does not have is not in it. */
+/** Whether git finds `sha` in the history of `tip`. Rejects when git cannot tell, also when a commit is missing here. */
 export async function containsCommit(repoRoot: string, tip: string, sha: string): Promise<boolean> {
   return runSafeGit(repoRoot, ["merge-base", "--is-ancestor", sha, tip])
     .then(() => true)
     .catch((err: { code?: unknown }) => {
-      if (err.code === NOT_AN_ANCESTOR || err.code === MISSING_COMMIT) return false;
+      if (err.code === NOT_AN_ANCESTOR) return false;
       throw err;
     });
 }

@@ -343,6 +343,49 @@ describe("createWorktree with a ticket key", () => {
       await expectNotAdopted(fromRelay({ pushedHead: pushedHead.slice(0, 12) }), pushedHead);
     });
 
+    /** Flaio's branch is merged on origin and deleted there; main then moves on. */
+    const mergeAndDelete = (how: "--no-ff" | "--ff-only", movesOn: boolean): void => {
+      const reviewer = clone("reviewer");
+      git(reviewer, "merge", "-q", how, "--no-edit", `origin/${BRANCH}`);
+      if (movesOn) commit(reviewer, "later.txt");
+      git(reviewer, "push", "-q", "origin", "main", `:refs/heads/${BRANCH}`);
+    };
+
+    it.each([
+      ["a merge commit", "--no-ff", false],
+      ["a merge commit, with later work on main", "--no-ff", true],
+      ["a fast-forward, so that it is main's tip", "--ff-only", false],
+    ] as const)("does not adopt a branch a person made from main after Flaio's was merged with %s", async (_name, how, movesOn) => {
+      mergeAndDelete(how, movesOn);
+      const theirs = personPushes("origin/main");
+      await expectNotAdopted(fromRelay(), theirs);
+    });
+
+    it("does not adopt a branch made from a default branch that is not called main", async () => {
+      git(origin, "branch", "trunk", "main");
+      git(origin, "symbolic-ref", "HEAD", "refs/heads/trunk");
+      git(origin, "update-ref", "refs/heads/trunk", pushedHead);
+      await expectNotAdopted(fromRelay(), pushedHead);
+    });
+
+    it.each([
+      ["is detached", () => git(origin, "update-ref", "--no-deref", "HEAD", "main")],
+      ["names a branch that does not exist", () => git(origin, "symbolic-ref", "HEAD", "refs/heads/gone")],
+    ])("does not adopt a branch when origin's HEAD %s", async (_name, breakHead) => {
+      breakHead();
+      await expectNotAdopted(fromRelay(), pushedHead);
+    });
+
+    it("does not adopt a branch when the default branch cannot be fetched", async () => {
+      const other = clone("other");
+      commit(other, "main-moved.txt");
+      git(other, "push", "-q", "origin", "main");
+      const lock = path.join(second, ".git", "refs", "remotes", "origin", "main.lock");
+      fs.mkdirSync(path.dirname(lock), { recursive: true });
+      fs.writeFileSync(lock, "");
+      await expectNotAdopted(fromRelay(), pushedHead);
+    });
+
     it("does not adopt a branch that exists here without the mark", async () => {
       git(second, "branch", "--no-track", BRANCH, `origin/${BRANCH}`);
       expect(await createWorktree(second, "t1", fromRelay())).toMatchObject({ branchName: "ticket/t1" });

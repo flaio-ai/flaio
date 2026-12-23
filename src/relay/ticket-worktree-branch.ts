@@ -7,8 +7,9 @@
 // claim is not a push and a fetched branch carries no mark, so a key-named one
 // may be a person's. It is adopted (marked, continued and pushed to) only when
 // it contains the last commit a job of this ticket pushed, as the relay reports
-// it; commits a person added on top are kept and continued. Otherwise its
-// commits go on `ticket/<id>`, and it is neither marked nor pushed to.
+// it, and origin's default branch does not: once merged, that commit is in every
+// branch a person makes from there. Commits a person added on top are kept and
+// continued. When git cannot tell, it is not adopted. Otherwise its commits go on `ticket/<id>`, and it is neither marked nor pushed to.
 // Otherwise the branch is named by the key. Any other key-named branch that exists
 // here or on origin without this ticket's mark belongs to a person: it is
 // never adopted, and the ticket gets `ticket/<id>` instead. So it does when
@@ -19,7 +20,7 @@
 import { makeDebugLog } from "../connectors/debug.js";
 import { branchesMarkedFor, markBranch, readBranchMarks } from "./branch-marks.js";
 import { gitFailureReason } from "./git-error.js";
-import { commitOf, containsCommit, fetchFromOrigin, isOnOrigin, refsUnder } from "./origin-branches.js";
+import { commitOf, containsCommit, fetchDefaultBranch, fetchFromOrigin, isOnOrigin, refsUnder } from "./origin-branches.js";
 import { runSafeGit } from "./safe-git.js";
 import { isBranchNameTaken, isCommitSha, isKeyedBranchName, keyedBranchName, type TicketBranchNaming } from "./ticket-branch.js";
 
@@ -90,13 +91,22 @@ async function fetchRecorded(repoRoot: string, branchName: string): Promise<stri
   return fetchFromOrigin(repoRoot, branchName);
 }
 
+/** Why the relay's pushed head does not make the fetched tip this ticket's work; null when it does. */
+async function reasonNotToAdopt(repoRoot: string, tip: string, pushedHead: string): Promise<string | null> {
+  if (!(await containsCommit(repoRoot, tip, pushedHead))) return `it does not contain ${pushedHead}, the last commit Flaio pushed`;
+  const defaultBranch = await fetchDefaultBranch(repoRoot);
+  if (await containsCommit(repoRoot, defaultBranch, pushedHead)) return `${pushedHead}, the last commit Flaio pushed, is already on ${defaultBranch}`;
+  return null;
+}
+
 /** The fetched recorded branch as the ticket's own; null when nothing proves that a job of this ticket pushed it. */
 async function adoptFetchedBranch(repoRoot: string, recorded: string, trackingRef: string, { manifestKey, naming }: TicketBranchRequest): Promise<WorktreeBranch | null> {
   const { pushedHead } = naming;
   if (!isKeyedBranchName(recorded) || !isCommitSha(pushedHead)) return null;
   const tip = await commitOf(repoRoot, trackingRef);
-  if (!(await containsCommit(repoRoot, tip, pushedHead))) {
-    debugLog(`worktree: ${recorded} on origin does not contain ${pushedHead}, the last commit Flaio pushed; not adopting it`);
+  const reason = await reasonNotToAdopt(repoRoot, tip, pushedHead);
+  if (reason !== null) {
+    debugLog(`worktree: not adopting ${recorded} from origin: ${reason}`);
     return null;
   }
   await createMarkedBranch(repoRoot, recorded, manifestKey, tip);

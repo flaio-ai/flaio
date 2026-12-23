@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const logged = vi.hoisted(() => [] as string[]);
 vi.mock("../connectors/debug.js", () => ({ DEBUG: true, makeDebugLog: () => (msg: string) => void logged.push(msg) }));
-vi.mock("./origin-branches.js", () => ({ refsUnder: vi.fn(async () => []), isOnOrigin: vi.fn(), fetchFromOrigin: vi.fn(), commitOf: vi.fn(), containsCommit: vi.fn() }));
+vi.mock("./origin-branches.js", () => ({ refsUnder: vi.fn(async () => []), isOnOrigin: vi.fn(), fetchFromOrigin: vi.fn(), fetchDefaultBranch: vi.fn(), commitOf: vi.fn(), containsCommit: vi.fn() }));
 vi.mock("./branch-marks.js", () => ({ branchesMarkedFor: () => [], readBranchMarks: async () => new Map(), markBranch: vi.fn() }));
 vi.mock("./safe-git.js", async (original) => ({ ...(await original<object>()), runSafeGit: vi.fn() }));
 
-import { containsCommit, fetchFromOrigin, isOnOrigin } from "./origin-branches.js";
+import { markBranch } from "./branch-marks.js";
+import { commitOf, containsCommit, fetchDefaultBranch, fetchFromOrigin, isOnOrigin } from "./origin-branches.js";
 import { runSafeGit } from "./safe-git.js";
 import { branchForWorktree } from "./ticket-worktree-branch.js";
 
@@ -47,5 +48,51 @@ describe("what the debug log says about a failed git call", () => {
     expect(said).toContain(reason);
     expect(said).not.toContain("s3cret");
     expect(said).not.toContain("extraHeader");
+  });
+});
+
+describe("a recorded branch with a pushed head", () => {
+  const PUSHED = "a".repeat(40);
+  const BRANCH = "PAY-12-fix-login";
+  const adopt = () => branchFor(BRANCH, PUSHED);
+  const startOfNewBranch = () => vi.mocked(runSafeGit).mock.calls.map(([, args]) => args.at(-1));
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(isOnOrigin).mockResolvedValue(true);
+    vi.mocked(fetchFromOrigin).mockResolvedValue(`refs/remotes/origin/${BRANCH}`);
+    vi.mocked(commitOf).mockResolvedValue("b".repeat(40));
+    vi.mocked(fetchDefaultBranch).mockResolvedValue("refs/remotes/origin/main");
+    vi.mocked(containsCommit).mockImplementation(async (_repo, tip) => tip !== "refs/remotes/origin/main");
+    vi.mocked(markBranch).mockResolvedValue(undefined);
+    vi.mocked(runSafeGit).mockResolvedValue({ stdout: "", stderr: "" });
+  });
+
+  it("is adopted when it contains the commit and the default branch does not", async () => {
+    expect(await adopt()).toEqual({ branchName: BRANCH, exists: true });
+    expect(markBranch).toHaveBeenCalledWith("/repo", BRANCH, "t1");
+  });
+
+  it.each([
+    ["timed out", timedOut],
+    ["was refused", refused],
+  ])("is not adopted when fetching the default branch %s", async (_name, err) => {
+    vi.mocked(fetchDefaultBranch).mockRejectedValue(err);
+    expect(await adopt()).toEqual({ branchName: "ticket/t1", exists: true });
+    expect(startOfNewBranch()).toEqual([`refs/remotes/origin/${BRANCH}`]);
+    expect(markBranch).not.toHaveBeenCalled();
+  });
+
+  it("is not adopted when fetching it timed out", async () => {
+    vi.mocked(fetchFromOrigin).mockRejectedValue(timedOut);
+    expect(await adopt()).toEqual({ branchName: "ticket/t1", exists: true });
+    expect(startOfNewBranch()).toEqual(["HEAD"]);
+    expect(markBranch).not.toHaveBeenCalled();
+  });
+
+  it("is not adopted when git fails to compare the commit with the default branch", async () => {
+    vi.mocked(containsCommit).mockResolvedValueOnce(true).mockRejectedValueOnce(refused);
+    expect(await adopt()).toEqual({ branchName: "ticket/t1", exists: true });
+    expect(markBranch).not.toHaveBeenCalled();
   });
 });
