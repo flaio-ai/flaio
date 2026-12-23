@@ -106,6 +106,17 @@ describe("credential forwarder", () => {
     expect(upstream.seen).toEqual([]);
   });
 
+  it.each(["..%2f..%2fadmin", "..%2F..%2Fadmin", "..%5c..%5Cadmin", "%252e%252e/admin", "messages?next=..%2fadmin"])(
+    "answers 404 for %s: an upstream that decodes it could leave the base path",
+    async (target) => {
+      const upstream = await fakeUpstream();
+      const { url } = await forwarderTo(upstream.origin);
+      const { origin, pathname } = new URL(url);
+      expect((await rawRequest(origin, { path: `${pathname}/${target}` })).status).toBe(404);
+      expect(upstream.seen).toEqual([]);
+    },
+  );
+
   it("streams: a chunk arrives while the upstream is still answering", async () => {
     let finish = () => {};
     const upstream = await fakeUpstream((_req, res) => {

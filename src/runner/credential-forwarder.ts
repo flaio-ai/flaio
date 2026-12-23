@@ -15,6 +15,9 @@ import * as Sentry from "@sentry/node";
 
 const LOOPBACK = "127.0.0.1";
 
+/** Encoded "/", "\" and "%": an upstream that decodes them again could read a path outside the base path. */
+const ENCODED_SEPARATOR = /%(?:2f|5c|25)/i;
+
 const HOP_BY_HOP_HEADERS: readonly string[] = [
   "connection",
   "keep-alive",
@@ -56,10 +59,10 @@ function toUpstreamBase(baseUrl: string): URL {
   return url;
 }
 
-/** Upstream URL of a request target, or null when it is outside the nonce or climbs out of the base path. */
+/** Upstream URL of a request target, or null when it is outside the nonce or could climb out of the base path. */
 export function upstreamUrl(base: URL, nonce: string, target: string): URL | null {
   const prefix = `/${nonce}/`;
-  if (!target.startsWith(prefix)) return null;
+  if (!target.startsWith(prefix) || ENCODED_SEPARATOR.test(target)) return null;
   const basePath = `${base.pathname.replace(/\/+$/, "")}/`;
   const url = toUrl(`${base.origin}${basePath}${target.slice(prefix.length)}`);
   return url?.pathname.startsWith(basePath) ? url : null;
