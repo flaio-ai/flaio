@@ -4,6 +4,7 @@ import type { CliToRelayMsg, RelayToCliMsg } from "../relay/relay-protocol.js";
 import { HandoffNoteSchema, type HandoffNote } from "./handoff.js";
 import {
   FLAIO_MCP_CORE_TOOLS,
+  FLAIO_MCP_BOARD_TOOLS,
   FLAIO_MCP_MEMORY_TOOLS,
   FLAIO_MCP_ORCHESTRATOR_TOOLS,
   FLAIO_MCP_PENDING_TOOLS,
@@ -59,12 +60,12 @@ describe("orchestrator, team memory and handoff tool contracts", () => {
     ]);
     expect(sorted(FLAIO_MCP_MEMORY_TOOLS)).toEqual(["cite_team_memory", "propose_memory", "search_team_memory"]);
     expect(sorted(Object.keys(FLAIO_MCP_TOOLS))).toEqual(
-      sorted([...FLAIO_MCP_CORE_TOOLS, ...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, "ask_product"]),
+      sorted([...FLAIO_MCP_CORE_TOOLS, ...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, "ask_product", ...FLAIO_MCP_BOARD_TOOLS]),
     );
   });
 
-  it("puts team memory in the ticket, orchestrator and session toolsets only", () => {
-    for (const tool of FLAIO_MCP_MEMORY_TOOLS) {
+  it("puts team memory and create_ticket in the ticket, orchestrator and session toolsets only", () => {
+    for (const tool of [...FLAIO_MCP_MEMORY_TOOLS, ...FLAIO_MCP_BOARD_TOOLS]) {
       expect(toolsetAllows("ticket", tool)).toBe(true);
       expect(toolsetAllows(undefined, tool)).toBe(true);
       expect(toolsetAllows("orchestrator", tool)).toBe(true);
@@ -72,9 +73,9 @@ describe("orchestrator, team memory and handoff tool contracts", () => {
       expect(toolsetAllows("pr_review", tool)).toBe(false);
       expect(toolsetAllows("pr_fix", tool)).toBe(false);
     }
-    expect(sorted(FLAIO_MCP_TOOLSETS.session)).toEqual(sorted(FLAIO_MCP_MEMORY_TOOLS));
+    expect(sorted(FLAIO_MCP_TOOLSETS.session)).toEqual(sorted([...FLAIO_MCP_MEMORY_TOOLS, ...FLAIO_MCP_BOARD_TOOLS]));
     expect(sorted(FLAIO_MCP_TOOLSETS.orchestrator)).toEqual(
-      sorted([...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, "ask_product"]),
+      sorted([...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, "ask_product", ...FLAIO_MCP_BOARD_TOOLS]),
     );
   });
 

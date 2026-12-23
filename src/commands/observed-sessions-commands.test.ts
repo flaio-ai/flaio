@@ -78,8 +78,9 @@ describe("runSetupCommand", () => {
 
 describe("runDaemonCommand", () => {
   it("exits with the daemon's code after flushing analytics", async () => {
-    await expect(runDaemonCommand()).rejects.toEqual(new Exit(3));
+    await expect(runDaemonCommand("9.9.9")).rejects.toEqual(new Exit(3));
     expect(analytics.shutdownAnalytics).toHaveBeenCalled();
+    expect(daemon.runDaemon).toHaveBeenCalledWith("9.9.9");
   });
 });
 

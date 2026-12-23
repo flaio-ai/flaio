@@ -40,9 +40,9 @@ export async function runSetupCommand(opts: SetupCliOptions): Promise<void> {
 }
 
 /** Runs the daemon until it stops, flushes analytics, and exits with its code. */
-export async function runDaemonCommand(): Promise<void> {
+export async function runDaemonCommand(version: string): Promise<void> {
   const { runDaemon } = await import("../daemon/daemon.js");
-  const code = await runDaemon();
+  const code = await runDaemon(version);
   await shutdownAnalytics().catch(() => {});
   process.exit(code);
 }
@@ -60,9 +60,23 @@ export function registerSetupCommand(program: Command): void {
     .action(runSetupCommand);
 }
 
-export function registerDaemonCommand(program: Command): void {
+export function registerDaemonCommand(program: Command, version: string): void {
   program
     .command("daemon")
     .description("Run the observed-sessions daemon (Claude Code sessions Flaio did not start); normally started by `flaio setup --global`")
-    .action(runDaemonCommand);
+    .action(() => runDaemonCommand(version));
+}
+
+/** Fire and forget: restart the background daemon when it runs another version. Never throws, writes nothing. */
+export function startDaemonFreshnessCheck(version: string): void {
+  void import("../daemon/daemon-freshness-default.js")
+    .then(({ checkDaemonFreshness }) => checkDaemonFreshness(version))
+    .catch(() => {});
+}
+
+/** The one-line daemon state for `flaio status`, after bringing it up to date. */
+export function daemonStatusLine(version: string): Promise<string> {
+  return import("../daemon/daemon-freshness-default.js")
+    .then(({ daemonFreshnessLine }) => daemonFreshnessLine(version))
+    .catch(() => "Daemon: unknown");
 }

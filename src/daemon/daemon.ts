@@ -23,6 +23,7 @@ import { isUserMcpRegistered } from "./global-setup.js";
 import { DaemonMcpBridge } from "./mcp-bridge.js";
 import { TeamMemory } from "../memory/team-memory.js";
 import { relayEndpoint } from "../relay/endpoints.js";
+import { createTicketFromTool, relayTicketDeps } from "../work-items/index.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -63,7 +64,7 @@ export interface DaemonHandle {
 }
 
 /** Start the daemon. Resolves once the socket listens; rejects if another daemon owns it. */
-export async function startDaemon(opts: { socketPath?: string } = {}): Promise<DaemonHandle> {
+export async function startDaemon(opts: { version: string; socketPath?: string }): Promise<DaemonHandle> {
   if (!settingsStore.getState().loaded) settingsStore.getState().load();
   const socketPath = opts.socketPath ?? process.env.FLAIO_DAEMON_SOCKET ?? defaultDaemonSocketPath();
   const toolsAvailable = await isUserMcpRegistered().catch(() => false);
@@ -122,7 +123,7 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
     },
   });
 
-  // Team memory tools of the user-scope flaio MCP server (src/daemon/mcp-bridge.ts).
+  // Tools of the user-scope flaio MCP server (src/daemon/mcp-bridge.ts).
   const memory = new TeamMemory({
     isEnabled: memoryEnabled,
     isRelayConnected: () => relay.ready,
@@ -132,22 +133,29 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
   memory.setSender((msg) => {
     if (!relay.send(msg)) log(`${msg.type} dropped: relay not connected`);
   });
+  const ticketDeps = relayTicketDeps(() => loadConfig().workspace);
   const mcpBridge = new DaemonMcpBridge({
     memory,
     findSession: (pid, cwd) => sessions.findSession(pid, cwd),
     isEnabled: memoryEnabled,
+    canCreateTickets: () => ownUid() !== null,
+    createTicket: (caller, input) => {
+      storedToken();
+      return createTicketFromTool(ticketDeps, caller, input);
+    },
   });
 
   const server = new DaemonSocketServer({
     socketPath,
     onRequest: (msg, conn) => sessions.handleHook(msg, conn),
     onMcpRequest: (msg) => mcpBridge.handle(msg),
+    version: opts.version,
     log,
   });
   await server.start();
   relay.start();
   const sweep = setInterval(() => sessions.sweep(), LIVENESS_INTERVAL_MS);
-  log(`listening on ${socketPath}`);
+  log(`listening on ${socketPath} (v${opts.version})`);
 
   return {
     socketPath,
@@ -161,9 +169,9 @@ export async function startDaemon(opts: { socketPath?: string } = {}): Promise<D
   };
 }
 
-/** `flaio daemon`: run until SIGINT/SIGTERM. Resolves with the exit code. */
-export async function runDaemon(): Promise<number> {
-  const handle = await startDaemon().catch((err: unknown) => {
+/** `flaio daemon`: run (as CLI `version`) until SIGINT/SIGTERM. Resolves with the exit code. */
+export async function runDaemon(version: string): Promise<number> {
+  const handle = await startDaemon({ version }).catch((err: unknown) => {
     log(err instanceof Error ? err.message : String(err));
     return null;
   });

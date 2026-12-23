@@ -102,6 +102,13 @@ WantedBy=default.target
 `;
 }
 
+/** Whether a service file starts the flaio CLI script `script` (its exact entry in the file). */
+export function serviceRunsScript(platform: ServicePlatform, fileText: string, script: string): boolean {
+  if (platform === "launchd") return fileText.includes(`<string>${xml(script)}</string>`);
+  if (platform === "systemd") return fileText.split("\n").some((l) => l.startsWith("ExecStart=") && l.split(" ").includes(systemdQuote(script)));
+  return false;
+}
+
 export interface ServiceResult {
   platform: ServicePlatform;
   filePath: string | null;

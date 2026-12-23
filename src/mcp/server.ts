@@ -11,8 +11,8 @@
 // Which tools: the ones the attached Flaio CLI said it can serve for this
 // session (FLAIO_MCP_TOOLS, written next to the token by spawn-config.ts).
 // Without a token (the user-scope server of `flaio setup --global`), the
-// observed-sessions daemon may serve the team memory tools: they go to it over
-// its socket, for the session of this claude process (src/daemon/mcp-bridge.ts).
+// observed-sessions daemon may serve team memory and create_ticket: they go to
+// it over its socket, for the session of this claude process (src/daemon/mcp-bridge.ts).
 // Standalone, or attached to a CLI that did not say, only the core tools of
 // the toolset, which this process handles itself. An agent is never offered a
 // tool that would fail with `not_implemented` (see resolveOfferedTools).
@@ -35,6 +35,7 @@ import {
   type FlaioMcpToolName,
   type FlaioMcpToolset,
 } from "../contracts/mcp-tools.js";
+import { TICKET_NOT_SENT, TICKET_OUTCOME_UNKNOWN } from "../contracts/create-ticket-tool.js";
 import { sendToHookServer } from "../hooks/hook-server.js";
 import { forwardTimeoutMs, unforwarded } from "../product-ask/forward.js";
 import { defaultDaemonSocketPath } from "../agents/sideband/hook-scripts.js";
@@ -159,7 +160,7 @@ export function resolveOfferedTools(
   const offered = offeredTools(cfg.toolset);
   const servable = cfg.servableTools;
   if (cfg.token && servable) return offered.filter((name) => servable.includes(name));
-  // Without a Flaio CLI: the core tools, plus what the daemon serves (team memory of observed sessions).
+  // Without a Flaio CLI: the core tools, plus what the daemon serves (team memory, create_ticket).
   if (!cfg.token) return offered.filter((name) => isFlaioMcpCoreTool(name) || daemonTools.includes(name));
   return offered.filter(isFlaioMcpCoreTool);
 }
@@ -222,6 +223,7 @@ export function createProcessToolCaller(cfg: McpRuntimeConfig, daemonTools: read
     if (!response || response.type !== "mcp_tool_result") {
       const calm = unforwarded(tool, startedAt);
       if (calm) return calm;
+      if (tool === "create_ticket") throw new Error(`The Flaio CLI did not answer. ${response?.type === "not_sent" ? TICKET_NOT_SENT : TICKET_OUTCOME_UNKNOWN}`);
       log(`Flaio CLI unreachable; handling ${tool} locally (workspace only).`);
       return standalone(tool, input);
     }
@@ -234,10 +236,10 @@ export function createProcessToolCaller(cfg: McpRuntimeConfig, daemonTools: read
 /** Entry point for `flaio mcp`. Resolves when stdin closes. */
 export async function runMcpStdioServer(flags: { ticket?: string; job?: string }, version?: string): Promise<void> {
   const resolved = resolveMcpRuntimeConfig(flags);
-  // Not started by a Flaio CLI: the observed-sessions daemon may serve team memory.
+  // Not started by a Flaio CLI: the observed-sessions daemon may serve team memory and create_ticket.
   const daemonTools = resolved.token ? [] : await askDaemonTools(resolved);
   const cfg = { ...resolved, toolset: await resolveDaemonToolset(resolved, daemonTools) };
-  if (daemonTools.length > 0) log(`team memory through the Flaio daemon (claude pid ${cfg.claudePid || "unknown"})`);
+  if (daemonTools.length > 0) log(`${daemonTools.join(", ")} through the Flaio daemon (claude pid ${cfg.claudePid || "unknown"})`);
   const server = createFlaioMcpServer({
     callTool: createProcessToolCaller(cfg, daemonTools),
     version,

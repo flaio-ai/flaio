@@ -11,10 +11,12 @@ import path from "node:path";
 import { ensurePrivateSocketDir } from "../hooks/hook-server.js";
 import {
   MAX_HOOK_LINE_BYTES,
+  parseDaemonVersionRequest,
   parseHookMessage,
   parseMcpMessage,
   type DaemonToHookMsg,
   type DaemonToMcpMsg,
+  type DaemonVersionReply,
   type HookToDaemonMsg,
   type McpToDaemonMsg,
 } from "./protocol.js";
@@ -40,6 +42,8 @@ export interface DaemonSocketServerOptions {
   onRequest: HookRequestHandler;
   /** Requests of the user-scope flaio MCP server; without it they are dropped. */
   onMcpRequest?: McpRequestHandler;
+  /** Version this daemon runs; answers `daemon_version` requests (dropped without it). */
+  version?: string;
   log?: (line: string) => void;
 }
 
@@ -193,6 +197,11 @@ export class DaemonSocketServer {
   }
 
   private dispatch(line: string, socket: net.Socket): void {
+    if (parseDaemonVersionRequest(line.trim()) && this.opts.version) {
+      const reply: DaemonVersionReply = { v: 1, type: "daemon_version", version: this.opts.version, pid: process.pid };
+      socket.end(JSON.stringify(reply) + "\n");
+      return;
+    }
     const mcp = parseMcpMessage(line.trim());
     if (mcp) {
       this.handleMcp(mcp, socket);

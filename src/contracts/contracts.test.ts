@@ -82,6 +82,7 @@ describe("Stage 0 contracts", () => {
         "ask_question",
         "cite_team_memory",
         "complete_phase",
+        "create_ticket",
         "get_ticket_context",
         "propose_memory",
         "record_decision",
