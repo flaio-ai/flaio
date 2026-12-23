@@ -160,12 +160,13 @@ describe("createWorktree with a ticket key", () => {
       return sha;
     }
 
-    it("continues the branch the relay recorded, with its commits, and marks it", async () => {
+    it("continues the commits of the recorded branch on ticket/<id>: a fetched branch carries no mark, so it is not Flaio's to push", async () => {
       const sha = await pushFromFirstCheckout(login);
-      expect(await createWorktree(repo, "t1", { ...recorded, title: "Renamed since" })).toMatchObject({ branchName: "PAY-12-fix-login" });
+      expect(await createWorktree(repo, "t1", { ...recorded, title: "Renamed since" })).toMatchObject({ branchName: "ticket/t1" });
       expect(git(worktree("t1"), "rev-parse", "HEAD")).toBe(sha);
-      expect(markOf("PAY-12-fix-login")).toBe("t1");
-      expect((await prepareTicketBranch(worktree("t1"), "PAY-12-fix-login")).sync).toBe("up_to_date");
+      expect(branches()).toEqual(["main", "ticket/t1"]);
+      expect(markOf("PAY-12-fix-login")).toBe("");
+      expect((await prepareTicketBranch(worktree("t1"), "ticket/t1")).sync).toBe("remote_branch_absent");
     });
 
     it("continues ticket/<id> when the ticket got its key later", async () => {

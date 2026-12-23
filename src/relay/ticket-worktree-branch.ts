@@ -3,7 +3,10 @@
 //
 // A branch the ticket already has is kept, whatever its key and title are now.
 // A checkout that lacks it (another machine, a fresh clone) continues the
-// branch the relay recorded from this ticket's own claims.
+// commits of the branch the relay recorded from this ticket's own claims. The
+// relay records a claim, not a push, and a fetched branch carries no mark, so
+// a key-named one may be a person's: its commits go on `ticket/<id>`, and it is
+// neither marked nor pushed to.
 // Otherwise the branch is named by the key. Any other key-named branch that exists
 // here or on origin without this ticket's mark belongs to a person: it is
 // never adopted, and the ticket gets `ticket/<id>` instead.
@@ -48,8 +51,8 @@ async function isTaken(repoRoot: string, branchName: string, localBranches: read
 }
 
 /** Creates the branch and marks it; a branch that cannot be marked is removed again. */
-async function createMarkedBranch(repoRoot: string, branchName: string, manifestKey: string, startPoint = "HEAD"): Promise<void> {
-  await runSafeGit(repoRoot, ["branch", "--no-track", branchName, startPoint]);
+async function createMarkedBranch(repoRoot: string, branchName: string, manifestKey: string): Promise<void> {
+  await runSafeGit(repoRoot, ["branch", "--no-track", branchName, "HEAD"]);
   await markBranch(repoRoot, branchName, manifestKey).catch(async (err: Error) => {
     await runSafeGit(repoRoot, ["branch", "-D", branchName]);
     throw err;
@@ -72,28 +75,29 @@ async function newTicketBranch(repoRoot: string, { manifestKey, naming }: Ticket
     });
 }
 
-/** Where the recorded branch continues: null when origin does not have it. Rejects when origin cannot be reached. */
-async function startOfRecorded(repoRoot: string, branchName: string): Promise<string | null> {
+/** The recorded branch as fetched: null when origin does not have it. Rejects when origin cannot be reached. */
+async function fetchRecorded(repoRoot: string, branchName: string): Promise<string | null> {
   if (!(await isOnOrigin(repoRoot, branchName))) return null;
   return fetchFromOrigin(repoRoot, branchName);
 }
 
 /**
- * The branch earlier jobs of this ticket pushed from another checkout. The
+ * The work earlier jobs of this ticket pushed from another checkout. The
  * relay's word is taken only for a name Flaio gives, and never for a branch
  * that already exists here without the ticket's mark.
  */
 async function continueRecordedBranch(repoRoot: string, { manifestKey, naming }: TicketBranchRequest, localBranches: readonly string[]): Promise<WorktreeBranch | null> {
-  const branchName = naming.branch;
-  if (!branchName || isBranchNameTaken(branchName, localBranches)) return null;
-  const isById = branchName === idBranchName(manifestKey);
-  if (!isById && !isKeyedBranchName(branchName)) return null;
-  const startPoint = await startOfRecorded(repoRoot, branchName).catch((err: Error) => {
-    debugLog(`worktree: could not fetch ${branchName} from origin (${gitFailureReason(err)}); it starts at HEAD`);
+  const recorded = naming.branch;
+  if (!recorded || isBranchNameTaken(recorded, localBranches)) return null;
+  const idBranch = idBranchName(manifestKey);
+  if (recorded !== idBranch && !isKeyedBranchName(recorded)) return null;
+  const startPoint = await fetchRecorded(repoRoot, recorded).catch((err: Error) => {
+    debugLog(`worktree: could not fetch ${recorded} from origin (${gitFailureReason(err)}); it starts at HEAD`);
     return "HEAD";
   });
   if (startPoint === null) return null;
-  const created = isById ? runSafeGit(repoRoot, ["branch", "--no-track", branchName, startPoint]) : createMarkedBranch(repoRoot, branchName, manifestKey, startPoint);
+  const branchName = startPoint === "HEAD" ? recorded : idBranch;
+  const created = branchName === idBranch ? runSafeGit(repoRoot, ["branch", "--no-track", branchName, startPoint]) : createMarkedBranch(repoRoot, branchName, manifestKey);
   return created
     .then(() => ({ branchName, exists: true }))
     .catch((err: Error) => {
