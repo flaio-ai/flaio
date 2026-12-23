@@ -5,17 +5,14 @@
 // ---------------------------------------------------------------------------
 
 import type { BoardTicketEventKind, RunJobHandoff } from "../../contracts/board-ticket.js";
+import { branchSafeKey } from "../../relay/ticket-branch.js";
 import type { RelayRunJobMsg } from "../../relay/relay-protocol.js";
 import type { OrchestratorEvent } from "../events.js";
-
-const TICKET_KEY = /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,6}$/;
 
 export type WithdrawalReason = "stopped" | "timeout";
 
 /** The ticket's key ("PAY-12"), or null when the ticket has none of that shape. */
-export function ticketKeyOf(ticket: RelayRunJobMsg["ticket"]): string | null {
-  return ticket.key !== undefined && TICKET_KEY.test(ticket.key) ? ticket.key : null;
-}
+export const ticketKeyOf = (ticket: RelayRunJobMsg["ticket"]): string | null => branchSafeKey(ticket.key);
 
 /** The ticket as a person knows it: its key, else its id. */
 export const ticketLabel = (ticket: RelayRunJobMsg["ticket"]): string => ticketKeyOf(ticket) ?? ticket.id;
