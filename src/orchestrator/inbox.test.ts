@@ -71,6 +71,20 @@ describe("OrchestratorInbox", () => {
     expect(eventLines(r.delivered[0] as string)).toEqual([expect.stringMatching(/^1\. session_exited .*session=session-2/)]);
   });
 
+  it("lets events about assigned tickets through whatever wakeOn lists, and refuses them at the daily limit", async () => {
+    const r = rig();
+    r.state.wakeOn = [];
+    r.state.limit = 1;
+    expect(r.inbox.push(ev("work_item_assigned", null))).toBe("queued");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(r.delivered).toHaveLength(1);
+    expect(r.inbox.push(ev("work_item_assigned", null, { key: "other" }))).toBe("refused");
+    expect(r.inbox.pending()).toEqual([]);
+    // Every other kind waits for tomorrow, as before.
+    r.state.wakeOn = ["session_exited"];
+    expect(r.inbox.push(ev("session_exited", "session-2"))).toBe("queued");
+  });
+
   it("never wakes the orchestrator for events about its own session", async () => {
     const r = rig();
     expect(r.inbox.push(ev("session_waiting_input", ORCH))).toBe("self");

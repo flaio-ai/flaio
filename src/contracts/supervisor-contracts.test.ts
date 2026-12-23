@@ -123,7 +123,9 @@ describe("orchestrator, team memory and handoff tool contracts", () => {
     expect(ReadSessionInput.safeParse({ sessionId: "" }).success).toBe(false);
 
     expect(StartSessionInput.parse({ driver: "claude", cwd: "/repo" })).toEqual({ driver: "claude", cwd: "/repo" });
-    expect(StartSessionInput.safeParse({ driver: "claude" }).success).toBe(false);
+    // The handler asks for driver and cwd when no ticketId is given.
+    expect(StartSessionInput.safeParse({ ticketId: "t1", mode: "plan" }).success).toBe(true);
+    expect(StartSessionInput.safeParse({ ticketId: "t1", mode: "later" }).success).toBe(false);
     expect(StartSessionInput.safeParse({ driver: "claude", cwd: "/repo", prompt: "" }).success).toBe(false);
 
     expect(SendToSessionInput.parse({ sessionId: "s1", text: "yes" }).submit).toBe(true);

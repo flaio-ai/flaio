@@ -1,3 +1,4 @@
+import type { JobHandoffReport, RunJobHandoff, RunnerOrchestratorReport } from "../contracts/board-ticket.js";
 import type {
   Job,
   JobKind,
@@ -243,7 +244,7 @@ export interface CliSetUserSettingsMsg {
 /** Runner announces itself after auth (and on capability change). */
 export interface CliRunnerRegisterMsg {
   type: "cli_runner_register";
-  runner: Omit<Runner, "ownerUid" | "online" | "lastHeartbeatAt" | "activeJobs">;
+  runner: Omit<Runner, "ownerUid" | "online" | "lastHeartbeatAt" | "activeJobs"> & RunnerOrchestratorReport;
   /**
    * Ids of the jobs the runner is working on right now (setting up or running).
    * When present, the relay keeps only these jobs' leases and fails (retryable)
@@ -259,11 +260,15 @@ export interface CliRunnerHeartbeatMsg {
   activeJobs: number;
   /** Same as on cli_runner_register. */
   activeJobIds?: string[];
+  /** Whether this machine's orchestrator session is running now. */
+  orchestratorRunning?: boolean;
 }
 
 /** Runner accepted a dispatched job. */
 export interface CliJobClaimedMsg {
   type: "cli_job_claimed";
+  /** What became of the job's `handoff` block; absent for a job without one. `accepted` comes with an empty sessionId. */
+  handoff?: JobHandoffReport;
   jobId: string;
   ticketId: string;
   runnerId: string;
@@ -675,10 +680,14 @@ export interface RelayRunJobMsg {
     model: string | null;
     /** Resume this agent session if present; otherwise start one and report it via cli_agent_session. */
     agentSession: TicketAgentSession | null;
+    /** Names the ticket's branch ("PAY-12"); absent from an older relay or for a ticket without such a key. */
+    key?: string;
   };
   /** Markdown brief built by the context assembler; written to .flaio/ticket/brief.md. */
   briefMarkdown: string;
   systemInstructions: string[];
+  /** The ticket was assigned to this machine's orchestrator. */
+  handoff?: RunJobHandoff;
 }
 
 export interface RelayCancelJobMsg {

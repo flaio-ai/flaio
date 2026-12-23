@@ -50,6 +50,16 @@ describe("TicketTracker runner id", () => {
 });
 
 describe("TicketTracker persistence", () => {
+  it("remembers across a restart that the orchestrator owns a ticket", async () => {
+    const file = path.join(dir, "tickets.json");
+    const before = new TicketTracker({ filePath: file });
+    before.upsert("t1", { originalCwd: dir, orchestratorOwned: true });
+    await before.flush();
+    const after = new TicketTracker({ filePath: file });
+    await after.load();
+    expect(after.get("t1")?.orchestratorOwned).toBe(true);
+  });
+
   it("round-trips tickets, agent sessions and runner id through tickets.json", async () => {
     const file = path.join(dir, "tickets.json");
     const worktree = path.join(dir, "wt");

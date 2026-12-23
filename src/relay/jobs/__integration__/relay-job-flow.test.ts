@@ -248,6 +248,7 @@ describe("relay ⇄ CLI job flow (fake relay, real client)", { shuffle: false },
       runnerId: runner.id,
       activeJobs: 0,
       activeJobIds: [],
+      orchestratorRunning: false,
     });
   });
 

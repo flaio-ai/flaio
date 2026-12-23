@@ -44,8 +44,26 @@ describe("buildRunnerRegisterMsg", () => {
         repos: ["github.com/org/one"],
         maxConcurrent: 2,
         cliVersion: "9.9.9",
+        capabilities: ["orchestrator_handoff"],
+        orchestrator: { running: false },
       },
     });
+  });
+
+  it("reports whether the orchestrator runs at the moment the message is complete", async () => {
+    const state = { running: true };
+    const msg = await buildRunnerRegisterMsg({
+      runnerId: "r",
+      drivers: [],
+      projectCwds: ["/a"],
+      maxConcurrent: 1,
+      getOrigin: async () => {
+        state.running = false;
+        return null;
+      },
+      orchestratorRunning: () => state.running,
+    });
+    expect(msg.runner.orchestrator).toEqual({ running: false });
   });
 
   const registerWith = (extra: { label?: string; platform?: string; arch?: string }) =>
