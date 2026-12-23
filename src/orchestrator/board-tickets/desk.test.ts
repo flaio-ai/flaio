@@ -220,6 +220,13 @@ describe("the orchestrator starts a held ticket", () => {
     expect(`${prompt}\n${await brief()}`).not.toMatch(/do not modify files/i);
   });
 
+  it("shows a hostile title without anything that acts on a terminal or hides in it", async () => {
+    const title = "Fix\u001b]52;c;ZXZpbA==\u0007 \u001b[2Jlo\u200bgin\u202e\u2066\r\nnow\u0000\u007f\u009b31m\u2028\ufeffok\u200d";
+    await rig.desk.take(assigned({ ticket: { key: "PAY-12", title } }));
+    await rig.desk.start("t1", { mode: "plan" });
+    expect(rig.adopted).toEqual([["session-1", "PAY-12: Fix login now ok"]]);
+  });
+
   it("implement: follows the block when it asks for no worktree", async () => {
     await rig.desk.take(assigned({ handoff: block({ useWorktreeToImplement: false }), ticket: { useWorktree: true } }));
     await rig.desk.start("t1", { mode: "implement" });

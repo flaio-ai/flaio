@@ -18,7 +18,7 @@ import type { CliToRelayMsg, RelayCancelJobMsg, RelayRunJobMsg } from "../../rel
 import type { TicketTracker } from "../../relay/ticket-tracker.js";
 import type { OrchestratorEvent } from "../events.js";
 import type { PushResult } from "../inbox.js";
-import { assignedEvent, phaseStartedEvent, ticketLabel, withdrawnEvent, type WithdrawalReason } from "./event.js";
+import { assignedEvent, phaseStartedEvent, stepTitleOf, withdrawnEvent, type WithdrawalReason } from "./event.js";
 import { HeldTickets, type HeldTicket } from "./held.js";
 import type { OrchestratorPresence } from "./running.js";
 import { declineReasonForPush, intakeStep, isNewPlanStart } from "./intake.js";
@@ -201,7 +201,7 @@ export class BoardTicketDesk {
     return {
       adopt: (sessionId) => {
         this.doneStarting(ticket.id);
-        this.deps.adoptSession(sessionId, `${ticketLabel(ticket)}: ${ticket.title}`);
+        this.deps.adoptSession(sessionId, stepTitleOf(ticket));
         this.deps.tracker.upsert(ticket.id, { orchestratorOwned: true });
       },
     };

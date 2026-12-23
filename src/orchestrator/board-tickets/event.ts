@@ -5,6 +5,7 @@
 // ---------------------------------------------------------------------------
 
 import type { BoardTicketEventKind, RunJobHandoff } from "../../contracts/board-ticket.js";
+import { stripTerminalControlsToLine } from "../../contracts/display-text.js";
 import { branchSafeKey } from "../../relay/ticket-branch.js";
 import type { RelayRunJobMsg } from "../../relay/relay-protocol.js";
 import type { OrchestratorEvent } from "../events.js";
@@ -16,6 +17,16 @@ export const ticketKeyOf = (ticket: RelayRunJobMsg["ticket"]): string | null => 
 
 /** The ticket as a person knows it: its key, else its id. */
 export const ticketLabel = (ticket: RelayRunJobMsg["ticket"]): string => ticketKeyOf(ticket) ?? ticket.id;
+
+const LINE_SEPARATORS = /[\p{Zl}\p{Zp}]/gu;
+const INVISIBLE_CHARACTERS = /\p{Cf}/gu;
+
+/** The ticket's untrusted title as the sidebar shows it: one line, without escape sequences, control, bidi or zero-width characters. */
+const shownTitle = (title: string): string =>
+  stripTerminalControlsToLine(title.replace(LINE_SEPARATORS, " ")).replace(INVISIBLE_CHARACTERS, "").trim();
+
+/** The step of the orchestrator's plan that runs this ticket. */
+export const stepTitleOf = (ticket: RelayRunJobMsg["ticket"]): string => `${ticketLabel(ticket)}: ${shownTitle(ticket.title)}`;
 
 function ticketEvent(
   kind: BoardTicketEventKind,
