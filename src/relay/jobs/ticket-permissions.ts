@@ -87,7 +87,20 @@ const PR_STATE_DENY = [
   "Bash(gh api*)",
 ];
 
+/**
+ * The mark that makes a key-named branch Flaio's (../branch-marks.ts) decides
+ * what Flaio pushes and deletes, so a ticket agent may not write it: neither
+ * with `git config` nor by pointing the output of a pre-allowed read command
+ * at .git/config.
+ */
+const BRANCH_MARK_DENY = [
+  "Bash(git config *flaio*)",
+  "Bash(git * config *flaio*)",
+  ...["diff", "log", "show"].flatMap((command) => [`Bash(git ${command} --output*)`, `Bash(git ${command} * --output*)`]),
+];
+
 const TICKET_AGENT_DENY: readonly string[] = [
+  ...BRANCH_MARK_DENY,
   ...DESTRUCTIVE_PUSH_DENY,
   ...PROTECTED_BRANCH_PUSH_DENY,
   ...GIT_GLOBAL_OPTION_PUSH_DENY,

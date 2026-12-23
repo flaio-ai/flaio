@@ -47,9 +47,9 @@ export function createCloudJobRunner(
   const runner = new JobRunner({
     send: ctx.send,
     resolveCwd: (cwd) => resolveCloudCwd(cwd, ctx.checkoutPath),
-    resolveWorktree: async (resolvedCwd, ticketId, useWorktree) => {
+    resolveWorktree: async (resolvedCwd, ticketId, useWorktree, naming) => {
       if (!useWorktree) return { effectiveCwd: resolvedCwd, worktreePath: null, branchName: null };
-      const wt = await createWorktree(resolvedCwd, ticketId);
+      const wt = await createWorktree(resolvedCwd, ticketId, naming);
       return wt
         ? { effectiveCwd: wt.worktreePath, worktreePath: wt.worktreePath, branchName: wt.branchName }
         : { effectiveCwd: resolvedCwd, worktreePath: null, branchName: null };

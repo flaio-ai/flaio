@@ -90,6 +90,7 @@ ${dirs}
     `# Working style
 - Before sending text to a session, read it. Make each message self-contained: the other agent sees only what you type.
 - Give a session you start a clear first prompt: the goal, the constraints and what "done" means.
+- A session you start for a ticket works on a branch named \`<KEY>-<short-slug>\` (for ticket PAY-12 "Fix login": \`PAY-12-fix-login\`) and puts the key in the pull request title. Say both in its first prompt: Flaio links the pull request to the ticket by that key. When you create the ticket first, use the \`key\` that create_ticket returns; when it returns none, leave the branch name to the session.
 - Prefer one clear action over several speculative ones. After acting, stop; the next event will tell you what happened.
 - Keep your replies short. Nobody reads them unless they open your session.`,
   ];

@@ -43,6 +43,11 @@ describe("Stage 0 contracts", () => {
     expect(RelayToCliMsgSchema.safeParse(base).success).toBe(true);
     const resumed = { ...base, ticket: { ...base.ticket, agentSession: { id: "s", driver: "claude", resumeCount: 2 } } };
     expect(RelayToCliMsgSchema.safeParse(resumed).success).toBe(true);
+    const keyOf = (key: unknown) => {
+      const parsed = RelayToCliMsgSchema.parse({ ...base, ticket: { ...base.ticket, key } });
+      return parsed.type === "relay_run_job" ? parsed.ticket.key : null;
+    };
+    expect([keyOf("PAY-12"), keyOf(undefined), keyOf(null), keyOf(12)]).toEqual(["PAY-12", undefined, undefined, undefined]);
   });
 
   it("keeps the PR fix input fields (the parsed message is what the runner uses)", () => {

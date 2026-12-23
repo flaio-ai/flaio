@@ -123,6 +123,13 @@ describe("orchestrator system prompt", () => {
     expect(prompt).not.toMatch(/schedule/);
   });
 
+  it("asks ticket sessions for a branch and a pull request title with the ticket's key", () => {
+    const prompt = buildOrchestratorSystemPrompt({ tools, allowedDirs: [], playbook: null });
+    expect(prompt).toContain("`<KEY>-<short-slug>`");
+    expect(prompt).toContain("puts the key in the pull request title");
+    expect(prompt).toContain("use the `key` that create_ticket returns");
+  });
+
   it("says so when no directory is allowed, and mentions tools it has no text for", () => {
     const prompt = buildOrchestratorSystemPrompt({ tools: [...tools, "search_team_memory"], allowedDirs: [], playbook: null });
     expect(prompt).toMatch(/none configured/);

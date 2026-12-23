@@ -5,6 +5,7 @@
 // is ever started.
 // ---------------------------------------------------------------------------
 
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -389,4 +390,31 @@ describe("relay ⇄ CLI job flow (fake relay, real client)", { shuffle: false },
     expect(again.runner.id).toBe(at(ofType("cli_runner_register"), 0).runner.id);
     expect(again.activeJobIds).toEqual([]);
   }, 10_000);
+});
+
+describe("a job whose ticket has a key (fake relay, real client, real git)", () => {
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf-8" }).trim();
+
+  /** Sends a job for a ticket of a fresh repository and returns its claim. */
+  async function claimOf(ticketId: string, key?: string) {
+    const repo = fs.mkdtempSync(path.join(home, "repo-"));
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+    const msg = runJobMsg({ ...job(`job-${ticketId}`, "implement", "acceptEdits"), ticketId }, null);
+    sendToCli({ ...msg, ticket: { ...msg.ticket, id: ticketId, title: "Fix login", cwd: repo, useWorktree: true, ...(key ? { key } : {}) } });
+    const claimed = () => ofType("cli_job_claimed").find((m) => m.ticketId === ticketId);
+    await vi.waitFor(() => expect(claimed()).toBeDefined(), { timeout: 10_000 });
+    return { repo, claim: claimed() };
+  }
+
+  it("runs on a marked branch named by the key, and on ticket/<id> without one", async () => {
+    const keyed = await claimOf("t-keyed", "PAY-12");
+    expect(keyed.claim?.branchName).toBe("PAY-12-fix-login");
+    expect(git(path.join(keyed.repo, ".flaio/worktrees/t-keyed"), "symbolic-ref", "--short", "HEAD")).toBe("PAY-12-fix-login");
+    expect(git(keyed.repo, "config", "--local", "branch.PAY-12-fix-login.flaioTicket")).toBe("t-keyed");
+
+    const older = await claimOf("t-older");
+    expect(older.claim?.branchName).toBe("ticket/t-older");
+  }, 30_000);
 });
