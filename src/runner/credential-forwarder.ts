@@ -15,6 +15,10 @@ import * as Sentry from "@sentry/node";
 
 const LOOPBACK = "127.0.0.1";
 
+/** Silence of the provider, not length of its answer: a model may think for minutes before it sends a byte. */
+const UPSTREAM_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const IDLE_ERROR_CODE = "UPSTREAM_IDLE";
+
 /** Encoded "/", "\" and "%": an upstream that decodes them again could read a path outside the base path. */
 const ENCODED_SEPARATOR = /%(?:2f|5c|25)/i;
 
@@ -94,6 +98,7 @@ function answerError(res: http.ServerResponse, status: number, message: string):
 function answerUpstreamFailure(res: http.ServerResponse, err: NodeJS.ErrnoException): void {
   // Once an answer has begun, relayResponse's pipeline decides how it ends.
   if (res.headersSent || res.destroyed) return;
+  if (err.code === IDLE_ERROR_CODE) return answerError(res, 504, "The model provider did not answer in time");
   answerError(res, 502, `The model provider could not be reached (${err.code ?? "unknown error"})`);
 }
 
@@ -116,8 +121,9 @@ function openUpstreamRequest(url: URL, req: http.IncomingMessage, authHeaders: R
   );
 }
 
-function forward(url: URL, authHeaders: Record<string, string>, req: http.IncomingMessage, res: http.ServerResponse): void {
+function forward(url: URL, authHeaders: Record<string, string>, idleTimeoutMs: number, req: http.IncomingMessage, res: http.ServerResponse): void {
   const upstreamReq = openUpstreamRequest(url, req, authHeaders);
+  upstreamReq.setTimeout(idleTimeoutMs, () => upstreamReq.destroy(Object.assign(new Error("The upstream is silent"), { code: IDLE_ERROR_CODE })));
   upstreamReq.on("response", (upstreamRes) => relayResponse(upstreamRes, res));
   upstreamReq.on("error", (err) => answerUpstreamFailure(res, err));
   res.on("close", () => upstreamReq.destroy());
@@ -139,7 +145,7 @@ function listenOnLoopback(server: http.Server): Promise<number> {
   });
 }
 
-export async function startCredentialForwarder(upstream: ForwarderUpstream): Promise<CredentialForwarder> {
+export async function startCredentialForwarder(upstream: ForwarderUpstream, idleTimeoutMs = UPSTREAM_IDLE_TIMEOUT_MS): Promise<CredentialForwarder> {
   const base = toUpstreamBase(upstream.baseUrl);
   Object.entries(upstream.authHeaders).forEach(([name, value]) => http.validateHeaderValue(name, value));
   const nonce = randomBytes(32).toString("hex");
@@ -147,7 +153,7 @@ export async function startCredentialForwarder(upstream: ForwarderUpstream): Pro
     const url = upstreamUrl(base, nonce, req.url ?? "");
     // A WebSocket attempt gets 404 too: the agent then uses plain requests, the only thing forwarded.
     if (!url || isWebSocketAttempt(req)) answerError(res, 404, "Not found");
-    else forward(url, upstream.authHeaders, req, res);
+    else forward(url, upstream.authHeaders, idleTimeoutMs, req, res);
   });
   const port = await listenOnLoopback(server);
   return {

@@ -39,8 +39,8 @@ async function fakeUpstream(answer: (req: http.IncomingMessage, res: http.Server
   return { seen, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-async function forwarderTo(origin: string) {
-  const forwarder = await startCredentialForwarder({ baseUrl: `${origin}/anthropic/v1`, authHeaders: { "x-api-key": SECRET } });
+async function forwarderTo(origin: string, idleTimeoutMs?: number) {
+  const forwarder = await startCredentialForwarder({ baseUrl: `${origin}/anthropic/v1`, authHeaders: { "x-api-key": SECRET } }, idleTimeoutMs);
   cleanups.push(forwarder.close);
   return forwarder;
 }
@@ -123,6 +123,25 @@ describe("credential forwarder", () => {
     const server = createServer.mock.results.at(-1)?.value as http.Server;
     createServer.mockRestore();
     expect(server.address()).toMatchObject({ address: "127.0.0.1", family: "IPv4", port: Number(new URL(forwarder.url).port) });
+  });
+
+  it("answers 504 when the upstream stays silent, and drops the call", async () => {
+    let upstreamClosed: Promise<unknown> = Promise.resolve();
+    const upstream = await fakeUpstream((_req, res) => void (upstreamClosed = once(res, "close")));
+    const { url } = await forwarderTo(upstream.origin, 200);
+    const res = await fetch(`${url}/messages`, { method: "POST", body: "{}" });
+    expect(res.status).toBe(504);
+    expect(await res.text()).not.toContain(SECRET);
+    await upstreamClosed;
+  });
+
+  it("does not cut an answer that takes longer than the idle timeout but keeps sending", async () => {
+    const upstream = await fakeUpstream((_req, res) => {
+      const chunks = Array.from({ length: 10 }, (_, i) => i);
+      chunks.forEach((i) => setTimeout(() => (i === chunks.length - 1 ? res.end(`${i}`) : res.write(`${i}`)), i * 200));
+    });
+    const { url } = await forwarderTo(upstream.origin, 1000);
+    expect(await (await fetch(`${url}/messages`)).text()).toBe("0123456789");
   });
 
   it("streams: a chunk arrives while the upstream is still answering", async () => {
