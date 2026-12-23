@@ -313,6 +313,14 @@ describe("createWorktree with a ticket key", () => {
       expect(onOrigin(BRANCH)).toBe(next);
     });
 
+    it.each(["PAY-1", "PAY-123", "WEB-12"])("does not adopt the branch for a ticket with another key (%s)", async (key) => {
+      await expectNotAdopted(fromRelay({ key }), pushedHead);
+    });
+
+    it("adopts the branch when the ticket has no key that is safe in a branch name", async () => {
+      expect(await createWorktree(second, "t1", fromRelay({ key: "#41" }))).toMatchObject({ branchName: BRANCH });
+    });
+
     it("does not adopt a branch a person reset, whether or not the commit is still known here", async () => {
       const theirs = personPushes("origin/main", "--force");
       expect(git(second, "cat-file", "-t", pushedHead)).toBe("commit");

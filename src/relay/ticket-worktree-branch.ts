@@ -22,7 +22,7 @@ import { branchesMarkedFor, markBranch, readBranchMarks } from "./branch-marks.j
 import { gitFailureReason } from "./git-error.js";
 import { commitOf, containsCommit, fetchDefaultBranch, fetchFromOrigin, isOnOrigin, refsUnder } from "./origin-branches.js";
 import { runSafeGit } from "./safe-git.js";
-import { isBranchNameTaken, isCommitSha, isKeyedBranchName, keyedBranchName, type TicketBranchNaming } from "./ticket-branch.js";
+import { isBranchNameTaken, isCommitSha, isKeyedBranchName, isNameForKey, keyedBranchName, type TicketBranchNaming } from "./ticket-branch.js";
 
 const debugLog = makeDebugLog("worktree");
 
@@ -101,8 +101,8 @@ async function reasonNotToAdopt(repoRoot: string, tip: string, pushedHead: strin
 
 /** The fetched recorded branch as the ticket's own; null when nothing proves that a job of this ticket pushed it. */
 async function adoptFetchedBranch(repoRoot: string, recorded: string, trackingRef: string, { manifestKey, naming }: TicketBranchRequest): Promise<WorktreeBranch | null> {
-  const { pushedHead } = naming;
-  if (!isKeyedBranchName(recorded) || !isCommitSha(pushedHead)) return null;
+  const { key, pushedHead } = naming;
+  if (!isKeyedBranchName(recorded) || !isNameForKey(recorded, key) || !isCommitSha(pushedHead)) return null;
   const tip = await commitOf(repoRoot, trackingRef);
   const reason = await reasonNotToAdopt(repoRoot, tip, pushedHead);
   if (reason !== null) {

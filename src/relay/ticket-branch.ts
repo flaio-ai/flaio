@@ -34,6 +34,12 @@ export const branchSafeKey = (key: unknown): string | null => (typeof key === "s
 /** True for a name `keyedBranchName` can produce. The shape alone does not make a branch Flaio's: see branch-marks.ts. */
 export const isKeyedBranchName = (name: unknown): name is string => typeof name === "string" && KEYED_BRANCH_RE.test(name);
 
+/** False when the ticket has a branch-safe key and the name is not one it gives, whatever the title. */
+export function isNameForKey(name: string, key: unknown): boolean {
+  const safeKey = branchSafeKey(key);
+  return safeKey === null || name === safeKey || name.startsWith(`${safeKey}-`);
+}
+
 /** Sanitize a string for use as a git branch segment */
 export function sanitizeBranchSegment(input: string): string {
   return input

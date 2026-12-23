@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { branchSlug, isBranchNameTaken, isKeyedBranchName, keyedBranchName, legacyTicketBranchName, ticketBranchName } from "./ticket-branch.js";
+import { branchSlug, isBranchNameTaken, isKeyedBranchName, isNameForKey, keyedBranchName, legacyTicketBranchName, ticketBranchName } from "./ticket-branch.js";
 
 /** How the server reads the key back from a branch that starts with one (keysInBranch in its item-key-match.ts). */
 const leadingKeyOf = (branch: string): string | null => /^([A-Za-z][A-Za-z0-9]{1,9}-[1-9][0-9]{0,6})(?![A-Za-z0-9]|\.[0-9])/.exec(branch)?.[1]?.toUpperCase() ?? null;
@@ -56,4 +56,12 @@ it("a name is taken in any letter case, and by a branch below it", () => {
   expect(isBranchNameTaken("PAY-12", ["main", "PAY-12-fix"])).toBe(false);
   expect(isBranchNameTaken("PAY-12", ["pay-12"])).toBe(true);
   expect(isBranchNameTaken("PAY-12", ["PAY-12/step-1"])).toBe(true);
+});
+
+describe("isNameForKey", () => {
+  it.each(["PAY-12", "PAY-12-fix-login"])("takes %s for the key PAY-12", (name) => expect(isNameForKey(name, "PAY-12")).toBe(true));
+
+  it.each(["PAY-1", "PAY-123", "PAY-123-fix-login", "WEB-12-fix-login"])("does not take %s for the key PAY-12", (name) => expect(isNameForKey(name, "PAY-12")).toBe(false));
+
+  it.each([undefined, null, "#41", "pay-12"])("cannot tell without a branch-safe key (%s)", (key) => expect(isNameForKey("PAY-12-fix-login", key)).toBe(true));
 });
