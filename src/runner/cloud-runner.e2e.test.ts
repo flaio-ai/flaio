@@ -44,7 +44,8 @@ const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
 const report = { argv: process.argv.slice(2), cwd: process.cwd(), env: {}, actions: {} };
-for (const k of ["OPENROUTER_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN_FLAIO_RUNNER", "FLAIO_RUNNER_TOKEN", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_CONFIG_CONTENT", "FLAIO_MCP_TOKEN"]) {
+report.wholeEnv = process.env;
+for (const k of ["OPENROUTER_API_KEY", "FLAIO_OPENROUTER_BASE_URL", "GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN_FLAIO_RUNNER", "FLAIO_RUNNER_TOKEN", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_CONFIG_CONTENT", "FLAIO_MCP_TOKEN"]) {
   report.env[k] = process.env[k] === undefined ? null : process.env[k];
 }
 const cfgPath = path.join(process.env.XDG_CONFIG_HOME || "/nonexistent", "opencode", "opencode.json");
@@ -192,6 +193,7 @@ afterEach(async () => {
   await hookServer.stop().catch(() => {});
   setRunnerGitToken(null);
   process.env.PATH = saved.PATH;
+  delete process.env.FLAIO_OPENROUTER_BASE_URL;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -305,6 +307,7 @@ describe("cloud runner end to end (real JobRunner / PrJobRunner / git, fake Open
     expect(report.configOutsideWorktree).toBe(true);
     expect(report.env).toMatchObject({
       OPENROUTER_API_KEY: "sk-or-e2e", // injected for this session only
+      FLAIO_OPENROUTER_BASE_URL: null,
       GITHUB_TOKEN: null,
       GH_TOKEN: null,
       GITHUB_TOKEN_FLAIO_RUNNER: null,
@@ -325,6 +328,31 @@ describe("cloud runner end to end (real JobRunner / PrJobRunner / git, fake Open
     expect(fs.readdirSync(path.join(clone, ".flaio", "worktrees")).filter((n) => n.startsWith("pr-"))).toEqual([]);
     expect(fs.readFileSync(path.join(clone, ".git", "config"), "utf-8")).not.toMatch(/credential|ghs_e2e_token/);
     expect(JSON.stringify(process.env)).not.toContain("ghs_e2e_token");
+  }, 60_000);
+
+  it("gives the agent a forwarder instead of the key when the image names the provider's base URL, and closes it with the job", async () => {
+    process.env.FLAIO_OPENROUTER_BASE_URL = "http://127.0.0.1:9/api/v1";
+    const relay = new FakeRelay();
+    const { runner } = cloudRunner(relay, "pr_review");
+    expect(await runner.run()).toBe(RUNNER_EXIT.OK);
+
+    const report = JSON.parse(fs.readFileSync(process.env.FAKE_OC_REPORT as string, "utf-8"));
+    expect(report.env.OPENROUTER_API_KEY).toBe("flaio-forwarded");
+    expect(report.env.FLAIO_OPENROUTER_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{64}$/);
+    const seenByAgent = JSON.stringify([report.wholeEnv, report.argv]);
+    expect(seenByAgent).not.toContain("sk-or-e2e");
+    expect(seenByAgent).not.toContain(Buffer.from("sk-or-e2e").toString("base64"));
+    await expect(fetch(`${report.env.FLAIO_OPENROUTER_BASE_URL}/models`)).rejects.toThrow();
+  }, 60_000);
+
+  it("fails the job, without starting the agent, when the forwarder cannot start", async () => {
+    process.env.FLAIO_OPENROUTER_BASE_URL = "not a url";
+    const relay = new FakeRelay();
+    const { runner } = cloudRunner(relay, "pr_review");
+    expect(await runner.run()).toBe(RUNNER_EXIT.JOB_FAILED);
+    expect(relay.ofType("cli_job_failed")[0]?.error).toMatch(/base URL is not a valid/);
+    expect(JSON.stringify(relay.sent)).not.toContain("sk-or-e2e");
+    expect(fs.existsSync(process.env.FAKE_OC_REPORT as string)).toBe(false);
   }, 60_000);
 
   it("refuses a pr_fix job (review-only) before any agent runs", async () => {
