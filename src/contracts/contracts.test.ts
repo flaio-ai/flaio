@@ -32,7 +32,7 @@ const job = {
 };
 
 describe("Stage 0 contracts", () => {
-  it("accepts relay_run_job with and without an agent session", () => {
+  it("accepts relay_run_job with and without an agent session, and keeps only a full commit id as the pushed head", () => {
     const base = {
       type: "relay_run_job",
       job,
@@ -48,6 +48,13 @@ describe("Stage 0 contracts", () => {
       return parsed.type === "relay_run_job" ? parsed.ticket.key : null;
     };
     expect([keyOf("PAY-12"), keyOf(undefined), keyOf(null), keyOf(12)]).toEqual(["PAY-12", undefined, undefined, undefined]);
+    const pushedHeadOf = (pushedHead: unknown) => {
+      const parsed = RelayToCliMsgSchema.parse({ ...base, ticket: { ...base.ticket, branch: "PAY-12-fix-login", pushedHead } });
+      return parsed.type === "relay_run_job" ? parsed.ticket.pushedHead : null;
+    };
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    expect(pushedHeadOf(sha)).toBe(sha);
+    expect([undefined, null, 12, "HEAD", "--all", sha.slice(1), `${sha}0`, sha.toUpperCase(), `${sha}\n`].map(pushedHeadOf)).toEqual(Array(9).fill(undefined));
   });
 
   it("keeps the PR fix input fields (the parsed message is what the runner uses)", () => {

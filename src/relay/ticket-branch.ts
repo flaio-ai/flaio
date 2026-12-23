@@ -19,13 +19,26 @@ export interface TicketBranchNaming {
   title?: string;
   /** The branch the ticket's earlier jobs reported, from whichever checkout they ran in. */
   branch?: string;
+  /** The last commit a job of this ticket pushed to `branch`. */
+  pushedHead?: string;
 }
+
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+
+/** A full commit id, the only form of the relay's `pushedHead` that may reach git. */
+export const isCommitSha = (value: unknown): value is string => typeof value === "string" && COMMIT_SHA_RE.test(value);
 
 /** The key when it may appear in a branch name ("PAY-12"); null for "#41", "pay-12" or none. */
 export const branchSafeKey = (key: unknown): string | null => (typeof key === "string" && TICKET_KEY_RE.test(key) ? key : null);
 
 /** True for a name `keyedBranchName` can produce. The shape alone does not make a branch Flaio's: see branch-marks.ts. */
 export const isKeyedBranchName = (name: unknown): name is string => typeof name === "string" && KEYED_BRANCH_RE.test(name);
+
+/** False when the ticket has a branch-safe key and the name is not one it gives, whatever the title. */
+export function isNameForKey(name: string, key: unknown): boolean {
+  const safeKey = branchSafeKey(key);
+  return safeKey === null || name === safeKey || name.startsWith(`${safeKey}-`);
+}
 
 /** Sanitize a string for use as a git branch segment */
 export function sanitizeBranchSegment(input: string): string {

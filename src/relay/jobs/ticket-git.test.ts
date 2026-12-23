@@ -214,6 +214,26 @@ describe("publishTicketBranch", () => {
     expect(describeTicketPush(again)).toContain("No new commits to push");
   });
 
+  it("reports the commit when the agent pushed its own work during the job", async () => {
+    const head = commit(fx.wt, "a.txt", "a\n", "one");
+    g(fx.wt, "push", "-q", "-u", "origin", BRANCH);
+    expect(await publishTicketBranch(state)).toMatchObject({ outcome: "up_to_date", headSha: head });
+  });
+
+  it("reports the commit an earlier job pushed when this one adds none", async () => {
+    const head = commit(fx.wt, "a.txt", "a\n", "one");
+    await publishTicketBranch(state);
+    expect(await publishTicketBranch(await prepare())).toMatchObject({ outcome: "up_to_date", headSha: head });
+  });
+
+  it("reports no commit when a person pushed the name at the commit the ticket started from", async () => {
+    g(fx.other, "push", "-q", "origin", `main:refs/heads/${BRANCH}`);
+    const duringJob = await publishTicketBranch(state);
+    expect(duringJob).toMatchObject({ outcome: "up_to_date", headSha: null, commitCount: 0 });
+    expect(describeTicketPush(duringJob)).toBe(`No new commits to push: origin/${BRANCH} has no commit of its own.`);
+    expect(await publishTicketBranch(await prepare())).toMatchObject({ outcome: "up_to_date", headSha: null });
+  });
+
   it("does not push a branch that has no commit origin lacks", async () => {
     const result = await publishTicketBranch(state);
     expect(result).toMatchObject({ outcome: "no_commits", headSha: null, commitCount: 0 });

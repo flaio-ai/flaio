@@ -666,6 +666,8 @@ export interface RelayRunJobMsg {
     key?: string;
     /** The branch the ticket's earlier jobs claimed, on any machine; absent before the first one or from an older relay. */
     branch?: string;
+    /** The last commit a Flaio job pushed to `branch` (40 lower-case hex); absent when none is known or from an older relay. */
+    pushedHead?: string;
   };
   /** Markdown brief built by the context assembler; written to .flaio/ticket/brief.md. */
   briefMarkdown: string;

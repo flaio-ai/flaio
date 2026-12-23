@@ -347,7 +347,7 @@ export class JobRunner {
 
     let wt: ResolvedWorktree;
     try {
-      wt = await this.deps.resolveWorktree(resolvedCwd, ticket.id, ticket.useWorktree, { key: ticket.key, title: ticket.title, branch: ticket.branch });
+      wt = await this.deps.resolveWorktree(resolvedCwd, ticket.id, ticket.useWorktree, { key: ticket.key, title: ticket.title, branch: ticket.branch, pushedHead: ticket.pushedHead });
     } catch (err) {
       if (stale()) return null;
       release();
