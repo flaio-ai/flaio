@@ -30,6 +30,7 @@ import { isSafeAgentArg, type AgentStatus, type BaseDriver, type TicketSpawnConf
 import type { AgentSessionInfo } from "../../agents/agent-session.js";
 import {
   DEFAULT_DRIVER_NAME,
+  type CliJobClaimedMsg,
   type CliToRelayMsg,
   type RelayCancelJobMsg,
   type RelayRequestChangesMsg,
@@ -85,7 +86,7 @@ export interface JobRunnerDeps {
   resolveWorktree(resolvedCwd: string, ticketId: string, useWorktree: boolean): Promise<ResolvedWorktree>;
   getDriver(name: string): BaseDriver | undefined;
   /** Create (but do not start) a PTY-hosted agent session. */
-  createSession(driverName: string, cwd: string, opts: { print: boolean }): JobAgentSession | null;
+  createSession(driverName: string, cwd: string, opts: { print: boolean; forOrchestrator?: boolean }): JobAgentSession | null;
   getSession(sessionId: string): JobAgentSession | null;
   closeSession(sessionId: string): void;
   /**
@@ -448,6 +449,13 @@ export class JobRunner {
     return this.spawnRun(ctx, false);
   }
 
+  /** Send the claims of running jobs that came with a handoff block again (after a reconnect). */
+  repeatHandoffClaims(): void {
+    [...this.runs.values()]
+      .filter((run) => !run.finished && !run.legacy && run.ctx.options.handoffReport)
+      .forEach((run) => this.handleDuplicate(run.ctx.msg));
+  }
+
   /** relay_cancel_job: stop the agent for that job. */
   cancelJob(msg: RelayCancelJobMsg): boolean {
     if (this.prJobs.cancel(msg)) return true;
@@ -565,6 +573,7 @@ export class JobRunner {
       debugLog(`jobs: duplicate relay_run_job ${job.id} (running) — re-sending cli_job_claimed`);
       this.deps.send({
         type: "cli_job_claimed",
+        ...handoffClaim(run.ctx.options),
         jobId: job.id,
         ticketId: ticket.id,
         runnerId: run.ctx.runnerId,
@@ -728,6 +737,7 @@ export class JobRunner {
       : buildJobPrompt(job, {
           ticketId: ticket.id,
           ticketTitle: ticket.title,
+          orchestratorNote: options.orchestratorNote,
           resumed: resume,
           freshAfterPrevious: !resume && hadPrevious,
           hasMcp,
@@ -735,7 +745,7 @@ export class JobRunner {
           flaioPushes: !!ctx.git && isCodeChangingJob(job),
         });
 
-    const session = this.deps.createSession(ctx.driverName, ctx.workdir, { print });
+    const session = this.deps.createSession(ctx.driverName, ctx.workdir, { print, ...(options.parent ? { forOrchestrator: true } : {}) });
     if (!session) {
       this.releaseMcp(ctx);
       this.reportStartFailure(job, legacy, `Failed to create agent session (driver "${ctx.driverName}")`);
@@ -765,6 +775,7 @@ export class JobRunner {
       aliases: new Set(),
     };
     this.runs.set(ticket.id, run);
+    options.parent?.adopt(session.id);
 
     if (legacy) {
       this.deps.send({
@@ -777,6 +788,7 @@ export class JobRunner {
     } else {
       this.deps.send({
         type: "cli_job_claimed",
+        ...handoffClaim(options),
         jobId: job.id,
         ticketId: ticket.id,
         runnerId: ctx.runnerId,
@@ -1444,6 +1456,10 @@ export class JobRunner {
     });
     this.sendLegacyStatus(run, "done");
   }
+}
+
+function handoffClaim({ handoffReport }: RunJobOptions): Pick<CliJobClaimedMsg, "handoff"> {
+  return handoffReport ? { handoff: handoffReport } : {};
 }
 
 function safeDispose(mcp: McpSpawnConfig | undefined): void {

@@ -19,6 +19,7 @@ import { ticketTracker } from "../relay/ticket-tracker.js";
 import { appStore, getSessionInstance } from "../store/app-store.js";
 import { settingsStore } from "../store/settings-store.js";
 import { ActivityLog, describeEntry } from "./activity-log.js";
+import { boardTicketLink } from "./board-tickets/link.js";
 import type { OrchestratorEvent } from "./events.js";
 import { OrchestratorInbox, type InboxTarget } from "./inbox.js";
 import { getOrchestratorSessionId, orchestratorStore } from "./orchestrator-store.js";
@@ -28,7 +29,7 @@ import { looksLikePermissionPrompt, registerOrchestratorTools, type Orchestrator
 import { typeIntoSession } from "./type-text.js";
 
 export { getOrchestratorSessionId, orchestratorStore } from "./orchestrator-store.js";
-export { wasStartedByOrchestrator } from "./tools.js";
+export { wasStartedByOrchestrator } from "./started-sessions.js";
 export type { OrchestratorEvent } from "./events.js";
 
 export interface OrchestratorDeps {
@@ -78,6 +79,7 @@ export function appToolDeps(
     closeSession: (sessionId) => appStore.getState().closeSession(sessionId),
     getDriver,
     getTicketId: (sessionId) => ticketTracker.getTicketForSession(sessionId),
+    boardTickets: () => boardTicketLink.getState().desk,
     ...parts,
   };
 }
@@ -175,6 +177,7 @@ export async function startOrchestrator(deps: OrchestratorDeps): Promise<void> {
 
   if (!orchestratorConfig().enabled) return;
   monitor.start();
+  boardTicketLink.setState({ offerEvent: (event) => inbox.push(event) });
   offs.push(
     watchTicketPhases((event) => inbox.push(event), {
       getSessionForTicket: (ticketId) => ticketTracker.getSessionForTicket(ticketId),
@@ -188,6 +191,7 @@ export function stopOrchestrator(): void {
   const r = runtime;
   if (!r) return;
   runtime = null;
+  boardTicketLink.setState({ offerEvent: null });
   r.supervisor.stop();
   r.monitor.stop();
   r.inbox.stop();

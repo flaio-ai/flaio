@@ -50,7 +50,11 @@ export interface JobPromptOptions {
    * branch too. False keeps the prompt silent about pushing.
    */
   flaioPushes?: boolean;
+  /** What the orchestrator that started this session adds to the job. */
+  orchestratorNote?: string;
 }
+
+const orchestratorNoteLines = (note: string | undefined): string[] => (note ? ["", "Note from the orchestrator:", note] : []);
 
 /**
  * Who pushes, for code-changing jobs whose branch Flaio pushes. The server's
@@ -100,7 +104,7 @@ export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromp
       "When the phase is finished, call `complete_phase` with the result and a short summary. This is how Flaio knows you are done.",
     );
   }
-  return parts.join("\n");
+  return [...parts, ...orchestratorNoteLines(opts.orchestratorNote)].join("\n");
 }
 
 // ---------------------------------------------------------------------------

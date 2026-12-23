@@ -7,6 +7,7 @@
 // cli_ticket_event / cli_phase_complete.
 // ---------------------------------------------------------------------------
 
+import { BOARD_TICKET_MODES } from "./board-ticket.js";
 import { z } from "zod";
 import { CreateTicketInput, CreateTicketOutput } from "./create-ticket-tool.js";
 import { KNOWLEDGE_KINDS, KNOWLEDGE_VISIBILITIES, SESSION_CONTEXT_LIMITS, TEAM_MEMORY_LAYERS, TEAM_MEMORY_LIMITS } from "./supervisor.js";
@@ -144,8 +145,13 @@ export const START_SESSION_PROMPT_MAX = 16_000;
 export const MODEL_ID_MAX = 200;
 
 export const StartSessionInput = z.object({
-  driver: z.string().min(1).max(64),
-  cwd: z.string().min(1).max(4096),
+  /** Required without ticketId, refused with it: the ticket's job names the agent and the directory. */
+  driver: z.string().min(1).max(64).optional(),
+  cwd: z.string().min(1).max(4096).optional(),
+  /** A ticket assigned from the board that is waiting for the orchestrator (work_item_assigned). */
+  ticketId: z.string().min(1).max(200).optional(),
+  /** With ticketId only: plan first, or implement (the default). */
+  mode: z.enum(BOARD_TICKET_MODES).optional(),
   /** First prompt for the agent. */
   prompt: z.string().min(1).max(START_SESSION_PROMPT_MAX).optional(),
   model: z.string().min(1).max(MODEL_ID_MAX).optional(),
