@@ -83,7 +83,7 @@ A pinned supervisor session on your own agent CLI that can see your other sessio
 
 Jobs come from the Flaio platform over the relay connection. For each ticket job the CLI:
 
-1. Resolves the project directory, optionally in a dedicated git worktree and branch.
+1. Resolves the project directory, optionally in a dedicated git worktree and branch (see [Ticket branches](#ticket-branches)).
 2. Writes the ticket context to `.flaio/ticket/brief.md` (kept out of commits through `.git/info/exclude`).
 3. Starts the agent, or resumes the ticket's existing agent session, in the permission mode the job asks for, with the Flaio MCP server attached.
 4. Forwards what the agent reports: plan, questions, decisions, progress, completion.
@@ -92,6 +92,14 @@ Jobs come from the Flaio platform over the relay connection. For each ticket job
 A job succeeds only when the agent calls `complete_phase`. An agent that sits idle past `agents.ticketIdleTimeoutMs` is reported as stuck, never as done.
 
 Job kinds: `plan`, `revise_plan`, `implement`, `review_fixes`, `ci_fix`, `answer_resume`, `pr_review`, `pr_fix`.
+
+### Ticket branches
+
+A ticket's worktree is `.flaio/worktrees/<ticket id>`. Its branch is named by the ticket's key and title, for example `PAY-12-fix-login`, so its pull request links back to the ticket. A ticket without a key that is safe in a branch name (a GitHub issue's `#41`, or an older relay that sends none) gets `ticket/<id>`.
+
+- A ticket keeps the branch it has, also when its key or title changes later.
+- Flaio marks the branches it creates in the repository's `.git/config` (`branch.<name>.flaioTicket`). It pushes and deletes a key-named branch only when it carries the mark of that ticket.
+- A branch of that name you made yourself, here or on `origin`, is never taken over: the ticket gets `ticket/<id>` instead.
 
 ### Pull request jobs
 
@@ -193,9 +201,11 @@ flaio tickets create --title "Fix the login redirect"
 
 The ticket goes to the product of the current repository (GitHub remotes) and to that product's default external board (Jira, Linear or ClickUp). In a terminal Flaio asks when there are several products or boards and no default; with `--json` or without a terminal it never asks. `--board none` keeps the ticket in Flaio only. A ticket with no settled board is created in Flaio, where you choose one.
 
-Every call creates a ticket. If no answer or a server error came back, check the board before you run it again. Creation is limited to 30 requests per user every 5 minutes, and needs a Flaio relay that has the ticket creation API.
+The answer names the ticket by its key (`PAY-12`) when the relay sent one. Name your branch `PAY-12-<short-slug>`, or put the key in the pull request title, and the pull request links to the ticket.
 
-Agents do the same with the `create_ticket` MCP tool: `title`, and optionally `description`, `acceptanceCriteria`, `productId` and `board`. It answers with the ticket id, the board URL and `sync`: `pending` (goes to `board`), `needs_board` (created; a person chooses one of `boards` in Flaio) or `none` (stays in Flaio). It is offered while you are signed in, also to sessions Flaio did not start when the daemon serves them, and the agent asks for permission to use it. On a ticket, the new ticket goes to that ticket's product. When Flaio cannot tell it and the workspace has several products, nothing is created and the agent is asked to call again with `productId`.
+Every run creates a ticket. When no answer or a server error comes back, Flaio asks once more with the same `Idempotency-Key`, so the relay does not create a second one. If that fails too, check the board before you run it again. Creation is limited to 30 requests per user every 5 minutes, and needs a Flaio relay that has the ticket creation API.
+
+Agents do the same with the `create_ticket` MCP tool: `title`, and optionally `description`, `acceptanceCriteria`, `productId` and `board`. It answers with the ticket id, its `key` when there is one, the board URL and `sync`: `pending` (goes to `board`), `needs_board` (created; a person chooses one of `boards` in Flaio) or `none` (stays in Flaio). It is offered while you are signed in, also to sessions Flaio did not start when the daemon serves them, and the agent asks for permission to use it. On a ticket, the new ticket goes to that ticket's product. When Flaio cannot tell it and the workspace has several products, nothing is created and the agent is asked to call again with `productId`. An agent that repeats a call whose outcome was unknown gets the ticket the first call created, as long as the same Flaio process is running and the relay supports `Idempotency-Key`.
 
 ### Workspaces
 

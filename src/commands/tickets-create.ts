@@ -1,5 +1,6 @@
 // `flaio tickets create`: file a ticket on the Flaio board from the terminal.
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import type { Command } from "commander";
 import { trackCliEvent } from "../analytics/index.js";
@@ -34,7 +35,8 @@ function defaultDeps(opts: TicketsCreateOptions): TicketsCreateDeps {
     fetchWorkspaces: () => fetchWorkspaces(),
     listProducts: (workspaceId) => listProducts(workspaceId),
     listProductsForRepository: (workspaceId, remoteUrl) => listProductsForRepository(workspaceId, remoteUrl),
-    createWorkItem: (item) => createWorkItem(item),
+    createWorkItem: (item, idempotencyKey) => createWorkItem(item, idempotencyKey),
+    idempotencyKey: randomUUID(),
     repositoryRemote,
     readTextFile: (path) => fs.readFile(path, "utf-8"),
     askChoice: askOnTerminal,

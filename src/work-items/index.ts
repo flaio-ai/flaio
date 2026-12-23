@@ -9,6 +9,7 @@ import { registerToolHandler } from "../mcp/tool-registry.js";
 import { getCurrentUid } from "../relay/relay-auth.js";
 import { settingsStore } from "../store/settings-store.js";
 import { createTicketFromTool, type CreateTicketDeps } from "./create-ticket-tool.js";
+import { createKeptIdempotencyKeys } from "./kept-idempotency-keys.js";
 import { repositoryRemote } from "./repository-remote.js";
 
 export { createTicketFromTool, type CreateTicketCaller, type CreateTicketDeps } from "./create-ticket-tool.js";
@@ -24,7 +25,8 @@ export function relayTicketDeps(workspaceConfig: () => WorkspaceConfig = storedW
     loadTicket: (ticketId) => getTicket(ticketId, { signal: AbortSignal.timeout(TICKET_TIMEOUT_MS) }).then(({ ticket }) => ticket),
     listProducts: (workspaceId) => listProducts(workspaceId),
     repositoryRemote,
-    createWorkItem: (item) => createWorkItem(item),
+    createWorkItem: (item, idempotencyKey) => createWorkItem(item, idempotencyKey),
+    keptKeys: createKeptIdempotencyKeys(),
   };
 }
 

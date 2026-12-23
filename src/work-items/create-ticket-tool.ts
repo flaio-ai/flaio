@@ -1,10 +1,12 @@
 // The create_ticket MCP tool, for the Flaio CLI's own sessions and, through
 // the daemon, for sessions Flaio did not start.
 
-import { WorkItemApiError, type CreatedWorkItem, type NewWorkItem, type ProductEntry } from "../api/work-item-client.js";
+import { randomUUID } from "node:crypto";
+import { TicketOutcomeUnknownError, WorkItemApiError, type CreatedWorkItem, type NewWorkItem, type ProductEntry } from "../api/work-item-client.js";
 import type { CreateTicketToolInput, CreateTicketToolOutput } from "../contracts/create-ticket-tool.js";
 import { resolveWorkspaceId } from "../contracts/workspace.js";
 import { boardLabel, bulletList, destinationForBoard, isNoBoard, productLabel, type TicketDestination } from "./destination.js";
+import type { KeptIdempotencyKeys } from "./kept-idempotency-keys.js";
 
 export interface CreateTicketCaller {
   /** Ticket the session works on; null when it has none. */
@@ -22,7 +24,9 @@ export interface CreateTicketDeps {
   loadTicket(ticketId: string): Promise<Readonly<Record<string, unknown>>>;
   listProducts(workspaceId: string): Promise<ProductEntry[]>;
   repositoryRemote(cwd: string): Promise<string | null>;
-  createWorkItem(item: NewWorkItem): Promise<CreatedWorkItem>;
+  createWorkItem(item: NewWorkItem, idempotencyKey: string): Promise<CreatedWorkItem>;
+  /** Keys of earlier calls whose outcome is unknown. */
+  keptKeys: KeptIdempotencyKeys;
 }
 
 const NOT_SIGNED_IN = "Not logged in. Run `flaio login` first.";
@@ -89,6 +93,7 @@ const SYNC_MESSAGES = {
 function toolOutput({ item, product, url, sync }: CreatedWorkItem): CreateTicketToolOutput {
   return {
     id: item.id,
+    ...(item.key ? { key: item.key } : {}),
     url,
     product: product?.name ?? null,
     sync: SYNC_OUTPUT[sync.state],
@@ -104,6 +109,27 @@ function withChoices(err: unknown): unknown {
   return chooseProductError(err.products);
 }
 
+/** Keeps the key while the ticket may exist, and forgets it once the relay settled the matter. Other failures change nothing. */
+function noteFailure(keptKeys: KeptIdempotencyKeys, ticket: string, key: string, err: unknown): void {
+  if (err instanceof TicketOutcomeUnknownError) return keptKeys.keep(ticket, key);
+  if (err instanceof WorkItemApiError && err.isAboutTicket) keptKeys.drop(ticket);
+}
+
+/** One key per ticket asked for: a call repeated after an unknown outcome sends the key of the first. */
+async function createOnce({ createWorkItem, keptKeys }: CreateTicketDeps, item: NewWorkItem): Promise<CreatedWorkItem> {
+  const ticket = JSON.stringify(item);
+  const key = keptKeys.keyFor(ticket) ?? randomUUID();
+  return createWorkItem(item, key)
+    .then((created) => {
+      keptKeys.drop(ticket);
+      return created;
+    })
+    .catch((err: unknown) => {
+      noteFailure(keptKeys, ticket, key, err);
+      throw withChoices(err);
+    });
+}
+
 export async function createTicketFromTool(
   deps: CreateTicketDeps,
   caller: CreateTicketCaller,
@@ -112,18 +138,14 @@ export async function createTicketFromTool(
   const scope = await scopeOf(deps, caller);
   const destination = await destinationOf(deps, scope, input);
   const remoteUrl = destination.productId === undefined ? await deps.repositoryRemote(caller.cwd) : null;
-  const created = await deps
-    .createWorkItem({
-      workspaceId: scope.workspaceId,
-      title: input.title,
-      ...(input.description ? { description: input.description } : {}),
-      ...(input.acceptanceCriteria?.length ? { acceptanceCriteria: input.acceptanceCriteria } : {}),
-      ...destination,
-      ...(remoteUrl ? { remoteUrl } : {}),
-      createdVia: "mcp",
-    })
-    .catch((err: unknown) => {
-      throw withChoices(err);
-    });
+  const created = await createOnce(deps, {
+    workspaceId: scope.workspaceId,
+    title: input.title,
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.acceptanceCriteria?.length ? { acceptanceCriteria: input.acceptanceCriteria } : {}),
+    ...destination,
+    ...(remoteUrl ? { remoteUrl } : {}),
+    createdVia: "mcp",
+  });
   return toolOutput(created);
 }

@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { TICKET_OUTCOME_UNKNOWN } from "../contracts/create-ticket-tool.js";
 import { billing, created } from "../work-items/work-items.fixtures.js";
-import { createWorkItem, listProducts, listProductsForRepository, WorkItemApiError } from "./work-item-client.js";
+import { createWorkItem, listProducts, listProductsForRepository, TicketOutcomeUnknownError, WorkItemApiError } from "./work-item-client.js";
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
+const KEY = "0b0e6a3e-8c0f-4a52-9f0b-2f7f7d1c9a11";
 const item = { workspaceId: "acme", title: "Retry", createdVia: "cli" as const };
 
 describe("listProducts", () => {
@@ -47,7 +48,7 @@ describe("listProductsForRepository", () => {
 describe("createWorkItem", () => {
   it("posts the ticket and returns the answer", async () => {
     const request = vi.fn(async (_path: string, _options?: RequestInit) => json(201, created()));
-    expect(await createWorkItem({ ...item, syncTarget: null }, request)).toEqual(created());
+    expect(await createWorkItem({ ...item, syncTarget: null }, KEY, request)).toEqual(created());
     const [path, options] = request.mock.calls[0] ?? [];
     expect(path).toBe("/api/work-items");
     expect(options?.method).toBe("POST");
@@ -55,38 +56,86 @@ describe("createWorkItem", () => {
   });
 
   it("keeps the products of a product_required refusal", async () => {
-    const refused = createWorkItem(item, async () => json(400, { error: "Choose the product", code: "product_required", products: [billing] }));
+    const refused = createWorkItem(item, KEY, async () => json(400, { error: "Choose the product", code: "product_required", products: [billing] }));
     await expect(refused).rejects.toBeInstanceOf(WorkItemApiError);
     await expect(refused).rejects.toMatchObject({ code: "product_required", products: [billing] });
   });
 
   it("says when to try again after too many requests", async () => {
-    await expect(createWorkItem(item, async () => json(429, { error: "Too many requests", code: "rate_limited" }, { "Retry-After": "42" }))).rejects.toThrow(
+    await expect(createWorkItem(item, KEY, async () => json(429, { error: "Too many requests", code: "rate_limited" }, { "Retry-After": "42" }))).rejects.toThrow(
       "Too many requests. Try again in 42 seconds.",
     );
   });
 
-  it("never repeats a request without an answer, and says the ticket may exist", async () => {
-    const request = vi.fn(async () => {
-      throw new TypeError("fetch failed");
-    });
-    await expect(createWorkItem(item, request)).rejects.toThrow(/fetch failed.*may have been created/);
-    expect(request).toHaveBeenCalledTimes(1);
-    await expect(createWorkItem(item, async () => json(201, { ok: 1 }))).rejects.toThrow(/may have been created/);
+  const headersOf = (request: { mock: { calls: Array<[string, RequestInit?]> } }) =>
+    request.mock.calls.map(([, options]) => new Headers(options?.headers).get("Idempotency-Key"));
+  const answers = (...steps: Array<() => Response>) => {
+    const queue = [...steps];
+    return vi.fn(async (_path: string, _options?: RequestInit) => (queue.shift() ?? steps[steps.length - 1]!)());
+  };
+  const noAnswer = (): Response => {
+    throw new TypeError("fetch failed");
+  };
+  const status = (code: number) => () => json(code, { error: "Could not reach the workspace, try again", code: "unavailable" });
+
+  it("sends the Idempotency-Key and, after a 502, repeats once with the same key", async () => {
+    const request = answers(status(502), () => json(200, created()));
+    expect(await createWorkItem(item, KEY, request)).toEqual(created());
+    expect(headersOf(request)).toEqual([KEY, KEY]);
+    expect(request.mock.calls[1]?.[1]?.body).toBe(request.mock.calls[0]?.[1]?.body);
   });
 
-  it.each([500, 502, 503, 504])("treats HTTP %i as an unknown outcome, not a refusal, and does not repeat the request", async (status) => {
-    const request = vi.fn(async () => json(status, { error: "Could not reach the workspace, try again", code: "unavailable" }));
-    const failure = await createWorkItem(item, request).catch((err: unknown) => err);
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure).not.toBeInstanceOf(WorkItemApiError);
-    expect(String(failure)).toBe(`Error: The Flaio relay answered with an error (HTTP ${status}). ${TICKET_OUTCOME_UNKNOWN}`);
+  it("repeats once when there is no answer, then says the ticket may exist", async () => {
+    const recovered = answers(noAnswer, () => json(200, created()));
+    expect(await createWorkItem(item, KEY, recovered)).toEqual(created());
+    const request = answers(noAnswer);
+    const failure = await createWorkItem(item, KEY, request).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(TicketOutcomeUnknownError);
+    expect(String(failure)).toMatch(/fetch failed.*may have been created/);
+    expect(headersOf(request)).toEqual([KEY, KEY]);
+  });
+
+  it("does not repeat an answer it cannot read, and says the ticket may exist", async () => {
+    const request = answers(() => json(201, { ok: 1 }));
+    await expect(createWorkItem(item, KEY, request)).rejects.toBeInstanceOf(TicketOutcomeUnknownError);
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([500, 502, 503, 504])("treats HTTP %i, also on the repeat, as an unknown outcome and not a refusal", async (code) => {
+    const request = answers(status(code));
+    const failure = await createWorkItem(item, KEY, request).catch((err: unknown) => err);
+    expect(failure).not.toBeInstanceOf(WorkItemApiError);
+    expect((failure as Error).message).toBe(`The Flaio relay answered with an error (HTTP ${code}). ${TICKET_OUTCOME_UNKNOWN}`);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the outcome unknown when the repeat is turned away for a reason that says nothing about the ticket", async () => {
+    const limited = createWorkItem(item, KEY, answers(status(503), () => json(429, { error: "Too many requests", code: "rate_limited" })));
+    await expect(limited).rejects.toThrow(/Too many requests.*may have been created/);
+    const signedOut = createWorkItem(item, KEY, answers(status(503), () => {
+      throw new Error("Session expired. Run `flaio login` again.");
+    }));
+    await expect(signedOut).rejects.toThrow(/flaio login.*may have been created/);
+  });
+
+  it("passes the relay's sentence on when the key belongs to another creation, and does not repeat", async () => {
+    const error = "This Idempotency-Key belongs to a ticket that was not created with it. Send the request again with a new key";
+    const request = answers(() => json(409, { error, code: "idempotency_key_taken" }));
+    await expect(createWorkItem(item, KEY, request)).rejects.toMatchObject({ code: "idempotency_key_taken", message: expect.stringContaining(error) });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the ticket's key when the relay sends one, and ignores an unusable one", async () => {
+    const withKey = (key: unknown) => createWorkItem(item, KEY, async () => json(201, { ...created(), item: { ...created().item, key } }));
+    expect((await withKey("PAY-12")).item.key).toBe("PAY-12");
+    expect((await withKey(null)).item.key).toBeNull();
+    expect((await withKey(12)).item.key).toBeUndefined();
+    expect((await createWorkItem(item, KEY, async () => json(201, created()))).item.key).toBeUndefined();
   });
 
   it("passes sign-in errors through", async () => {
     await expect(
-      createWorkItem(item, async () => {
+      createWorkItem(item, KEY, async () => {
         throw new Error("Session expired. Run `flaio login` again.");
       }),
     ).rejects.toThrow(/^Session expired\. Run `flaio login` again\.$/);
