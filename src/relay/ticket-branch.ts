@@ -17,6 +17,8 @@ const KEYED_BRANCH_RE = new RegExp(`^${KEY_PATTERN}(-[a-z0-9]+)*$`);
 export interface TicketBranchNaming {
   key?: string | null;
   title?: string;
+  /** The branch the ticket's earlier jobs reported, from whichever checkout they ran in. */
+  branch?: string;
 }
 
 /** The key when it may appear in a branch name ("PAY-12"); null for "#41", "pay-12" or none. */

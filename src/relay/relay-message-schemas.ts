@@ -287,6 +287,7 @@ const RelayRunJobSchema = z.object({
     model: z.string().nullable(),
     agentSession: TicketAgentSessionSchema.nullable(),
     key: z.string().optional().catch(undefined),
+    branch: z.string().optional().catch(undefined),
   }),
   briefMarkdown: z.string().max(512 * 1024),
   systemInstructions: z.array(z.string()),

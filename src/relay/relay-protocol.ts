@@ -679,6 +679,8 @@ export interface RelayRunJobMsg {
     agentSession: TicketAgentSession | null;
     /** Names the ticket's branch ("PAY-12"); absent from an older relay or for a ticket without such a key. */
     key?: string;
+    /** The branch the ticket's earlier jobs claimed, on any machine; absent before the first one or from an older relay. */
+    branch?: string;
   };
   /** Markdown brief built by the context assembler; written to .flaio/ticket/brief.md. */
   briefMarkdown: string;

@@ -275,7 +275,7 @@ describe("JobRunner.runJob", () => {
     const naming: unknown[] = [];
     const keyed = (key?: string): RelayRunJobMsg => {
       const msg = runJobMsg(job("implement", "job1", "acceptEdits"), null);
-      return { ...msg, ticket: { ...msg.ticket, ...(key === undefined ? {} : { key }) } };
+      return { ...msg, ticket: { ...msg.ticket, ...(key === undefined ? {} : { key }), branch: "PAY-12-first" } };
     };
     beforeEach(() => {
       naming.length = 0;
@@ -290,7 +290,7 @@ describe("JobRunner.runJob", () => {
     it("names the worktree's branch by key and title, reports it when claiming, and asks for the key in the PR title", async () => {
       await harness.runner.runJob(keyed("PAY-12"));
       await harness.runner.runJob(keyed("PAY-12"));
-      expect(naming).toEqual([{ key: "PAY-12", title: "Fix login" }]);
+      expect(naming).toEqual([{ key: "PAY-12", title: "Fix login", branch: "PAY-12-first" }]);
       const claim = { type: "cli_job_claimed", jobId: "job1", ticketId: "t1", runnerId: "runner-a", sessionId: "session-1", branchName: "PAY-12-fix-login" };
       expect(harness.ofType("cli_job_claimed")).toEqual([claim, claim]);
       expect(argsOf(harness.last()).at(-1)).toContain("You are on the dedicated branch PAY-12-fix-login; commit there. Put PAY-12 in the pull request title.");

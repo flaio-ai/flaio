@@ -99,6 +99,7 @@ A ticket's worktree is `.flaio/worktrees/<ticket id>`. Its branch is named by th
 
 - A ticket keeps the branch it has, also when its key or title changes later.
 - Flaio marks the branches it creates in the repository's `.git/config` (`branch.<name>.flaioTicket`). It pushes and deletes a key-named branch only when it carries the mark of that ticket.
+- On another machine or in a fresh clone, the ticket continues the branch its earlier jobs pushed, which the relay remembers.
 - A branch of that name you made yourself, here or on `origin`, is never taken over: the ticket gets `ticket/<id>` instead.
 
 ### Pull request jobs

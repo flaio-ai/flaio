@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readBranchMarks } from "./branch-marks.js";
+import { prepareTicketBranch } from "./jobs/ticket-git.js";
 import { ticketAgentPermissions } from "./jobs/ticket-permissions.js";
 import { EMPTY_TRUSTED_CONFIG, resetTrustedGitConfigForTests } from "./safe-git.js";
 import { createWorktree, pruneStaleEntries, removeWorktree } from "./worktree-manager.js";
@@ -139,6 +140,58 @@ describe("createWorktree with a ticket key", () => {
     git(repo, "remote", "set-url", "origin", path.join(root, "gone.git"));
     expect(await createWorktree(repo, "fetched", login)).toMatchObject({ branchName: "ticket/fetched" });
     expect(await createWorktree(repo, "offline", { key: "PAY-13", title: "Free" })).toMatchObject({ branchName: "PAY-13-free" });
+  });
+
+  describe("on another checkout", () => {
+    const recorded = { key: "PAY-12", title: "Fix login", branch: "PAY-12-fix-login" };
+
+    /** Job 1 pushes its branch from `repo`, main moves on, and `repo` becomes a fresh single-branch clone. */
+    async function pushFromFirstCheckout(naming: { key?: string; title?: string }): Promise<string> {
+      const origin = path.join(root, "origin.git");
+      git(root, "init", "-q", "--bare", "-b", "main", origin);
+      git(repo, "remote", "add", "origin", origin);
+      const info = await createWorktree(repo, "t1", naming);
+      const sha = commit(worktree("t1"), "job1.txt");
+      git(repo, "push", "-q", "origin", info?.branchName ?? "");
+      commit(repo, "main-moved.txt");
+      git(repo, "push", "-q", "origin", "main");
+      repo = path.join(root, "clone");
+      git(root, "clone", "-q", "--depth", "50", "--single-branch", `file://${origin}`, repo);
+      return sha;
+    }
+
+    it("continues the branch the relay recorded, with its commits, and marks it", async () => {
+      const sha = await pushFromFirstCheckout(login);
+      expect(await createWorktree(repo, "t1", { ...recorded, title: "Renamed since" })).toMatchObject({ branchName: "PAY-12-fix-login" });
+      expect(git(worktree("t1"), "rev-parse", "HEAD")).toBe(sha);
+      expect(markOf("PAY-12-fix-login")).toBe("t1");
+      expect((await prepareTicketBranch(worktree("t1"), "PAY-12-fix-login")).sync).toBe("up_to_date");
+    });
+
+    it("continues ticket/<id> when the ticket got its key later", async () => {
+      const sha = await pushFromFirstCheckout({});
+      expect(await createWorktree(repo, "t1", { ...recorded, branch: "ticket/t1" })).toMatchObject({ branchName: "ticket/t1" });
+      expect(git(worktree("t1"), "rev-parse", "HEAD")).toBe(sha);
+    });
+
+    it("still takes no branch the relay did not record, and none that exists here unmarked", async () => {
+      await pushFromFirstCheckout(login);
+      expect(await createWorktree(repo, "other", login)).toMatchObject({ branchName: "ticket/other" });
+      git(repo, "branch", "PAY-12-fix-login");
+      expect(await createWorktree(repo, "t1", recorded)).toMatchObject({ branchName: "ticket/t1" });
+      expect(markOf("PAY-12-fix-login")).toBe("");
+    });
+
+    it.each(["main", "ticket/someone-else", "--force", "PAY-12-fix/../x"])("ignores a recorded name Flaio never gives (%s)", async (branch) => {
+      expect(await createWorktree(repo, "t1", { ...login, branch })).toMatchObject({ branchName: "PAY-12-fix-login" });
+    });
+
+    it("names a new branch when the recorded one was never pushed, and keeps its name when origin is away", async () => {
+      await pushFromFirstCheckout(login);
+      expect(await createWorktree(repo, "t2", { key: "PAY-13", title: "New", branch: "PAY-13-old" })).toMatchObject({ branchName: "PAY-13-new" });
+      git(repo, "remote", "set-url", "origin", path.join(root, "gone.git"));
+      expect(await createWorktree(repo, "t3", { key: "PAY-14", title: "New", branch: "PAY-14-old" })).toMatchObject({ branchName: "PAY-14-old" });
+    });
   });
 
   it("shares the marks with linked worktrees, also with extensions.worktreeConfig", async () => {
