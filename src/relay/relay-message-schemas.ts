@@ -10,6 +10,7 @@ import {
   TeamMemoryPromptSchema,
 } from "./relay-message-schemas-live.js";
 import { PrFixInputSchema, PrJobSubjectSchema } from "./relay-pr-job-schemas.js";
+import { isCommitSha } from "./ticket-branch.js";
 
 export { AttentionAnswerSchema, TeamMemoryItemSchema } from "./relay-message-schemas-live.js";
 
@@ -264,6 +265,7 @@ const RelayRunJobSchema = z.object({
     agentSession: TicketAgentSessionSchema.nullable(),
     key: z.string().optional().catch(undefined),
     branch: z.string().optional().catch(undefined),
+    pushedHead: z.string().refine(isCommitSha).optional().catch(undefined),
   }),
   briefMarkdown: z.string().max(512 * 1024),
   systemInstructions: z.array(z.string()),

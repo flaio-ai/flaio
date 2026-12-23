@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readBranchMarks } from "./branch-marks.js";
-import { prepareTicketBranch } from "./jobs/ticket-git.js";
+import { prepareTicketBranch, publishTicketBranch } from "./jobs/ticket-git.js";
 import { ticketAgentPermissions } from "./jobs/ticket-permissions.js";
 import { EMPTY_TRUSTED_CONFIG, resetTrustedGitConfigForTests } from "./safe-git.js";
 import { createWorktree, pruneStaleEntries, removeWorktree } from "./worktree-manager.js";
@@ -217,6 +217,143 @@ describe("createWorktree with a ticket key", () => {
       expect(await createWorktree(repo, "t2", { key: "PAY-13", title: "New", branch: "PAY-13-old" })).toMatchObject({ branchName: "PAY-13-new" });
       git(repo, "remote", "set-url", "origin", path.join(root, "gone.git"));
       expect(await createWorktree(repo, "t3", { key: "PAY-14", title: "New", branch: "PAY-14-old" })).toMatchObject({ branchName: "ticket/t3" });
+    });
+  });
+
+  describe("on another checkout, when the relay sends the last pushed head", () => {
+    const BRANCH = "PAY-12-fix-login";
+    let origin: string;
+    let first: string;
+    let second: string;
+    let pushedHead: string;
+
+    const tree = (checkout: string): string => path.join(checkout, ".flaio", "worktrees", "t1");
+    const fromRelay = (over: object = {}) => ({ ...login, branch: BRANCH, pushedHead, ...over });
+    const onOrigin = (branch: string): string => git(origin, "rev-parse", branch);
+    const clone = (name: string): string => {
+      const target = path.join(root, name);
+      git(root, "clone", "-q", `file://${origin}`, target);
+      return target;
+    };
+    /** A person's checkout of `start` pushes one commit to the ticket's branch name. */
+    const personPushes = (start: string, ...flags: string[]): string => {
+      const person = clone(`person-${start.replace(/\W/g, "-")}`);
+      git(person, "checkout", "-q", "-B", "work", start);
+      const sha = commit(person, "theirs.txt");
+      git(person, "push", "-q", ...flags, "origin", `work:refs/heads/${BRANCH}`);
+      return sha;
+    };
+    const runJob = async (checkout: string, file: string): Promise<string> => {
+      const state = await prepareTicketBranch(tree(checkout), headOf(tree(checkout)));
+      commit(tree(checkout), file);
+      return (await publishTicketBranch(state)).headSha ?? "";
+    };
+    const expectNotAdopted = async (naming: object, startsAt: string): Promise<void> => {
+      const theirs = onOrigin(BRANCH);
+      expect(await createWorktree(repo, "t1", naming)).toMatchObject({ branchName: "ticket/t1" });
+      expect(git(tree(repo), "rev-parse", "HEAD")).toBe(startsAt);
+      expect(markOf(BRANCH)).toBe("");
+      expect(branches()).toEqual(["main", "ticket/t1"]);
+      await runJob(repo, "job2.txt");
+      expect(onOrigin(BRANCH)).toBe(theirs);
+    };
+
+    beforeEach(async () => {
+      origin = path.join(root, "origin.git");
+      git(root, "init", "-q", "--bare", "-b", "main", origin);
+      git(repo, "remote", "add", "origin", origin);
+      git(repo, "push", "-q", "origin", "main");
+      first = repo;
+      await createWorktree(first, "t1", login);
+      pushedHead = await runJob(first, "job1.txt");
+      second = clone("second");
+      repo = second;
+    });
+
+    it("adopts the branch whose tip is that commit, and pushes the next commits to it", async () => {
+      expect(await createWorktree(second, "t1", fromRelay({ title: "Renamed since" }))).toMatchObject({ branchName: BRANCH });
+      expect(git(tree(second), "rev-parse", "HEAD")).toBe(pushedHead);
+      expect(markOf(BRANCH)).toBe("t1");
+      const next = await runJob(second, "job2.txt");
+      expect(onOrigin(BRANCH)).toBe(next);
+      expect(branches()).toEqual([BRANCH, "main"]);
+    });
+
+    it("continues on top of commits a person added to the ticket's branch", async () => {
+      const theirs = personPushes(`origin/${BRANCH}`);
+      expect(await createWorktree(second, "t1", fromRelay())).toMatchObject({ branchName: BRANCH });
+      expect(git(tree(second), "rev-parse", "HEAD")).toBe(theirs);
+      await runJob(second, "job2.txt");
+      expect(git(origin, "log", "--format=%s", "-3", BRANCH).split("\n")).toEqual(["job2.txt", "theirs.txt", "job1.txt"]);
+    });
+
+    it("fast-forwards the first machine's branch when the ticket comes back", async () => {
+      await createWorktree(second, "t1", fromRelay());
+      const next = await runJob(second, "job2.txt");
+      expect(await createWorktree(first, "t1", fromRelay({ pushedHead: next }))).toMatchObject({ branchName: BRANCH });
+      expect((await prepareTicketBranch(tree(first), BRANCH)).sync).toBe("fast_forwarded");
+      expect(git(tree(first), "rev-parse", "HEAD")).toBe(next);
+      expect(onOrigin(BRANCH)).toBe(next);
+    });
+
+    it("also fast-forwards it when the first machine's worktree was removed", async () => {
+      await createWorktree(second, "t1", fromRelay());
+      const next = await runJob(second, "job2.txt");
+      await removeWorktree(first, "t1");
+      expect(await createWorktree(first, "t1", fromRelay({ pushedHead: next }))).toMatchObject({ branchName: BRANCH });
+      expect((await prepareTicketBranch(tree(first), BRANCH)).sync).toBe("fast_forwarded");
+      expect(git(tree(first), "rev-parse", "HEAD")).toBe(next);
+    });
+
+    it("stops the job, and pushes nothing, when the first machine kept commits it never pushed", async () => {
+      commit(tree(first), "unpushed.txt");
+      await createWorktree(second, "t1", fromRelay());
+      const next = await runJob(second, "job2.txt");
+      await expect(prepareTicketBranch(tree(first), BRANCH)).rejects.toMatchObject({ code: "diverged" });
+      expect(onOrigin(BRANCH)).toBe(next);
+    });
+
+    it("does not adopt a branch a person reset, whether or not the commit is still known here", async () => {
+      const theirs = personPushes("origin/main", "--force");
+      expect(git(second, "cat-file", "-t", pushedHead)).toBe("commit");
+      await expectNotAdopted(fromRelay(), theirs);
+    });
+
+    it("does not adopt a branch when the commit is nowhere in the repository", async () => {
+      const theirs = personPushes("origin/main", "--force");
+      repo = clone("third");
+      expect(() => git(repo, "cat-file", "-e", pushedHead)).toThrow();
+      await expectNotAdopted(fromRelay(), theirs);
+    });
+
+    it("does not adopt a branch for a commit of another branch", async () => {
+      const other = clone("other");
+      git(other, "checkout", "-q", "-b", "elsewhere");
+      const elsewhere = commit(other, "elsewhere.txt");
+      git(other, "push", "-q", "origin", "elsewhere");
+      git(second, "fetch", "-q", "origin");
+      await expectNotAdopted(fromRelay({ pushedHead: elsewhere }), pushedHead);
+    });
+
+    it.each([undefined, "", "HEAD", "--fork-point", "main", "a".repeat(39), "a".repeat(41)])("does not adopt a branch for a pushed head that is not a commit id (%s)", async (given) => {
+      await expectNotAdopted(fromRelay({ pushedHead: given }), pushedHead);
+    });
+
+    it("does not adopt a branch for a shortened form of the right commit", async () => {
+      await expectNotAdopted(fromRelay({ pushedHead: pushedHead.slice(0, 12) }), pushedHead);
+    });
+
+    it("does not adopt a branch that exists here without the mark", async () => {
+      git(second, "branch", "--no-track", BRANCH, `origin/${BRANCH}`);
+      expect(await createWorktree(second, "t1", fromRelay())).toMatchObject({ branchName: "ticket/t1" });
+      expect(markOf(BRANCH)).toBe("");
+    });
+
+    it.each(["the branch fetched earlier", "the local HEAD"])("uses ticket/<id> while origin is away, although %s contains the commit", async (where) => {
+      if (where === "the local HEAD") git(second, "merge", "-q", "--ff-only", pushedHead);
+      git(second, "remote", "set-url", "origin", path.join(root, "gone.git"));
+      expect(await createWorktree(second, "t1", fromRelay())).toMatchObject({ branchName: "ticket/t1" });
+      expect(branches()).toEqual(["main", "ticket/t1"]);
     });
   });
 

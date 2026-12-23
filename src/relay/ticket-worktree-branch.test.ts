@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const logged = vi.hoisted(() => [] as string[]);
 vi.mock("../connectors/debug.js", () => ({ DEBUG: true, makeDebugLog: () => (msg: string) => void logged.push(msg) }));
-vi.mock("./origin-branches.js", () => ({ refsUnder: vi.fn(async () => []), isOnOrigin: vi.fn(), fetchFromOrigin: vi.fn() }));
+vi.mock("./origin-branches.js", () => ({ refsUnder: vi.fn(async () => []), isOnOrigin: vi.fn(), fetchFromOrigin: vi.fn(), commitOf: vi.fn(), containsCommit: vi.fn() }));
 vi.mock("./branch-marks.js", () => ({ branchesMarkedFor: () => [], readBranchMarks: async () => new Map(), markBranch: vi.fn() }));
 vi.mock("./safe-git.js", async (original) => ({ ...(await original<object>()), runSafeGit: vi.fn() }));
 
-import { fetchFromOrigin, isOnOrigin } from "./origin-branches.js";
+import { containsCommit, fetchFromOrigin, isOnOrigin } from "./origin-branches.js";
 import { runSafeGit } from "./safe-git.js";
 import { branchForWorktree } from "./ticket-worktree-branch.js";
 
@@ -18,7 +18,7 @@ const refused = Object.assign(new Error(`Command failed: ${ARGV}\nfatal`), {
 });
 
 const naming = { key: "PAY-12", title: "Fix login" };
-const branchFor = (branch?: string) => branchForWorktree("/repo", { manifestKey: "t1", naming: { ...naming, branch }, recordedBranch: null });
+const branchFor = (branch?: string, pushedHead?: string) => branchForWorktree("/repo", { manifestKey: "t1", naming: { ...naming, branch, pushedHead }, recordedBranch: null });
 
 describe("what the debug log says about a failed git call", () => {
   beforeEach(() => {
@@ -37,11 +37,13 @@ describe("what the debug log says about a failed git call", () => {
     vi.mocked(isOnOrigin).mockResolvedValue(true);
     vi.mocked(fetchFromOrigin).mockResolvedValue("refs/remotes/origin/ticket/t1");
     await branchFor("ticket/t1");
+    vi.mocked(containsCommit).mockRejectedValue(err);
+    await branchFor("PAY-12-fix-login", "a".repeat(40));
     vi.mocked(isOnOrigin).mockResolvedValue(false);
     await branchFor();
 
     const said = logged.join("\n");
-    for (const step of ["could not ask origin", "could not create", "could not fetch", "could not continue"]) expect(said).toContain(step);
+    for (const step of ["could not ask origin", "could not create", "could not fetch", "could not continue", "could not adopt"]) expect(said).toContain(step);
     expect(said).toContain(reason);
     expect(said).not.toContain("s3cret");
     expect(said).not.toContain("extraHeader");

@@ -19,7 +19,14 @@ export interface TicketBranchNaming {
   title?: string;
   /** The branch the ticket's earlier jobs reported, from whichever checkout they ran in. */
   branch?: string;
+  /** The last commit a job of this ticket pushed to `branch`. */
+  pushedHead?: string;
 }
+
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+
+/** A full commit id, the only form of the relay's `pushedHead` that may reach git. */
+export const isCommitSha = (value: unknown): value is string => typeof value === "string" && COMMIT_SHA_RE.test(value);
 
 /** The key when it may appear in a branch name ("PAY-12"); null for "#41", "pay-12" or none. */
 export const branchSafeKey = (key: unknown): string | null => (typeof key === "string" && TICKET_KEY_RE.test(key) ? key : null);
