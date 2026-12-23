@@ -115,7 +115,11 @@ export interface TicketPushResult {
    * - no_commits: the branch is not on origin and has no commit origin lacks, so nothing was pushed.
    */
   outcome: "pushed" | "up_to_date" | "no_commits";
-  /** Commit the branch points at on origin after this call; null when the branch is not on origin. */
+  /**
+   * The ticket's commit that is on origin after this call. Null when the
+   * branch is not there, or when origin already had it without a commit of its
+   * own: that is a name someone pushed, not this ticket's work.
+   */
   headSha: string | null;
   /** Commits pushed by this call (null when it could not be counted). */
   commitCount: number | null;
@@ -169,6 +173,16 @@ async function countCommits(state: TicketBranchState, args: string[]): Promise<n
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether the tip has commits that no other branch of the remote has, as far
+ * as fetched here. The agent may push the branch itself during the job, so a
+ * tip that is already on the remote can still be this job's work.
+ */
+async function hasOwnCommits(state: TicketBranchState, tip: string): Promise<boolean> {
+  const count = await countCommits(state, [tip, "--not", `--exclude=${state.remote}/${state.branch}`, `--remotes=${state.remote}`]);
+  return count !== null && count > 0;
 }
 
 /** Fail unless the worktree has the ticket branch checked out. */
@@ -380,7 +394,7 @@ export async function publishTicketBranch(state: TicketBranchState, opts: Publis
   }
 
   if (remoteSha === local) {
-    return { branch, remote, outcome: "up_to_date", headSha: local, commitCount: 0, untracked };
+    return { branch, remote, outcome: "up_to_date", headSha: (await hasOwnCommits(state, local)) ? local : null, commitCount: 0, untracked };
   }
   let commitCount: number | null;
   if (remoteSha) {
@@ -420,7 +434,7 @@ export function describeTicketPush(result: TicketPushResult): string {
   if (result.outcome === "pushed") {
     line = `Pushed ${result.commitCount ?? "new"} commit(s) to ${target} (${short}).`;
   } else if (result.outcome === "up_to_date") {
-    line = `No new commits to push: ${target} is already at ${short}.`;
+    line = short ? `No new commits to push: ${target} is already at ${short}.` : `No new commits to push: ${target} has no commit of its own.`;
   } else {
     line = `No new commits to push: ${result.branch} has no commit that ${result.remote} lacks, so the branch was not pushed.`;
   }
