@@ -79,7 +79,7 @@ When you start a ticket on the board and choose **Orchestrator** on this machine
 
 A plan session starts instead, and the board says why, when:
 
-- the orchestrator is not running;
+- the orchestrator is not running, or it is switched off, ended or closed while the ticket waits (a ticket waits through a restart after a crash, and the orchestrator is told about it again);
 - today's `dailyWakeLimit` is used up;
 - an earlier session of the ticket is still open on this machine;
 - the orchestrator did not start the ticket within 15 minutes.

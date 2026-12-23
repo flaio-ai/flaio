@@ -1,11 +1,10 @@
-import type { JobHandoffReport, RunJobHandoff, RunnerOrchestratorReport } from "../contracts/board-ticket.js";
+import type { JobHandoffReport, RunJobHandoff } from "../contracts/board-ticket.js";
 import type {
   Job,
   JobKind,
   JobSecrets,
   PhaseResult,
   PrReviewSubmission,
-  Runner,
   TicketAgentSession,
   TicketEvent,
 } from "../contracts/agent-loop.js";
@@ -13,6 +12,8 @@ import type { PlatformEvent, SessionSummary, TeamMemoryItem } from "../contracts
 import type { SessionLineage } from "../contracts/session-lineage.js";
 import type * as Live from "./relay-protocol-live.js";
 export type * from "./relay-protocol-live.js";
+import type { CliRunnerHeartbeatMsg, CliRunnerRegisterMsg } from "./relay-protocol-runner.js";
+export type * from "./relay-protocol-runner.js";
 
 // ---------------------------------------------------------------------------
 // WebSocket protocol message types for CLI ↔ Relay ↔ Browser communication
@@ -240,29 +241,6 @@ export interface CliSetUserSettingsMsg {
 }
 
 // Virtual developer (Stage 0): job loop messages (CLI -> Relay)
-
-/** Runner announces itself after auth (and on capability change). */
-export interface CliRunnerRegisterMsg {
-  type: "cli_runner_register";
-  runner: Omit<Runner, "ownerUid" | "online" | "lastHeartbeatAt" | "activeJobs"> & RunnerOrchestratorReport;
-  /**
-   * Ids of the jobs the runner is working on right now (setting up or running).
-   * When present, the relay keeps only these jobs' leases and fails (retryable)
-   * any other job it still has in flight for the runner, e.g. after a CLI
-   * restart. Absent on older CLIs: every in-flight job of the runner is kept.
-   */
-  activeJobIds?: string[];
-}
-
-export interface CliRunnerHeartbeatMsg {
-  type: "cli_runner_heartbeat";
-  runnerId: string;
-  activeJobs: number;
-  /** Same as on cli_runner_register. */
-  activeJobIds?: string[];
-  /** Whether this machine's orchestrator session is running now. */
-  orchestratorRunning?: boolean;
-}
 
 /** Runner accepted a dispatched job. */
 export interface CliJobClaimedMsg {

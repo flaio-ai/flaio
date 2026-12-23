@@ -153,6 +153,41 @@ describe("a held ticket", () => {
     expect(rig.lines()).toEqual([expect.stringMatching(/^work_item_assigned .*job=job2/)]);
   });
 
+  it("gets its plan session at once when the orchestrator is gone", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await rig.desk.take(assigned());
+    await rig.desk.take(assigned({ id: "job2", ticket: { id: "t2" } }));
+    rig.state.running = false;
+    rig.desk.orchestratorChanged("gone");
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(rig.sessions.map((s) => s.spawned?.permissionMode)).toEqual(["plan", "plan"]));
+    expect(rig.desk.heldTicket("t1")).toBeNull();
+    expect(rig.lines()).toEqual([]);
+    const declined = { outcome: "declined", reason: "orchestrator_off" };
+    expect(reports().slice(2).map(([jobId, , handoff]) => [jobId, handoff]).toSorted()).toEqual([["job1", declined], ["job2", declined]]);
+  });
+
+  it("stays held while the orchestrator restarts, and is offered again when it runs", async () => {
+    await rig.desk.take(assigned());
+    const push = vi.spyOn(rig.inbox, "push");
+    rig.desk.orchestratorChanged("away");
+    expect(push).not.toHaveBeenCalled();
+    rig.desk.orchestratorChanged("running");
+    expect(push.mock.calls.map(([event]) => [event.kind, event.key])).toEqual([["work_item_assigned", "work_item_assigned:t1"]]);
+    expect(rig.lines()).toEqual([expect.stringContaining("work_item_assigned ticket=t1 job=job1")]);
+    expect(rig.desk.activeJobIds()).toEqual(["job1"]);
+    expect(rig.sessions).toEqual([]);
+    expect(reports()).toHaveLength(1);
+  });
+
+  it("gets its plan session when the orchestrator is back but can no longer be woken today", async () => {
+    await rig.desk.take(assigned());
+    rig.state.limit = 0;
+    rig.desk.orchestratorChanged("running");
+    await vi.waitFor(() => expect(reports().at(-1)).toEqual(["job1", "session-1", { outcome: "declined", reason: "orchestrator_busy" }]));
+    expect(rig.desk.heldTicket("t1")).toBeNull();
+  });
+
   it("is claimed again after a reconnect, and forgotten when the relay is switched off", async () => {
     await rig.desk.take(assigned());
     rig.desk.repeatClaims();

@@ -40,8 +40,9 @@ import { flaioTicketGit } from "./jobs/ticket-git.js";
 import { createJobSession } from "./jobs/job-session.js";
 import { createBoardTicketDesk } from "./board-ticket-wiring.js";
 import type { BoardTicketDesk } from "../orchestrator/board-tickets/desk.js";
-import { isOrchestratorRunning, watchOrchestratorRunning } from "../orchestrator/board-tickets/running.js";
+import { isOrchestratorRunning } from "../orchestrator/board-tickets/running.js";
 import { buildRunnerRegisterMsg } from "./runner-info.js";
+import { startRunnerHeartbeat } from "./runner-heartbeat.js";
 import { machineLabel } from "./machine-label.js";
 import { registrationWorkspaceId } from "../account/workspace-selection.js";
 import { flushSessionSummaries, markSessionOutcome, startSessionSummaries } from "./session-summary.js";
@@ -320,8 +321,7 @@ export class RelayClient extends EventEmitter {
   private readonly boardTickets: BoardTicketDesk;
 
   // Runner presence for the job orchestrator
-  private runnerHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private stopOrchestratorWatch: (() => void) | null = null;
+  private stopRunnerHeartbeat: (() => void) | null = null;
   private readonly runnerHeartbeatMs: number;
   static readonly RUNNER_HEARTBEAT_MS = 30_000;
 
@@ -1016,32 +1016,18 @@ export class RelayClient extends EventEmitter {
     this.boardTickets.repeatClaims();
     debugLog(`relay: registered runner ${msg.runner.id} (drivers: ${msg.runner.drivers.join(", ") || "none"})`);
 
-    const runnerId = msg.runner.id;
-    const heartbeat = () => {
-      if (this.ws !== ws) {
-        this.clearRunnerHeartbeat();
-        return;
-      }
-      this.send({
-        type: "cli_runner_heartbeat",
-        runnerId,
-        activeJobs: this.boardTickets.activeJobCount(),
-        activeJobIds: this.boardTickets.activeJobIds(),
-        orchestratorRunning: isOrchestratorRunning(),
-      });
-    };
-    this.runnerHeartbeatTimer = setInterval(heartbeat, this.runnerHeartbeatMs);
-    this.runnerHeartbeatTimer.unref?.();
-    this.stopOrchestratorWatch = watchOrchestratorRunning(heartbeat);
+    this.stopRunnerHeartbeat = startRunnerHeartbeat({
+      runnerId: msg.runner.id,
+      intervalMs: this.runnerHeartbeatMs,
+      desk: this.boardTickets,
+      isConnected: () => this.ws === ws,
+      send: (heartbeat) => this.send(heartbeat),
+    });
   }
 
   private clearRunnerHeartbeat(): void {
-    this.stopOrchestratorWatch?.();
-    this.stopOrchestratorWatch = null;
-    if (this.runnerHeartbeatTimer) {
-      clearInterval(this.runnerHeartbeatTimer);
-      this.runnerHeartbeatTimer = null;
-    }
+    this.stopRunnerHeartbeat?.();
+    this.stopRunnerHeartbeat = null;
   }
 
   /** Remove tickets (and clean worktrees) whose last job ended long ago. */

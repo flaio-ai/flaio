@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { block, jobMsg, ORCH } from "../orchestrator/board-tickets/__tests__/desk-rig.js";
+import type { BoardTicketDesk } from "../orchestrator/board-tickets/desk.js";
 import { boardTicketLink } from "../orchestrator/board-tickets/link.js";
 import { adoptTicketSession } from "../orchestrator/board-tickets/adopt.js";
 import type { OrchestratorEvent } from "../orchestrator/events.js";
@@ -10,6 +11,7 @@ import { startOrchestrator, stopOrchestrator, wasStartedByOrchestrator } from ".
 import { orchestratorStore } from "../orchestrator/orchestrator-store.js";
 import { appStore } from "../store/app-store.js";
 import { settingsStore } from "../store/settings-store.js";
+import type { JobRunner } from "./jobs/job-runner.js";
 import { createJobSession } from "./jobs/job-session.js";
 import { RelayClient } from "./relay-client.js";
 import type { CliToRelayMsg, RelayToCliMsg } from "./relay-protocol.js";
@@ -19,6 +21,8 @@ interface ClientInternals {
   ws: { readyState: number; bufferedAmount: number; send: (raw: string) => void } | null;
   registerRunner(): Promise<void>;
   clearRunnerHeartbeat(): void;
+  boardTickets: BoardTicketDesk;
+  jobRunner: JobRunner;
   handleMessage(msg: RelayToCliMsg): void;
 }
 
@@ -51,6 +55,9 @@ beforeEach(() => {
 
 afterEach(async () => {
   client.clearRunnerHeartbeat();
+  // Before the orchestrator goes away: a ticket still held then would start its plan session.
+  client.boardTickets.dropAll();
+  client.jobRunner.dispose();
   setEnabled(false);
   orchestratorStore.setState({ phase: "off", sessionId: null });
   boardTicketLink.setState({ offerEvent: null });
@@ -98,12 +105,47 @@ describe("a ticket assigned from the board reaches the relay client", () => {
     await client.registerRunner();
     expect(ofType("cli_runner_register")[0]?.activeJobIds).toEqual(["job1"]);
     expect(ofType("cli_job_claimed")).toHaveLength(2);
-    setEnabled(false);
+    orchestratorStore.setState({ phase: "restarting" });
     expect(ofType("cli_runner_heartbeat")[0]).toMatchObject({ activeJobs: 1, activeJobIds: ["job1"] });
 
     client.handleMessage({ type: "relay_cancel_job", jobId: "job1", ticketId: "t1", reason: "stopped" });
     expect(offered.map((e) => e.kind)).toEqual(["work_item_assigned", "work_item_withdrawn"]);
     expect(boardTicketLink.getState().desk?.heldTicket("t1")).toBeNull();
+  });
+
+  describe("and the orchestrator goes away", () => {
+    const declined = { handoffReport: { outcome: "declined", reason: "orchestrator_off" } };
+    const heldThen = (change: () => void) => {
+      const runJob = vi.spyOn(client.jobRunner, "runJob").mockResolvedValue(null);
+      client.handleMessage(jobMsg(project, { handoff: block() }));
+      change();
+      return runJob;
+    };
+
+    it.each<[string, () => void]>([
+      ["it is switched off in the settings", () => setEnabled(false)],
+      ["its session was ended or closed", () => orchestratorStore.setState({ phase: "stopped", sessionId: null })],
+      ["it could not be restarted", () => ["restarting", "error"].forEach((phase) => orchestratorStore.setState({ phase: phase as "restarting" | "error" }))],
+    ])("%s: the plan session starts at once", (_name, change) => {
+      const runJob = heldThen(change);
+      expect(runJob.mock.calls.map(([msg, options]) => [msg.job.id, options])).toEqual([["job1", declined]]);
+      expect(client.boardTickets.heldTicket("t1")).toBeNull();
+    });
+
+    it("a restart keeps the ticket, and the running orchestrator is told again", () => {
+      const runJob = heldThen(() => orchestratorStore.setState({ phase: "restarting", sessionId: null }));
+      expect(offered).toHaveLength(1);
+      orchestratorStore.setState({ phase: "running", sessionId: ORCH });
+      expect(offered.map((e) => e.kind)).toEqual(["work_item_assigned", "work_item_assigned"]);
+      expect(client.boardTickets.heldTicket("t1")).not.toBeNull();
+      expect(runJob).not.toHaveBeenCalled();
+    });
+
+    it("Flaio quitting starts nothing", () => {
+      const runJob = heldThen(() => orchestratorStore.setState({ phase: "off", sessionId: null }));
+      expect(runJob).not.toHaveBeenCalled();
+      expect(client.boardTickets.heldTicket("t1")).not.toBeNull();
+    });
   });
 
   it("keeps what is known of the ticket when a cancel names a replaced job", async () => {

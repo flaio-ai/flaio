@@ -2,7 +2,8 @@
 // The desk every relay_run_job passes: a ticket assigned to the orchestrator
 // is held until the orchestrator starts its session, every other job goes
 // straight to the JobRunner. A held ticket is never stuck: after
-// BOARD_TICKET_PICKUP_TIMEOUT_MS its plan session is started here.
+// BOARD_TICKET_PICKUP_TIMEOUT_MS, or when the orchestrator is gone, its plan
+// session is started here.
 // ---------------------------------------------------------------------------
 
 import { makeDebugLog } from "../../connectors/debug.js";
@@ -19,6 +20,7 @@ import type { OrchestratorEvent } from "../events.js";
 import type { PushResult } from "../inbox.js";
 import { assignedEvent, phaseStartedEvent, ticketLabel, withdrawnEvent, type WithdrawalReason } from "./event.js";
 import { HeldTickets, type HeldTicket } from "./held.js";
+import type { OrchestratorPresence } from "./running.js";
 import { declineReasonForPush, intakeStep, isNewPlanStart } from "./intake.js";
 
 const debugLog = makeDebugLog("board-tickets");
@@ -126,6 +128,16 @@ export class BoardTicketDesk {
     this.deps.runner.repeatHandoffClaims();
   }
 
+  /**
+   * The orchestrator went away for good: nobody will start what is held. Or it
+   * runs again: it is told once more, because an event it was given before a
+   * crash can be lost with its conversation.
+   */
+  orchestratorChanged(presence: OrchestratorPresence): void {
+    if (presence === "gone") this.held.tickets().forEach(({ msg }) => this.fallBack(msg, "orchestrator_off"));
+    if (presence === "running") this.held.tickets().forEach((ticket) => this.offerAgain(ticket));
+  }
+
   /** The relay connection was switched off: the relay sends held tickets again when it is back. */
   dropAll(): void {
     this.held.releaseAll();
@@ -133,21 +145,36 @@ export class BoardTicketDesk {
 
   private async offer(msg: RelayRunJobMsg, handoff: RunJobHandoff): Promise<void> {
     const { job, ticket } = msg;
-    const isStale = () => this.held.jobIdOf(ticket.id) !== job.id;
-    const declined = declineReasonForPush(this.deps.offerEvent(assignedEvent(msg, handoff, this.now(), isStale)));
+    const declined = this.tellAssigned({ msg, handoff });
     if (declined) return this.runDeclined(msg, declined);
     this.held.hold({ msg, handoff }, BOARD_TICKET_PICKUP_TIMEOUT_MS, () => this.pickupTimedOut(msg));
     debugLog(`board-tickets: holding ${ticket.id} (job ${job.id}) for the orchestrator`);
     this.claimAccepted(msg);
   }
 
+  /** Offer the ticket's event to the orchestrator. Returns why it was not taken, or null. */
+  private tellAssigned({ msg, handoff }: HeldTicket): BoardTicketDeclineReason | null {
+    const isStale = () => this.held.jobIdOf(msg.ticket.id) !== msg.job.id;
+    return declineReasonForPush(this.deps.offerEvent(assignedEvent(msg, handoff, this.now(), isStale)));
+  }
+
+  private offerAgain(ticket: HeldTicket): void {
+    const declined = this.tellAssigned(ticket);
+    if (declined) this.fallBack(ticket.msg, declined);
+  }
+
   private pickupTimedOut(msg: RelayRunJobMsg): void {
+    this.fallBack(msg, "orchestrator_timeout");
+    this.withdraw(msg, "timeout");
+  }
+
+  /** Stop holding a ticket and run its plan session. */
+  private fallBack(msg: RelayRunJobMsg, reason: BoardTicketDeclineReason): void {
     this.held.release(msg.ticket.id);
-    debugLog(`board-tickets: ${msg.ticket.id} was not started in time, running the plan session`);
-    this.runDeclined(msg, "orchestrator_timeout").catch((err: unknown) =>
+    debugLog(`board-tickets: running the plan session of ${msg.ticket.id} (${reason})`);
+    this.runDeclined(msg, reason).catch((err: unknown) =>
       debugLog(`board-tickets: plan session of ${msg.ticket.id} failed: ${String(err)}`),
     );
-    this.withdraw(msg, "timeout");
   }
 
   private async runDeclined(msg: RelayRunJobMsg, reason: BoardTicketDeclineReason): Promise<void> {
