@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RelayAskProductResultSchema, RelayProductAgentHelloSchema } from "../contracts/product-agent.js";
 import { PLATFORM_EVENT_LIMITS, TEAM_MEMORY_LIMITS } from "../contracts/supervisor.js";
 import {
   RelayAnswerAttentionSchema,
@@ -434,4 +435,6 @@ export const RelayToCliMsgSchema = z.discriminatedUnion("type", [
   RelayMemorySearchResultSchema,
   RelayMemoryProposeResultSchema,
   RelayAnswerAttentionSchema,
+  RelayProductAgentHelloSchema,
+  RelayAskProductResultSchema,
 ]);

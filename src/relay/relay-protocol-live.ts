@@ -5,7 +5,7 @@
 // message unions.
 // ---------------------------------------------------------------------------
 
-import type { KnowledgeKind, KnowledgeVisibility, SessionContextUse, TeamMemoryScope } from "../contracts/supervisor.js";
+import type { KnowledgeKind, KnowledgeVisibility, SessionContextUse, ProposalScope } from "../contracts/supervisor.js";
 import type {
   AttentionAnswer,
   AttentionResolution,
@@ -119,7 +119,7 @@ export interface CliMemoryProposeMsg {
   title: string;
   /** Agent-written, see title. */
   body: string;
-  scope: TeamMemoryScope;
+  scope: ProposalScope;
   /** Knowledge v2. Absent from older CLIs. */
   kind?: KnowledgeKind;
   /** Knowledge v2. Absent = workspace. */

@@ -133,6 +133,7 @@ export async function handleToolCall<N extends FlaioMcpToolName>(
     case "search_team_memory":
     case "propose_memory":
     case "cite_team_memory":
+    case "ask_product":
     case "create_ticket": {
       const input = parseInput(name, rawInput);
       const handler = getToolHandler(name);

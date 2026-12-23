@@ -98,6 +98,14 @@ describe("team memory tools", () => {
     await expect(pending).resolves.toMatchObject({ proposalId: "p1", status: "unknown" });
   });
 
+  it("propose_memory accepts the product scope", async () => {
+    const pending = handleToolCall(sessionCtx, "propose_memory", { title: "Money", body: "Amounts are in pence.", scope: "product" });
+    await Promise.resolve();
+    expect(sent[0]).toMatchObject({ type: "cli_memory_propose", sessionId: "s1", scope: "product" });
+    memory.handleProposeResult({ type: "relay_memory_propose_result", requestId: "req1", proposalId: "p1", error: null, status: "active" });
+    await expect(pending).resolves.toMatchObject({ proposalId: "p1", status: "active" });
+  });
+
   it("a ticket session is resolved through its ticket when the binding names no session", async () => {
     memory.handleTeamMemory({
       type: "relay_team_memory",

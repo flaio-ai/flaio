@@ -50,6 +50,7 @@ describe("Flaio MCP server", () => {
     expect(tools.map((t) => t.name).sort()).toEqual(offeredTools("ticket").sort());
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
+        "ask_product",
         "ask_question",
         "cite_team_memory",
         "complete_phase",
@@ -85,14 +86,14 @@ describe("Flaio MCP server", () => {
   });
 
   it("registers only the tools it is given, and its instructions name no other", async () => {
-    const core = offeredTools("ticket").filter((t) => !t.includes("memory") && t !== "create_ticket");
+    const core = offeredTools("ticket").filter((t) => !t.includes("memory") && t !== "ask_product" && t !== "create_ticket");
     const { client } = await connect(async () => ({ ok: true }), "ticket", core);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
       ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan"],
     );
     expect(client.getInstructions()).toContain("complete_phase");
-    expect(client.getInstructions()).not.toMatch(/memory|create_ticket/i);
+    expect(client.getInstructions()).not.toMatch(/memory|ask_product|create_ticket/i);
 
     // A tool outside the toolset is ignored even when it is named.
     const review = await connect(async () => ({ ok: true }), "pr_review", ["submit_review", "search_team_memory", "submit_plan"]);

@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { z } from "zod";
+import { AskProductInput, AskProductOutput } from "./ask-product.js";
 import { CreateTicketInput, CreateTicketOutput } from "./create-ticket-tool.js";
 import { KNOWLEDGE_KINDS, KNOWLEDGE_VISIBILITIES, SESSION_CONTEXT_LIMITS, TEAM_MEMORY_LAYERS, TEAM_MEMORY_LIMITS } from "./supervisor.js";
 
@@ -237,8 +238,8 @@ export const SearchTeamMemoryOutput = z.object({ entries: z.array(TeamMemoryItem
 export const ProposeMemoryInput = z.object({
   title: z.string().min(1).max(TEAM_MEMORY_LIMITS.title),
   body: z.string().min(1).max(TEAM_MEMORY_LIMITS.body),
-  /** Who the entry is for: this repository (default), the team, or the whole organisation. */
-  scope: TeamMemoryScopeSchema.default("repo"),
+  /** Who the entry is for: this repository (default), the product of this work, the team, or the whole organisation. */
+  scope: z.enum(["repo", "product", "team", "org"]).default("repo"),
   /** What sort of note: convention, gotcha (a pitfall), decision, or summary. */
   kind: z.enum(KNOWLEDGE_KINDS).optional(),
   /** workspace (default): every member of the org. team: a private note for your team only. */
@@ -297,6 +298,7 @@ export const FLAIO_MCP_TOOLS = {
   search_team_memory: { input: SearchTeamMemoryInput, output: SearchTeamMemoryOutput },
   propose_memory: { input: ProposeMemoryInput, output: ProposeMemoryOutput },
   cite_team_memory: { input: CiteTeamMemoryInput, output: CiteTeamMemoryOutput },
+  ask_product: { input: AskProductInput, output: AskProductOutput },
   // Tickets
   create_ticket: { input: CreateTicketInput, output: CreateTicketOutput },
 } as const;
@@ -381,11 +383,12 @@ export const FLAIO_MCP_TOOLSETS: Record<FlaioMcpToolset, readonly FlaioMcpToolNa
     "report_progress",
     "complete_phase",
     ...FLAIO_MCP_MEMORY_TOOLS,
+    "ask_product",
     ...FLAIO_MCP_BOARD_TOOLS,
   ],
   pr_review: ["get_ticket_context", "report_progress", "submit_review"],
   pr_fix: ["get_ticket_context", "report_progress", "complete_phase"],
-  orchestrator: [...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, ...FLAIO_MCP_BOARD_TOOLS],
+  orchestrator: [...FLAIO_MCP_ORCHESTRATOR_TOOLS, ...FLAIO_MCP_MEMORY_TOOLS, "ask_product", ...FLAIO_MCP_BOARD_TOOLS],
   session: [...FLAIO_MCP_MEMORY_TOOLS, ...FLAIO_MCP_BOARD_TOOLS],
 };
 

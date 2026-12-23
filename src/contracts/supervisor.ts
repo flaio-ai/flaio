@@ -42,6 +42,7 @@ export {
   type TeamMemoryItem,
   type TeamMemoryLayer,
   type TeamMemoryScope,
+  type ProposalScope,
   type TeamMemoryStatus,
 } from "./knowledge.js";
 

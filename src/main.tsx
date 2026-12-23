@@ -47,6 +47,8 @@ import { getAllDrivers } from "./agents/agent-registry.js";
 import { daemonStatusLine, registerDaemonCommand, registerSetupCommand, startDaemonFreshnessCheck } from "./commands/observed-sessions-commands.js";
 import { registerTicketsCreateCommand } from "./commands/tickets-create.js";
 import { registerRunnerCommand } from "./commands/runner-command.js";
+import { registerInvestigateCommand } from "./commands/investigate-command.js";
+import { registerProductAgentCommand } from "./commands/product-agent-command.js";
 import { relayEndpoint } from "./relay/endpoints.js";
 import { printEndpointWarnings, showEndpointNotice } from "./relay/endpoint-notices.js";
 
@@ -314,6 +316,8 @@ program
   });
 
 registerRunnerCommand(program);
+registerInvestigateCommand(program);
+registerProductAgentCommand(program);
 registerSetupCommand(program);
 registerDaemonCommand(program, pkg.version);
 

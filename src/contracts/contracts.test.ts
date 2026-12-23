@@ -78,6 +78,7 @@ describe("Stage 0 contracts", () => {
     // What a ticket agent is offered: the six ticket tools and, now that their handlers landed, team memory.
     expect(offeredTools("ticket").sort()).toEqual(
       [
+        "ask_product",
         "ask_question",
         "cite_team_memory",
         "complete_phase",

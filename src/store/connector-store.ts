@@ -9,6 +9,7 @@ import { RelayClient } from "../relay/relay-client.js";
 import { login } from "../relay/relay-auth.js";
 import { wireTicketIntegrations } from "../relay/jobs/ticket-integration.js";
 import { initTeamMemory } from "../memory/index.js";
+import { initProductAsk } from "../product-ask/index.js";
 import { registerCreateTicketTool } from "../work-items/index.js";
 import { wireSessionOutcomes } from "../relay/session-outcomes.js";
 import { startOrchestrator, stopOrchestrator } from "../orchestrator/index.js";
@@ -126,6 +127,7 @@ export async function signInAgain(): Promise<boolean> {
 // Ticket jobs: real ticket workspace (brief/questions) + Flaio MCP server.
 wireTicketIntegrations(relayClient);
 initTeamMemory();
+initProductAsk();
 registerCreateTicketTool();
 // A source session a handoff stops reports `handed_off` in its summary.
 wireSessionOutcomes();

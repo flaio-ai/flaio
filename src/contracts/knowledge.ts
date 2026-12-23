@@ -18,6 +18,8 @@ export type TeamMemoryStatus = KnowledgeStatus | "approved";
 /** Narrowest audience of an entry: one repository, one team, or the whole organisation. */
 export type TeamMemoryScope = "repo" | "team" | "org";
 
+export type ProposalScope = TeamMemoryScope | "product";
+
 /**
  * Delivery layer of an entry, narrowest first: a repository, a product, a
  * team or the whole org. Finer than TeamMemoryScope (which has no product).
