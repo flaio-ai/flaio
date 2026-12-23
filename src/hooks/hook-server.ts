@@ -36,9 +36,12 @@ export interface HookMessage {
 }
 
 export interface HookResponse {
-  type: "permission_reply" | "ack" | "mcp_tool_result";
+  type: "permission_reply" | "ack" | "mcp_tool_result" | "not_sent";
   payload: Record<string, unknown>;
 }
+
+/** Answer of sendToHookServer when it never connected: no server got the message. */
+const NOT_SENT: HookResponse = { type: "not_sent", payload: {} };
 
 export interface HookServerOptions {
   /** Override the unix socket path (tests, multiple instances). */
@@ -262,21 +265,23 @@ export class HookServer extends EventEmitter {
 
 /**
  * Client function used by hooks to send messages to flaio.
- * Returns the response, or null if the server isn't running.
+ * Returns the response, `not_sent` if the server isn't running, or null if
+ * the message may have arrived but no answer came back.
  */
 export async function sendToHookServer(
   msg: HookMessage,
   timeoutMs = 10000,
   socketPath: string = getHookSocketPath(),
 ): Promise<HookResponse | null> {
-  if (!fs.existsSync(socketPath)) return null;
+  if (!fs.existsSync(socketPath)) return NOT_SENT;
 
   return new Promise((resolve) => {
     const conn = net.createConnection(socketPath);
+    const unanswered = () => (conn.bytesWritten > 0 ? null : NOT_SENT);
     let buffer = "";
     const timeout = setTimeout(() => {
+      resolve(unanswered());
       conn.destroy();
-      resolve(null);
     }, timeoutMs);
 
     conn.on("connect", () => {
@@ -302,7 +307,7 @@ export async function sendToHookServer(
 
     conn.on("error", () => {
       clearTimeout(timeout);
-      resolve(null);
+      resolve(unanswered());
     });
   });
 }

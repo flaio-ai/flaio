@@ -143,8 +143,9 @@ export function payloadRecord(payload: HookPayload, key: string): Record<string,
 // inside sessions Flaio did not start, so it has no FLAIO_MCP_TOKEN and no
 // Flaio CLI to call. It asks the daemon instead, on the same socket:
 //   mcp_hello      which tools the daemon serves; reply `mcp_hello`
-//   mcp_tool_call  run a team memory tool for the observed session of the
-//                  claude process `claudePid` in `cwd`; reply `mcp_tool_result`
+//   mcp_tool_call  run a team memory tool or create_ticket for the observed
+//                  session of the claude process `claudePid` in `cwd`; reply
+//                  `mcp_tool_result`
 
 export interface McpHelloMsg {
   type: "mcp_hello";
@@ -156,6 +157,8 @@ export interface McpToolCallMsg {
   claudePid: number;
   /** Working directory of the MCP server (the claude session's). */
   cwd: string;
+  /** Ticket the MCP server is bound to; absent when it has none. */
+  ticketId?: string;
   tool: string;
   /** Validated by the daemon against the tool's schema. */
   input: unknown;
@@ -177,7 +180,8 @@ export function parseMcpMessage(line: string): McpToDaemonMsg | null {
   const tool = str(raw.tool, 64);
   if (!/^[a-z][a-z0-9_]*$/.test(tool)) return null;
   const pid = typeof raw.claudePid === "number" && Number.isInteger(raw.claudePid) && raw.claudePid > 0 ? raw.claudePid : 0;
-  return { type: "mcp_tool_call", claudePid: pid, cwd: str(raw.cwd, 4096), tool, input: raw.input };
+  const ticketId = str(raw.ticketId, 512);
+  return { type: "mcp_tool_call", claudePid: pid, cwd: str(raw.cwd, 4096), ...(ticketId ? { ticketId } : {}), tool, input: raw.input };
 }
 
 // ---- version check ---------------------------------------------------------------

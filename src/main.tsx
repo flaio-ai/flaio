@@ -45,6 +45,7 @@ import { currentWorkspace } from "./account/workspace-selection.js";
 import { appStore } from "./store/app-store.js";
 import { getAllDrivers } from "./agents/agent-registry.js";
 import { daemonStatusLine, registerDaemonCommand, registerSetupCommand, startDaemonFreshnessCheck } from "./commands/observed-sessions-commands.js";
+import { registerTicketsCreateCommand } from "./commands/tickets-create.js";
 import { registerRunnerCommand } from "./commands/runner-command.js";
 import { relayEndpoint } from "./relay/endpoints.js";
 import { printEndpointWarnings, showEndpointNotice } from "./relay/endpoint-notices.js";
@@ -471,7 +472,8 @@ workspaceCmd
 // ── tickets ──────────────────────────────────────────────────────────
 const ticketsCmd = program
   .command("tickets")
-  .description("List and manage tickets");
+  .description("Create, list and manage tickets");
+registerTicketsCreateCommand(ticketsCmd);
 
 ticketsCmd
   .command("list")

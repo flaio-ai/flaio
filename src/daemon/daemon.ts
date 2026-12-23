@@ -23,6 +23,7 @@ import { isUserMcpRegistered } from "./global-setup.js";
 import { DaemonMcpBridge } from "./mcp-bridge.js";
 import { TeamMemory } from "../memory/team-memory.js";
 import { relayEndpoint } from "../relay/endpoints.js";
+import { createTicketFromTool, relayTicketDeps } from "../work-items/index.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -122,7 +123,7 @@ export async function startDaemon(opts: { version: string; socketPath?: string }
     },
   });
 
-  // Team memory tools of the user-scope flaio MCP server (src/daemon/mcp-bridge.ts).
+  // Tools of the user-scope flaio MCP server (src/daemon/mcp-bridge.ts).
   const memory = new TeamMemory({
     isEnabled: memoryEnabled,
     isRelayConnected: () => relay.ready,
@@ -132,10 +133,16 @@ export async function startDaemon(opts: { version: string; socketPath?: string }
   memory.setSender((msg) => {
     if (!relay.send(msg)) log(`${msg.type} dropped: relay not connected`);
   });
+  const ticketDeps = relayTicketDeps(() => loadConfig().workspace);
   const mcpBridge = new DaemonMcpBridge({
     memory,
     findSession: (pid, cwd) => sessions.findSession(pid, cwd),
     isEnabled: memoryEnabled,
+    canCreateTickets: () => ownUid() !== null,
+    createTicket: (caller, input) => {
+      storedToken();
+      return createTicketFromTool(ticketDeps, caller, input);
+    },
   });
 
   const server = new DaemonSocketServer({

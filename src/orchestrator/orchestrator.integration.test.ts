@@ -208,6 +208,7 @@ describe("orchestrator tools over the MCP bridge with a session-bound token", { 
     expect(offeredTools("orchestrator").sort()).toEqual(
       [
         "cite_team_memory",
+        "create_ticket",
         "handoff_session",
         "list_sessions",
         "notify_user",

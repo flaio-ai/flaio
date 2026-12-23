@@ -50,7 +50,7 @@ describe("team memory tools", () => {
   it("are no longer pending and are offered to the toolsets that include them", () => {
     expect(FLAIO_MCP_PENDING_TOOLS).not.toContain("search_team_memory");
     expect(FLAIO_MCP_PENDING_TOOLS).not.toContain("propose_memory");
-    expect(offeredTools("session").sort()).toEqual(["cite_team_memory", "propose_memory", "search_team_memory"]);
+    expect(offeredTools("session").sort()).toEqual(["cite_team_memory", "create_ticket", "propose_memory", "search_team_memory"]);
     expect(offeredTools("ticket")).toEqual(expect.arrayContaining(["search_team_memory", "propose_memory"]));
     expect(offeredTools("pr_review")).not.toContain("search_team_memory");
     expect(offeredTools("pr_fix")).not.toContain("propose_memory");

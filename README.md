@@ -117,8 +117,9 @@ Status: ticket and pull request jobs are covered by automated tests. Pull reques
 | `submit_review`      | Deliver a pull request review (review jobs only)               |
 | `search_team_memory` | Search the team's approved notes (ticket jobs and sessions)    |
 | `propose_memory`     | Suggest a note for a human to approve                          |
+| `create_ticket`      | Create a new ticket on the Flaio board                         |
 
-Each session sees only the tools of its job type, and only the ones the Flaio that started it can serve: the team memory tools need the Flaio app with `memory.enabled` on, so the headless runner and a `flaio mcp` started by hand offer the ticket tools only. Calls are authenticated with a per-session token.
+Each session sees only the tools of its job type, and only the ones the Flaio that started it can serve: the team memory tools need the Flaio app with `memory.enabled` on and `create_ticket` needs it signed in, so the headless runner and a `flaio mcp` started by hand offer the ticket tools only. Calls are authenticated with a per-session token.
 
 ### Claude Code plugin
 
@@ -174,6 +175,7 @@ npm start        # or: npm run dev
 | `flaio portal [sessionId]`         | Attach to a session of the running app; `--list` prints a table             |
 | `flaio tickets list`               | List tickets; `--column`, `--search`, `--limit`, `--json`                   |
 | `flaio tickets get <id>`           | Show one ticket; `--json`                                                   |
+| `flaio tickets create --title <t>` | Create a ticket on the Flaio board; `--description`, `--description-file`, `--product`, `--board`, `--workspace`, `--json`. Asks for a product or board when there is a choice and a terminal |
 | `flaio tickets update <id>`        | Update title, description, column, plan, working directory, agent, model    |
 | `flaio setup-hooks`                | Install status hooks for Claude Code and Gemini CLI; `--check` reports only |
 | `flaio setup --global`             | Show Claude Code sessions Flaio did not start (hooks, MCP, daemon service); `--uninstall` undoes it, `--dry-run` only shows the plan, `--yes` skips the question |
@@ -182,6 +184,18 @@ npm start        # or: npm run dev
 | `flaio runner --once`              | Run one job headless and exit                                               |
 
 The `tickets` and `workspace` commands need `flaio login`.
+
+### Creating tickets
+
+```bash
+flaio tickets create --title "Fix the login redirect"
+```
+
+The ticket goes to the product of the current repository (GitHub remotes) and to that product's default external board (Jira, Linear or ClickUp). In a terminal Flaio asks when there are several products or boards and no default; with `--json` or without a terminal it never asks. `--board none` keeps the ticket in Flaio only. A ticket with no settled board is created in Flaio, where you choose one.
+
+Every call creates a ticket. If no answer or a server error came back, check the board before you run it again. Creation is limited to 30 requests per user every 5 minutes, and needs a Flaio relay that has the ticket creation API.
+
+Agents do the same with the `create_ticket` MCP tool: `title`, and optionally `description`, `acceptanceCriteria`, `productId` and `board`. It answers with the ticket id, the board URL and `sync`: `pending` (goes to `board`), `needs_board` (created; a person chooses one of `boards` in Flaio) or `none` (stays in Flaio). It is offered while you are signed in, also to sessions Flaio did not start when the daemon serves them, and the agent asks for permission to use it. On a ticket, the new ticket goes to that ticket's product. When Flaio cannot tell it and the workspace has several products, nothing is created and the agent is asked to call again with `productId`.
 
 ### Workspaces
 

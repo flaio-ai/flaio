@@ -1,10 +1,13 @@
+import { once } from "node:events";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLAIO_MCP_TOOLSETS, offeredTools, type FlaioMcpToolName, type FlaioMcpToolset } from "../contracts/mcp-tools.js";
+import { TICKET_OUTCOME_UNKNOWN } from "../contracts/create-ticket-tool.js";
 import { ticketPhaseBus } from "../contracts/ticket-phase-bus.js";
 import { HookServer } from "../hooks/hook-server.js";
 import { readWorkspace, writeBrief } from "../workspace/ticket-workspace.js";
@@ -50,6 +53,7 @@ describe("Flaio MCP server", () => {
         "ask_question",
         "cite_team_memory",
         "complete_phase",
+        "create_ticket",
         "get_ticket_context",
         "propose_memory",
         "record_decision",
@@ -81,14 +85,14 @@ describe("Flaio MCP server", () => {
   });
 
   it("registers only the tools it is given, and its instructions name no other", async () => {
-    const core = offeredTools("ticket").filter((t) => !t.includes("memory"));
+    const core = offeredTools("ticket").filter((t) => !t.includes("memory") && t !== "create_ticket");
     const { client } = await connect(async () => ({ ok: true }), "ticket", core);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
       ["ask_question", "complete_phase", "get_ticket_context", "record_decision", "report_progress", "submit_plan"],
     );
     expect(client.getInstructions()).toContain("complete_phase");
-    expect(client.getInstructions()).not.toMatch(/memory/i);
+    expect(client.getInstructions()).not.toMatch(/memory|create_ticket/i);
 
     // A tool outside the toolset is ignored even when it is named.
     const review = await connect(async () => ({ ok: true }), "pr_review", ["submit_review", "search_team_memory", "submit_plan"]);
@@ -180,6 +184,35 @@ describe("Flaio MCP server", () => {
       expect(received).toHaveLength(2);
     } finally {
       await hookServer.stop();
+    }
+  });
+});
+
+describe("create_ticket when the Flaio CLI does not answer", () => {
+  const createOver = (socket: string) =>
+    createProcessToolCaller(resolveMcpRuntimeConfig({ ticket: "t1" }, { FLAIO_MCP_TOKEN: "t".repeat(64), FLAIO_HOOK_SOCKET: socket }, wt))("create_ticket", { title: "T" });
+
+  it("says nothing was sent when no Flaio CLI listens, instead of running standalone", async () => {
+    await expect(createOver(path.join(wt, "gone.sock"))).rejects.toThrow("The Flaio CLI did not answer. Nothing was sent, so no ticket was created.");
+    const stale = path.join(wt, "stale.sock");
+    fs.writeFileSync(stale, "");
+    await expect(createOver(stale)).rejects.toThrow("The Flaio CLI did not answer. Nothing was sent, so no ticket was created.");
+  });
+
+  it("says the ticket may exist when the CLI takes the request and never answers", async () => {
+    const socket = path.join(wt, "cli.sock");
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const failure = expect(createOver(socket)).rejects.toThrow(TICKET_OUTCOME_UNKNOWN);
+      const [conn] = (await once(server, "connection")) as [net.Socket];
+      await once(conn, "data");
+      await vi.advanceTimersByTimeAsync(30_000);
+      await failure;
+    } finally {
+      vi.useRealTimers();
+      server.close();
     }
   });
 });
@@ -277,6 +310,13 @@ describe("server instructions", () => {
   it("ask an agent to cite notes that changed its work only when it has cite_team_memory", () => {
     expect(buildServerInstructions("session", ["search_team_memory", "cite_team_memory"])).toMatch(/cite it with cite_team_memory/);
     expect(buildServerInstructions("session", ["search_team_memory"])).not.toMatch(/cite_team_memory/);
+  });
+
+  it("tell every toolset that has create_ticket when to use it", () => {
+    for (const toolset of ["ticket", "orchestrator", "session"] as const) {
+      expect(buildServerInstructions(toolset, ["create_ticket"])).toMatch(/create_ticket adds a new ticket to the Flaio board/);
+      expect(buildServerInstructions(toolset, ["search_team_memory"])).not.toMatch(/create_ticket/);
+    }
   });
 
   it("ask a session agent to add what it learned, at most twice, when it has propose_memory", () => {

@@ -34,6 +34,11 @@ export function parseDaemonMcpReply(line: string): DaemonToMcpMsg | null {
   return { v: 1, type: "mcp_tool_result", ok: false, error: typeof raw.error === "string" ? raw.error : "The Flaio daemon failed" };
 }
 
+/** The connection was never made: no daemon got the request. */
+export interface DaemonNotSent {
+  type: "not_sent";
+}
+
 /** One request on its own connection: settles once, on the reply line, an error, close or the timeout. */
 class DaemonRequest<Reply> {
   private buffer = "";
@@ -48,6 +53,7 @@ class DaemonRequest<Reply> {
     private readonly parse: (line: string) => Reply | null,
     private readonly resolve: (reply: Reply | null) => void,
     onTimeout: () => Reply | null = () => null,
+    private readonly onNotSent: () => Reply | null = () => null,
   ) {
     this.conn = net.createConnection(socketPath);
     this.timer = setTimeout(() => this.done(onTimeout()), timeoutMs);
@@ -69,18 +75,20 @@ class DaemonRequest<Reply> {
     if (this.settled) return;
     this.settled = true;
     clearTimeout(this.timer);
+    const isSent = this.conn.bytesWritten > 0;
     this.conn.destroy();
-    this.resolve(reply);
+    this.resolve(reply ?? (isSent ? null : this.onNotSent()));
   }
 }
 
 /**
- * Send one request to the daemon and wait for its reply. Null when no daemon
- * listens, the connection fails, the reply is malformed, or `timeoutMs` passes.
+ * Send one request to the daemon and wait for its reply. `not_sent` when no
+ * daemon listens; null when the request may have arrived but the connection
+ * fails, the reply is malformed, or `timeoutMs` passes.
  */
-export function requestDaemon(socketPath: string, msg: McpToDaemonMsg, timeoutMs: number): Promise<DaemonToMcpMsg | null> {
+export function requestDaemon(socketPath: string, msg: McpToDaemonMsg, timeoutMs: number): Promise<DaemonToMcpMsg | DaemonNotSent | null> {
   return new Promise((resolve) => {
-    new DaemonRequest(socketPath, msg, timeoutMs, parseDaemonMcpReply, resolve);
+    new DaemonRequest<DaemonToMcpMsg | DaemonNotSent>(socketPath, msg, timeoutMs, parseDaemonMcpReply, resolve, () => null, () => ({ type: "not_sent" }));
   });
 }
 
