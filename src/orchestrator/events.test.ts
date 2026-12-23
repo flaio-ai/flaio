@@ -126,7 +126,7 @@ describe("orchestrator system prompt", () => {
   it("asks ticket sessions for a branch and a pull request title with the ticket's key", () => {
     const prompt = buildOrchestratorSystemPrompt({ tools, allowedDirs: [], playbook: null });
     expect(prompt).toContain("`<KEY>-<short-slug>`");
-    expect(prompt).toContain("puts the key in the pull request title");
+    expect(prompt).toContain("puts the key in the pull request title and body");
     expect(prompt).toContain("use the `key` that create_ticket returns");
   });
 
@@ -134,6 +134,7 @@ describe("orchestrator system prompt", () => {
     const prompt = buildOrchestratorSystemPrompt({ tools, allowedDirs: [], playbook: null });
     expect(prompt).toContain("When you start a session for a ticket without a ticketId");
     expect(prompt).toContain("For a ticket assigned from the board, say neither");
+    expect(prompt).toContain("asks for the key in the pull request");
     expect(prompt).toContain("Give a session you start without a ticketId a clear first prompt");
   });
 

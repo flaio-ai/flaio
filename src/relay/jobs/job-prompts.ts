@@ -76,8 +76,15 @@ export const FLAIO_PUSHES_NOTE =
   "Never force-push, push to main or master, push any other branch, delete a remote branch, or open, merge, mark ready or retarget a pull request. " +
   "Only commits are pushed: uncommitted changes to tracked files make the job fail, so commit everything that belongs to the change before completing the phase.";
 
-const branchInstruction = (branchName: string, ticketKey: string | null | undefined): string =>
-  `You are on the dedicated branch ${branchName}; commit there.${ticketKey ? ` Put ${ticketKey} in the pull request title.` : ""}`;
+/** Where the work goes and how its pull request links to the ticket. A job in the user's own checkout has no branch line. */
+function deliveryLines({ branchName, ticketKey, flaioPushes }: JobPromptOptions): string[] {
+  const sentences = [
+    ...(branchName ? [`You are on the dedicated branch ${branchName}; commit there.`] : []),
+    ...(ticketKey ? [`Put ${ticketKey} in the pull request title and body.`] : []),
+  ];
+  if (sentences.length === 0) return [];
+  return ["", sentences.join(" "), ...(branchName && flaioPushes ? [FLAIO_PUSHES_NOTE] : [])];
+}
 
 /** Prompt for a dispatched job (relay_run_job). */
 export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromptOptions): string {
@@ -102,9 +109,8 @@ export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromp
     parts.push("", "Instructions for this run:", job.prompt.trim());
   }
 
-  if (opts.branchName && !isPlanKind(job.kind)) {
-    parts.push("", branchInstruction(opts.branchName, opts.ticketKey));
-    if (opts.flaioPushes) parts.push(FLAIO_PUSHES_NOTE);
+  if (!isPlanKind(job.kind)) {
+    parts.push(...deliveryLines(opts));
   }
 
   if (opts.hasMcp) {

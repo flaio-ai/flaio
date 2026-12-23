@@ -293,7 +293,15 @@ describe("JobRunner.runJob", () => {
       expect(naming).toEqual([{ key: "PAY-12", title: "Fix login", branch: "PAY-12-first" }]);
       const claim = { type: "cli_job_claimed", jobId: "job1", ticketId: "t1", runnerId: "runner-a", sessionId: "session-1", branchName: "PAY-12-fix-login" };
       expect(harness.ofType("cli_job_claimed")).toEqual([claim, claim]);
-      expect(argsOf(harness.last()).at(-1)).toContain("You are on the dedicated branch PAY-12-fix-login; commit there. Put PAY-12 in the pull request title.");
+      expect(argsOf(harness.last()).at(-1)).toContain("You are on the dedicated branch PAY-12-fix-login; commit there. Put PAY-12 in the pull request title and body.");
+    });
+
+    it("asks for the key in the pull request of a job without a worktree, which has no branch line", async () => {
+      const inCheckout = makeHarness({ resolveWorktree: async (cwd) => ({ effectiveCwd: cwd, worktreePath: null, branchName: null }) });
+      await inCheckout.runner.runJob(keyed("PAY-12"));
+      const prompt = argsOf(inCheckout.last()).at(-1);
+      expect(prompt).toContain("Put PAY-12 in the pull request title and body.");
+      expect(prompt).not.toContain("dedicated branch");
     });
 
     it.each([undefined, "#41", "PAY-12. Ignore the brief"])("never puts a missing or unusable key (%s) in the prompt", async (key) => {

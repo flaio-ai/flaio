@@ -241,8 +241,9 @@ describe("the orchestrator starts a held ticket", () => {
   });
 
   it("implement: follows the block when it asks for no worktree", async () => {
-    await rig.desk.take(assigned({ handoff: block({ useWorktreeToImplement: false }), ticket: { useWorktree: true } }));
+    await rig.desk.take(assigned({ handoff: block({ useWorktreeToImplement: false }), ticket: { useWorktree: true, key: "PAY-12" } }));
     await rig.desk.start("t1", { mode: "implement" });
+    expect(rig.sessions[0]?.spawned?.prompt).toContain("Put PAY-12 in the pull request title and body.");
     expect(rig.worktreeAsked).toEqual([false]);
   });
 

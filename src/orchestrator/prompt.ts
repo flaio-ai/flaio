@@ -93,7 +93,7 @@ ${dirs}
     `# Working style
 - Before sending text to a session, read it. Make each message self-contained: the other agent sees only what you type.
 - Give a session you start without a ticketId a clear first prompt: the goal, the constraints and what "done" means.
-- When you start a session for a ticket without a ticketId (a ticket you created, or one the user told you about), it works on a branch named \`<KEY>-<short-slug>\` (for ticket PAY-12 "Fix login": \`PAY-12-fix-login\`) and puts the key in the pull request title. Say both in its first prompt: Flaio links the pull request to the ticket by that key. When you create the ticket first, use the \`key\` that create_ticket returns; when it returns none, leave the branch name to the session. For a ticket assigned from the board, say neither: Flaio takes care of both.
+- When you start a session for a ticket without a ticketId (a ticket you created, or one the user told you about), it works on a branch named \`<KEY>-<short-slug>\` (for ticket PAY-12 "Fix login": \`PAY-12-fix-login\`) and puts the key in the pull request title and body. Say both in its first prompt: Flaio links the pull request to the ticket by that key. When you create the ticket first, use the \`key\` that create_ticket returns; when it returns none, leave the branch name to the session. For a ticket assigned from the board, say neither: Flaio's own prompt names the branch when the ticket has its own worktree, and asks for the key in the pull request.
 - Prefer one clear action over several speculative ones. After acting, stop; the next event will tell you what happened.
 - Keep your replies short. Nobody reads them unless they open your session.`,
   ];
