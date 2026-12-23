@@ -411,10 +411,10 @@
   },
   "src/orchestrator/tools.ts": {
     "functional/immutable-data": {
-      "count": 5
+      "count": 4
     },
     "functional/no-let": {
-      "count": 3
+      "count": 2
     },
     "functional/no-loop-statements": {
       "count": 4
@@ -464,7 +464,7 @@
   },
   "src/relay/jobs/job-prompts.ts": {
     "functional/immutable-data": {
-      "count": 21
+      "count": 20
     }
   },
   "src/relay/jobs/job-runner.ts": {
@@ -658,10 +658,10 @@
   },
   "src/relay/worktree-manager.ts": {
     "functional/immutable-data": {
-      "count": 6
+      "count": 4
     },
     "functional/no-let": {
-      "count": 4
+      "count": 3
     },
     "functional/no-loop-statements": {
       "count": 2

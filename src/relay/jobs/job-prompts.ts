@@ -28,6 +28,12 @@ const KIND_INSTRUCTIONS: Record<JobKind, string> = {
   pr_fix: "Apply the selected review findings, run the relevant tests, commit and push.",
 };
 
+const IMPLEMENT_WITHOUT_PLAN =
+  "There is no approved plan. Implement the ticket from its brief, run the relevant tests, and commit your changes on the current branch.";
+
+const kindInstruction = (kind: JobKind, isWithoutPlan: boolean | undefined): string =>
+  kind === "implement" && isWithoutPlan ? IMPLEMENT_WITHOUT_PLAN : KIND_INSTRUCTIONS[kind];
+
 const PLAN_KINDS: ReadonlySet<JobKind> = new Set(["plan", "revise_plan"]);
 
 export function isPlanKind(kind: JobKind): boolean {
@@ -44,13 +50,21 @@ export interface JobPromptOptions {
   /** Flaio MCP tools are attached. */
   hasMcp: boolean;
   branchName: string | null;
+  /** The ticket's key ("PAY-12"), already validated: it goes into the prompt as is. */
+  ticketKey?: string | null;
   /**
    * Flaio pushes the ticket branch itself after a successful phase (local
    * runners with a dedicated ticket worktree). The agent may push its own
    * branch too. False keeps the prompt silent about pushing.
    */
   flaioPushes?: boolean;
+  /** The ticket went straight to implementation: nobody made or approved a plan. */
+  isWithoutPlan?: boolean;
+  /** What the orchestrator that started this session adds to the job. */
+  orchestratorNote?: string;
 }
+
+const orchestratorNoteLines = (note: string | undefined): string[] => (note ? ["", "Note from the orchestrator:", note] : []);
 
 /**
  * Who pushes, for code-changing jobs whose branch Flaio pushes. The server's
@@ -61,6 +75,16 @@ export const FLAIO_PUSHES_NOTE =
   "If part of the change belongs in another branch or repository, do not push it: describe it in your `complete_phase` summary. " +
   "Never force-push, push to main or master, push any other branch, delete a remote branch, or open, merge, mark ready or retarget a pull request. " +
   "Only commits are pushed: uncommitted changes to tracked files make the job fail, so commit everything that belongs to the change before completing the phase.";
+
+/** Where the work goes and how its pull request links to the ticket. A job in the user's own checkout has no branch line. */
+function deliveryLines({ branchName, ticketKey, flaioPushes }: JobPromptOptions): string[] {
+  const sentences = [
+    ...(branchName ? [`You are on the dedicated branch ${branchName}; commit there.`] : []),
+    ...(ticketKey ? [`Put ${ticketKey} in the pull request title and body.`] : []),
+  ];
+  if (sentences.length === 0) return [];
+  return ["", sentences.join(" "), ...(branchName && flaioPushes ? [FLAIO_PUSHES_NOTE] : [])];
+}
 
 /** Prompt for a dispatched job (relay_run_job). */
 export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromptOptions): string {
@@ -79,15 +103,14 @@ export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromp
       parts.push("Earlier work on this ticket happened in another session; rely on the brief and the git history of this branch for that context.");
     }
   }
-  parts.push("", `Job: ${job.kind}`, KIND_INSTRUCTIONS[job.kind]);
+  parts.push("", `Job: ${job.kind}`, kindInstruction(job.kind, opts.isWithoutPlan));
 
   if (job.prompt?.trim()) {
     parts.push("", "Instructions for this run:", job.prompt.trim());
   }
 
-  if (opts.branchName && !isPlanKind(job.kind)) {
-    parts.push("", `You are on the dedicated branch ${opts.branchName}; commit there.`);
-    if (opts.flaioPushes) parts.push(FLAIO_PUSHES_NOTE);
+  if (!isPlanKind(job.kind)) {
+    parts.push(...deliveryLines(opts));
   }
 
   if (opts.hasMcp) {
@@ -100,7 +123,7 @@ export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromp
       "When the phase is finished, call `complete_phase` with the result and a short summary. This is how Flaio knows you are done.",
     );
   }
-  return parts.join("\n");
+  return [...parts, ...orchestratorNoteLines(opts.orchestratorNote)].join("\n");
 }
 
 // ---------------------------------------------------------------------------

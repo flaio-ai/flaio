@@ -9,6 +9,7 @@
 // SAME session id).
 // ---------------------------------------------------------------------------
 
+import type { JobHandoffReport } from "../../contracts/board-ticket.js";
 import type { AgentPermissionMode, Job, JobKind, TicketAgentSession } from "../../contracts/agent-loop.js";
 import {
   DEFAULT_DRIVER_NAME,
@@ -48,6 +49,12 @@ export interface RunJobOptions {
   allowedTools?: string[];
   /** "append": add briefMarkdown to the existing brief instead of replacing it. */
   briefMode?: "replace" | "append";
+  /** A ticket assigned from the board: what cli_job_claimed says became of it. */
+  handoffReport?: JobHandoffReport;
+  /** The orchestrator owns the session: called with each session of the run, before its claim is sent. */
+  parent?: { adopt(sessionId: string): void };
+  /** The orchestrator's own words, added to the end of the first prompt. */
+  orchestratorNote?: string;
 }
 
 export interface MappedLegacyRun {

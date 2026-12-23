@@ -18,7 +18,8 @@ function trackerLines({ sync }: CreatedWorkItem, flaioOnly: boolean): string[] {
 
 export function createdText(created: CreatedWorkItem, { flaioOnly }: { flaioOnly: boolean }): string {
   const { item, url } = created;
-  const lines = [`Created ${item.id} in ${COLUMN_LABELS[item.column] ?? item.column}`, ...trackerLines(created, flaioOnly), `Board: ${url}`];
+  const name = item.key ? `${item.key} (${item.id})` : item.id;
+  const lines = [`Created ${name} in ${COLUMN_LABELS[item.column] ?? item.column}`, ...trackerLines(created, flaioOnly), `Board: ${url}`];
   return `${lines.join("\n")}\n`;
 }
 

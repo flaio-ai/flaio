@@ -11,12 +11,17 @@
 //   - the manifest is read with O_NOFOLLOW and written atomically through a
 //     fresh temp file;
 //   - an entry is kept only when it is exactly what Flaio itself writes for
-//     its key: worktree `<repo>/.flaio/worktrees/<key>`, branch `ticket/<key>`.
+//     its key: worktree `<repo>/.flaio/worktrees/<key>`, and branch
+//     `ticket/<key>` or a key-named branch ("PAY-12-fix-login") that carries
+//     this key's mark in .git/config, which no commit can write
+//     (branch-marks.ts). The shape of the name alone is never enough.
 // ---------------------------------------------------------------------------
 
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { NO_BRANCH_MARKS, readBranchMarks, type BranchMarks } from "./branch-marks.js";
+import { isKeyedBranchName } from "./ticket-branch.js";
 import { firstSymlink, readFileNoFollow, writeFileAtomic } from "../workspace/no-symlink.js";
 
 export interface WorktreeEntry {
@@ -82,23 +87,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const isOwnBranch = (key: string, branchName: unknown, marks: BranchMarks): boolean =>
+  branchName === `ticket/${key}` || (isKeyedBranchName(branchName) && marks.get(branchName) === key);
+
 /** True when `entry` is exactly what Flaio writes for `key` in this repo. */
-export function isTrustedEntry(repoRoot: string, key: string, entry: unknown): entry is WorktreeEntry {
+export function isTrustedEntry(repoRoot: string, key: string, entry: unknown, marks: BranchMarks = NO_BRANCH_MARKS): entry is WorktreeEntry {
   return (
     KEY_RE.test(key) &&
     isRecord(entry) &&
     typeof entry.ticketId === "string" &&
     typeof entry.createdAt === "number" &&
     entry.worktreePath === ticketWorktreePath(repoRoot, key) &&
-    entry.branchName === `ticket/${key}` &&
+    isOwnBranch(key, entry.branchName, marks) &&
     entry.projectCwd === repoRoot
   );
 }
 
+const rawEntries = (raw: unknown): [string, unknown][] => Object.entries(isRecord(raw) && isRecord(raw.worktrees) ? raw.worktrees : {});
+
 /** The trusted entries of a parsed manifest; anything else is dropped. */
-export function trustedManifest(repoRoot: string, raw: unknown): WorktreeManifest {
-  const worktrees = isRecord(raw) && isRecord(raw.worktrees) ? raw.worktrees : {};
-  const kept = Object.entries(worktrees).filter(([key, entry]) => isTrustedEntry(repoRoot, key, entry));
+export function trustedManifest(repoRoot: string, raw: unknown, marks: BranchMarks = NO_BRANCH_MARKS): WorktreeManifest {
+  const kept = rawEntries(raw).filter(([key, entry]) => isTrustedEntry(repoRoot, key, entry, marks));
   return { worktrees: Object.fromEntries(kept) as Record<string, WorktreeEntry> };
 }
 
@@ -110,9 +119,13 @@ function parseJsonOrNull(text: string): unknown {
   }
 }
 
+const namesKeyedBranch = ([, entry]: [string, unknown]): boolean => isRecord(entry) && isKeyedBranchName(entry.branchName);
+
 /**
  * The manifest's trusted entries. Missing or invalid JSON reads as empty;
- * an unsafe path (symlink, outside the repo) throws WorktreePathError.
+ * an unsafe path (symlink, outside the repo) throws WorktreePathError. Also
+ * rejects when git cannot read the marks a key-named entry needs: dropping the
+ * entry would lose it at the next write.
  */
 export async function readManifest(repoRoot: string): Promise<WorktreeManifest> {
   assertSafeWorktreesDir(repoRoot);
@@ -120,7 +133,9 @@ export async function readManifest(repoRoot: string): Promise<WorktreeManifest> 
     if (err.code === "ENOENT") return null;
     throw err;
   });
-  return trustedManifest(repoRoot, text === null ? null : parseJsonOrNull(text));
+  const raw = text === null ? null : parseJsonOrNull(text);
+  const marks = rawEntries(raw).some(namesKeyedBranch) ? await readBranchMarks(repoRoot) : NO_BRANCH_MARKS;
+  return trustedManifest(repoRoot, raw, marks);
 }
 
 /** Create `.flaio/worktrees` inside the repo, refusing symlinked components before and after. */

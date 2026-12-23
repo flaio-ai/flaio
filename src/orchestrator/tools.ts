@@ -5,7 +5,9 @@
 // Safety rules enforced here, whatever the orchestrator was told or decided:
 //   - only the pinned orchestrator session may call these tools;
 //   - start_session works only inside `orchestrator.allowedDirs` (real paths),
-//     with a cap on sessions it started that are still running;
+//     with a cap on sessions it started that are still running; the session
+//     of a ticket assigned from the board runs where its job says instead
+//     (./board-tickets/start.ts), under the same cap;
 //   - send_to_session never types into a session that is waiting for a
 //     permission (or whose screen looks like an approval dialog), never into
 //     the orchestrator itself, and strips control characters;
@@ -22,9 +24,17 @@ import { registerToolHandler, type ExtensionToolHandler, type ToolInput, type To
 import type { ToolContext } from "../mcp/tool-handlers.js";
 import type { SessionState } from "../store/app-store.js";
 import type { ActivityLog } from "./activity-log.js";
+import { startAssignedTicket } from "./board-tickets/start.js";
+import type { BoardTicketStarter } from "./board-tickets/link.js";
+import { cleanPromptArgument } from "./first-prompt.js";
 import { resolveAllowedCwd } from "./paths.js";
 import { recordPlanStepTitle } from "./plan.js";
+import { OrchestratorRefusal } from "./refusal.js";
+import { startedByOrchestrator } from "./started-sessions.js";
 import { sanitizeTypedText, typeIntoSession } from "./type-text.js";
+
+export { OrchestratorRefusal } from "./refusal.js";
+export { _clearStartedByOrchestrator, wasStartedByOrchestrator } from "./started-sessions.js";
 
 /** The tools this slice implements. */
 export const ORCHESTRATOR_TOOLS_2A = [
@@ -46,14 +56,6 @@ export const START_PROMPT_MAX = START_SESSION_PROMPT_MAX;
 export const READ_LINE_MAX = 1000;
 /** notify_user calls accepted per hour. */
 export const NOTIFY_PER_HOUR = 20;
-
-/** A call the orchestrator is not allowed to make. The message is what the agent sees. */
-export class OrchestratorRefusal extends Error {
-  constructor(message: string) {
-    super(`Refused: ${message}`);
-    this.name = "OrchestratorRefusal";
-  }
-}
 
 /** The part of an AgentSession the tools use. */
 export interface SessionHandle {
@@ -88,6 +90,8 @@ export interface OrchestratorToolDeps {
   expectExit: (sessionId: string) => void;
   notify: (notification: { message: string; urgency: "low" | "normal" | "high" }) => Promise<void>;
   log: ActivityLog;
+  /** Tickets assigned from the board that wait for the orchestrator; null while the relay client is not there. */
+  boardTickets?: () => BoardTicketStarter | null;
   /** Ids of sessions the orchestrator started (shared with wasStartedByOrchestrator). */
   started?: Set<string>;
   maxSessions?: number;
@@ -97,21 +101,6 @@ export interface OrchestratorToolDeps {
 }
 
 type Handlers = { [N in OrchestratorToolName]: ExtensionToolHandler<N> };
-
-const startedByOrchestrator = new Set<string>();
-
-/**
- * True when the orchestrator started this session (start_session). Stays true
- * after the session ended, so a session summary can say `startedBy: "orchestrator"`.
- */
-export function wasStartedByOrchestrator(sessionId: string): boolean {
-  return startedByOrchestrator.has(sessionId);
-}
-
-/** Test helper. */
-export function _clearStartedByOrchestrator(): void {
-  startedByOrchestrator.clear();
-}
 
 /**
  * Lines that mean the agent is showing an approval dialog. Status detection is
@@ -202,7 +191,15 @@ export function createOrchestratorTools(deps: OrchestratorToolDeps): Handlers {
     for (const s of deps.listSessions()) {
       if (started.has(s.id) && s.status !== "exited") n += 1;
     }
-    return n;
+    return n + (deps.boardTickets?.()?.startingCount() ?? 0);
+  }
+
+  function requireFreeSlot(): void {
+    const running = runningStartedSessions();
+    if (running < maxSessions) return;
+    throw new OrchestratorRefusal(
+      `${running} sessions you started are still running (limit ${maxSessions}); stop one or wait for one to finish`,
+    );
   }
 
   return {
@@ -247,32 +244,25 @@ export function createOrchestratorTools(deps: OrchestratorToolDeps): Handlers {
       async (input) => {
         const config = deps.getConfig();
         if (!config.enabled) throw new OrchestratorRefusal("the orchestrator is disabled in the Flaio settings");
+        if (input.ticketId !== undefined) {
+          return startAssignedTicket(input.ticketId, input, { desk: deps.boardTickets?.() ?? null, requireFreeSlot });
+        }
+        if (input.mode !== undefined) throw new OrchestratorRefusal("mode is only for a ticket assigned from the board; give its ticketId");
+        if (input.driver === undefined || input.cwd === undefined) {
+          throw new OrchestratorRefusal("driver and cwd are required when no ticketId is given");
+        }
 
         if (!isSafeAgentArg(input.driver)) throw new OrchestratorRefusal("invalid driver name");
         const driver = deps.getDriver(input.driver);
         if (!driver) throw new OrchestratorRefusal(`unknown driver "${input.driver}"`);
         if (input.model !== undefined && !isSafeAgentArg(input.model)) throw new OrchestratorRefusal("invalid model name");
 
-        let prompt: string | undefined;
-        if (input.prompt !== undefined) {
-          if (input.prompt.length > START_PROMPT_MAX) {
-            throw new OrchestratorRefusal(`the prompt is longer than ${START_PROMPT_MAX} characters`);
-          }
-          prompt = sanitizeTypedText(input.prompt).trim();
-          if (!prompt) throw new OrchestratorRefusal("the prompt is empty");
-          // The prompt becomes a command-line argument of the agent CLI.
-          if (prompt.startsWith("-")) throw new OrchestratorRefusal('the prompt must not start with "-"');
-        }
+        const prompt = input.prompt === undefined ? undefined : cleanPromptArgument(input.prompt);
 
         const cwd = resolveAllowedCwd(input.cwd, config.allowedDirs);
         if (!cwd.ok) throw new OrchestratorRefusal(cwd.reason);
 
-        const running = runningStartedSessions();
-        if (running >= maxSessions) {
-          throw new OrchestratorRefusal(
-            `${running} sessions you started are still running (limit ${maxSessions}); stop one or wait for one to finish`,
-          );
-        }
+        requireFreeSlot();
         if (!(await driver.checkInstalled())) {
           throw new OrchestratorRefusal(`the ${input.driver} CLI is not installed on this machine`);
         }

@@ -34,7 +34,9 @@ export interface TicketsCreateDeps {
   fetchWorkspaces: () => Promise<WorkspaceEntry[]>;
   listProducts: (workspaceId: string) => Promise<ProductEntry[]>;
   listProductsForRepository: (workspaceId: string, remoteUrl: string | null) => Promise<ProductList>;
-  createWorkItem: (item: NewWorkItem) => Promise<CreatedWorkItem>;
+  createWorkItem: (item: NewWorkItem, idempotencyKey: string) => Promise<CreatedWorkItem>;
+  /** One per run: every request of the run is for the same ticket. */
+  idempotencyKey: string;
   repositoryRemote: (cwd: string) => Promise<string | null>;
   readTextFile: (path: string) => Promise<string>;
   /** Index of the chosen label; null when cancelled. */
@@ -142,7 +144,9 @@ async function createTicket(deps: TicketsCreateDeps, opts: TicketsCreateOptions)
   const choice = await choiceOf(deps, workspaceId, opts);
   const remoteUrl = choice.destination.productId === undefined ? await deps.repositoryRemote(deps.cwd) : null;
   const createIn = (chosen: Choice, remote: string | null): Promise<Creation> =>
-    deps.createWorkItem({ ...ticket, ...chosen.destination, ...(remote ? { remoteUrl: remote } : {}) }).then((created) => ({ created, choice: chosen }));
+    deps
+      .createWorkItem({ ...ticket, ...chosen.destination, ...(remote ? { remoteUrl: remote } : {}) }, deps.idempotencyKey)
+      .then((created) => ({ created, choice: chosen }));
   return createIn(choice, remoteUrl).catch(async (err: unknown) => createIn(await choiceAfter(deps, err, choice), null));
 }
 

@@ -1,10 +1,12 @@
 // The create_ticket MCP tool, for the Flaio CLI's own sessions and, through
 // the daemon, for sessions Flaio did not start.
 
+import { randomUUID } from "node:crypto";
 import { WorkItemApiError, type CreatedWorkItem, type NewWorkItem, type ProductEntry } from "../api/work-item-client.js";
 import type { CreateTicketToolInput, CreateTicketToolOutput } from "../contracts/create-ticket-tool.js";
 import { resolveWorkspaceId } from "../contracts/workspace.js";
 import { boardLabel, bulletList, destinationForBoard, isNoBoard, productLabel, type TicketDestination } from "./destination.js";
+import type { KeptIdempotencyKeys } from "./kept-idempotency-keys.js";
 
 export interface CreateTicketCaller {
   /** Ticket the session works on; null when it has none. */
@@ -22,8 +24,13 @@ export interface CreateTicketDeps {
   loadTicket(ticketId: string): Promise<Readonly<Record<string, unknown>>>;
   listProducts(workspaceId: string): Promise<ProductEntry[]>;
   repositoryRemote(cwd: string): Promise<string | null>;
-  createWorkItem(item: NewWorkItem): Promise<CreatedWorkItem>;
+  createWorkItem(item: NewWorkItem, idempotencyKey: string): Promise<CreatedWorkItem>;
+  /** Keys of calls whose outcome their caller does not know. */
+  keptKeys: KeptIdempotencyKeys;
 }
+
+/** An MCP caller gives up after 30 seconds; an answer later than this may not have reached it. */
+const ANSWER_SEEN_WITHIN_MS = 25_000;
 
 const NOT_SIGNED_IN = "Not logged in. Run `flaio login` first.";
 
@@ -89,6 +96,7 @@ const SYNC_MESSAGES = {
 function toolOutput({ item, product, url, sync }: CreatedWorkItem): CreateTicketToolOutput {
   return {
     id: item.id,
+    ...(item.key ? { key: item.key } : {}),
     url,
     product: product?.name ?? null,
     sync: SYNC_OUTPUT[sync.state],
@@ -104,26 +112,45 @@ function withChoices(err: unknown): unknown {
   return chooseProductError(err.products);
 }
 
+const isSettledRefusal = (err: unknown): boolean => err instanceof WorkItemApiError && err.isAboutTicket;
+
+/**
+ * One key per ticket asked for. It is kept from before the request until the
+ * caller knows the outcome, so a call repeated after no answer, a late answer
+ * or an unknown outcome sends the key of the first.
+ */
+async function createOnce({ createWorkItem, keptKeys }: CreateTicketDeps, item: NewWorkItem, calledAt: number): Promise<CreatedWorkItem> {
+  const ticket = JSON.stringify(item);
+  const key = keptKeys.keyFor(ticket) ?? randomUUID();
+  keptKeys.keep(ticket, key);
+  return createWorkItem(item, key)
+    .then((created) => {
+      if (Date.now() - calledAt < ANSWER_SEEN_WITHIN_MS) keptKeys.drop(ticket);
+      return created;
+    })
+    .catch((err: unknown) => {
+      if (isSettledRefusal(err)) keptKeys.drop(ticket);
+      throw withChoices(err);
+    });
+}
+
 export async function createTicketFromTool(
   deps: CreateTicketDeps,
   caller: CreateTicketCaller,
   input: CreateTicketToolInput,
 ): Promise<CreateTicketToolOutput> {
+  const calledAt = Date.now();
   const scope = await scopeOf(deps, caller);
   const destination = await destinationOf(deps, scope, input);
   const remoteUrl = destination.productId === undefined ? await deps.repositoryRemote(caller.cwd) : null;
-  const created = await deps
-    .createWorkItem({
-      workspaceId: scope.workspaceId,
-      title: input.title,
-      ...(input.description ? { description: input.description } : {}),
-      ...(input.acceptanceCriteria?.length ? { acceptanceCriteria: input.acceptanceCriteria } : {}),
-      ...destination,
-      ...(remoteUrl ? { remoteUrl } : {}),
-      createdVia: "mcp",
-    })
-    .catch((err: unknown) => {
-      throw withChoices(err);
-    });
-  return toolOutput(created);
+  const item: NewWorkItem = {
+    workspaceId: scope.workspaceId,
+    title: input.title,
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.acceptanceCriteria?.length ? { acceptanceCriteria: input.acceptanceCriteria } : {}),
+    ...destination,
+    ...(remoteUrl ? { remoteUrl } : {}),
+    createdVia: "mcp",
+  };
+  return toolOutput(await createOnce(deps, item, calledAt));
 }

@@ -13,10 +13,13 @@ import {
   ensureWorktreesDir,
   flaioWorktreesDir,
   readManifest,
+  ticketWorktreePath,
   writeManifest,
   type WorktreeManifest,
 } from "./worktree-manifest.js";
 import { existingTrustedWorktree, isReusableWorktree } from "./worktree-trust.js";
+import { sanitizeBranchSegment, type TicketBranchNaming } from "./ticket-branch.js";
+import { branchForWorktree, branchOfFoundWorktree, type WorktreeBranch } from "./ticket-worktree-branch.js";
 
 const execFile = promisify(execFileCb);
 const debugLog = makeDebugLog("worktree");
@@ -58,6 +61,7 @@ async function withManifestLock<T>(repoRoot: string, fn: () => Promise<T>): Prom
 export type { WorktreeEntry, WorktreeManifest } from "./worktree-manifest.js";
 export { flaioWorktreesDir, WorktreePathError } from "./worktree-manifest.js";
 export { listFlaioWorktreePaths } from "./worktree-trust.js";
+export { sanitizeBranchSegment } from "./ticket-branch.js";
 
 export interface WorktreeInfo {
   worktreePath: string;
@@ -67,16 +71,6 @@ export interface WorktreeInfo {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/** Sanitize a string for use as a git branch segment */
-export function sanitizeBranchSegment(input: string): string {
-  return input
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 50);
-}
 
 async function isGitRepo(cwd: string): Promise<boolean> {
   try {
@@ -105,82 +99,58 @@ export async function getManifest(repoRoot: string): Promise<WorktreeManifest> {
 // Core functions
 // ---------------------------------------------------------------------------
 
+interface TicketWorktree extends WorktreeInfo {
+  ticketId: string;
+  manifestKey: string;
+}
+
+async function recordWorktree(repoRoot: string, manifest: WorktreeManifest, worktree: TicketWorktree): Promise<WorktreeInfo> {
+  const { ticketId, manifestKey, worktreePath, branchName } = worktree;
+  const entry = { ticketId, branchName, worktreePath, projectCwd: repoRoot, createdAt: Date.now() };
+  await writeManifest(repoRoot, { worktrees: { ...manifest.worktrees, [manifestKey]: entry } });
+  return { worktreePath, branchName };
+}
+
+async function addWorktree(repoRoot: string, worktreePath: string, { branchName, exists }: WorktreeBranch): Promise<void> {
+  const target = exists ? [worktreePath, branchName] : ["-b", branchName, worktreePath];
+  await execFile("git", ["worktree", "add", ...target], { cwd: repoRoot });
+  debugLog(`worktree: created worktree at ${worktreePath} on branch ${branchName}`);
+}
+
+/** The ticket's worktree: the one it has, else a new one. Runs under the manifest lock. */
+async function ensureTicketWorktree(repoRoot: string, ticketId: string, naming: TicketBranchNaming): Promise<WorktreeInfo> {
+  const manifestKey = sanitizeBranchSegment(ticketId);
+  const worktreePath = ticketWorktreePath(repoRoot, manifestKey);
+  const manifest = await getManifest(repoRoot);
+  const existing = manifest.worktrees[manifestKey];
+
+  if (await existingTrustedWorktree(repoRoot, worktreePath)) {
+    debugLog(`worktree: reusing existing worktree for ${ticketId} at ${worktreePath}`);
+    if (existing) return { worktreePath, branchName: existing.branchName };
+    const branchName = await branchOfFoundWorktree(repoRoot, worktreePath, manifestKey);
+    return recordWorktree(repoRoot, manifest, { ticketId, manifestKey, worktreePath, branchName });
+  }
+
+  // Inside the repo and not through a committed symlink
+  await ensureWorktreesDir(repoRoot);
+  const branch = await branchForWorktree(repoRoot, { manifestKey, naming, recordedBranch: existing?.branchName ?? null });
+  await addWorktree(repoRoot, worktreePath, branch);
+  return recordWorktree(repoRoot, manifest, { ticketId, manifestKey, worktreePath, branchName: branch.branchName });
+}
+
 /**
- * Create a git worktree for a ticket. Idempotent — returns existing worktree if one exists.
- * Returns null if cwd is not a git repo.
+ * Create a git worktree for a ticket, on a branch named by its key when it has
+ * one. Idempotent: returns the existing worktree, on the branch it has, if one
+ * exists. Returns null if cwd is not a git repo.
  */
-export async function createWorktree(
-  cwd: string,
-  ticketId: string,
-): Promise<WorktreeInfo | null> {
+export async function createWorktree(cwd: string, ticketId: string, naming: TicketBranchNaming = {}): Promise<WorktreeInfo | null> {
   try {
     if (!(await isGitRepo(cwd))) {
       debugLog(`worktree: ${cwd} is not a git repo, skipping worktree creation`);
       return null;
     }
-
     const repoRoot = await getRepoRoot(cwd);
-
-    return await withManifestLock(repoRoot, async () => {
-      const sanitized = sanitizeBranchSegment(ticketId);
-      const branchName = `ticket/${sanitized}`;
-      const worktreePath = path.join(repoRoot, ".flaio", "worktrees", sanitized);
-
-      // Check manifest first — if entry exists, validate and return
-      const manifest = await getManifest(repoRoot);
-      const existing = manifest.worktrees[sanitized];
-      if (existing && await existingTrustedWorktree(repoRoot, existing.worktreePath)) {
-        debugLog(`worktree: reusing existing worktree for ${ticketId} at ${existing.worktreePath}`);
-        return { worktreePath: existing.worktreePath, branchName: existing.branchName };
-      }
-
-      // Check if the worktree directory already exists (e.g. from a previous run)
-      if (await existingTrustedWorktree(repoRoot, worktreePath)) {
-        debugLog(`worktree: directory exists at ${worktreePath}, reusing`);
-        // Update manifest
-        manifest.worktrees[sanitized] = {
-          ticketId,
-          branchName,
-          worktreePath,
-          projectCwd: repoRoot,
-          createdAt: Date.now(),
-        };
-        await writeManifest(repoRoot, manifest);
-        return { worktreePath, branchName };
-      }
-
-      // Ensure parent directory exists, inside the repo and not through a committed symlink
-      await ensureWorktreesDir(repoRoot);
-
-      // Check if branch already exists
-      let branchExists = false;
-      try {
-        await execFile("git", ["rev-parse", "--verify", branchName], { cwd: repoRoot });
-        branchExists = true;
-      } catch {
-        // Branch doesn't exist yet
-      }
-
-      if (branchExists) {
-        await execFile("git", ["worktree", "add", worktreePath, branchName], { cwd: repoRoot });
-      } else {
-        await execFile("git", ["worktree", "add", "-b", branchName, worktreePath], { cwd: repoRoot });
-      }
-
-      debugLog(`worktree: created worktree at ${worktreePath} on branch ${branchName}`);
-
-      // Write manifest entry
-      manifest.worktrees[sanitized] = {
-        ticketId,
-        branchName,
-        worktreePath,
-        projectCwd: repoRoot,
-        createdAt: Date.now(),
-      };
-      await writeManifest(repoRoot, manifest);
-
-      return { worktreePath, branchName };
-    });
+    return await withManifestLock(repoRoot, () => ensureTicketWorktree(repoRoot, ticketId, naming));
   } catch (err) {
     debugLog(`worktree: createWorktree failed: ${err}`);
     return null;

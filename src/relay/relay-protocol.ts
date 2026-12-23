@@ -1,11 +1,11 @@
 import type { CliProductAskMsg, RelayAskProductResultMsg, RelayProductAgentHelloMsg } from "../contracts/product-agent.js";
+import type { JobHandoffReport, RunJobHandoff } from "../contracts/board-ticket.js";
 import type {
   Job,
   JobKind,
   JobSecrets,
   PhaseResult,
   PrReviewSubmission,
-  Runner,
   TicketAgentSession,
   TicketEvent,
 } from "../contracts/agent-loop.js";
@@ -13,6 +13,8 @@ import type { PlatformEvent, SessionSummary, TeamMemoryItem } from "../contracts
 import type { SessionLineage } from "../contracts/session-lineage.js";
 import type * as Live from "./relay-protocol-live.js";
 export type * from "./relay-protocol-live.js";
+import type { CliRunnerHeartbeatMsg, CliRunnerRegisterMsg } from "./relay-protocol-runner.js";
+export type * from "./relay-protocol-runner.js";
 
 // ---------------------------------------------------------------------------
 // WebSocket protocol message types for CLI ↔ Relay ↔ Browser communication
@@ -241,35 +243,18 @@ export interface CliSetUserSettingsMsg {
 
 // Virtual developer (Stage 0): job loop messages (CLI -> Relay)
 
-/** Runner announces itself after auth (and on capability change). */
-export interface CliRunnerRegisterMsg {
-  type: "cli_runner_register";
-  runner: Omit<Runner, "ownerUid" | "online" | "lastHeartbeatAt" | "activeJobs">;
-  /**
-   * Ids of the jobs the runner is working on right now (setting up or running).
-   * When present, the relay keeps only these jobs' leases and fails (retryable)
-   * any other job it still has in flight for the runner, e.g. after a CLI
-   * restart. Absent on older CLIs: every in-flight job of the runner is kept.
-   */
-  activeJobIds?: string[];
-}
-
-export interface CliRunnerHeartbeatMsg {
-  type: "cli_runner_heartbeat";
-  runnerId: string;
-  activeJobs: number;
-  /** Same as on cli_runner_register. */
-  activeJobIds?: string[];
-}
-
 /** Runner accepted a dispatched job. */
 export interface CliJobClaimedMsg {
   type: "cli_job_claimed";
+  /** What became of the job's `handoff` block; absent for a job without one. `accepted` comes with an empty sessionId. */
+  handoff?: JobHandoffReport;
   jobId: string;
   ticketId: string;
   runnerId: string;
   /** Flaio PTY session id hosting the agent (for terminal view). */
   sessionId: string;
+  /** Branch of the ticket worktree the job runs in; absent without a worktree. */
+  branchName?: string;
 }
 
 /** Agent CLI session id + transcript captured (first run or after fork). */
@@ -677,10 +662,16 @@ export interface RelayRunJobMsg {
     model: string | null;
     /** Resume this agent session if present; otherwise start one and report it via cli_agent_session. */
     agentSession: TicketAgentSession | null;
+    /** Names the ticket's branch ("PAY-12"); absent from an older relay or for a ticket without such a key. */
+    key?: string;
+    /** The branch the ticket's earlier jobs claimed, on any machine; absent before the first one or from an older relay. */
+    branch?: string;
   };
   /** Markdown brief built by the context assembler; written to .flaio/ticket/brief.md. */
   briefMarkdown: string;
   systemInstructions: string[];
+  /** The ticket was assigned to this machine's orchestrator. */
+  handoff?: RunJobHandoff;
 }
 
 export interface RelayCancelJobMsg {

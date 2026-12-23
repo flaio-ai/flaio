@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ALLOW_SECRET_ENV_MARKER, buildChildEnv } from "../terminal/pty-manager.js";
-import { providerSessionEnv } from "./agent-env.js";
+import { openProviderAccess, providerSessionEnv } from "./agent-env.js";
 import { authHeaderEnv, redact, shallowClone, type GitExec } from "./git-checkout.js";
 import { readRunnerConfig, RUNNER_ENV } from "./runner-config.js";
 import { UsageCollector } from "./usage.js";
@@ -28,6 +28,41 @@ describe("agent env: provider key allow path", () => {
   it("maps each provider to its key variable", () => {
     expect(Object.keys(providerSessionEnv({ provider: "anthropic", providerApiKey: "k" }))).toContain("ANTHROPIC_API_KEY");
     expect(Object.keys(providerSessionEnv({ provider: "openai", providerApiKey: "k" }))).toContain("OPENAI_API_KEY");
+  });
+});
+
+describe("agent env: provider access", () => {
+  const secret = "sk-real-credential-1";
+  const providers = [
+    { provider: "anthropic", keyEnv: "ANTHROPIC_API_KEY", baseUrlEnv: "FLAIO_ANTHROPIC_BASE_URL" },
+    { provider: "openrouter", keyEnv: "OPENROUTER_API_KEY", baseUrlEnv: "FLAIO_OPENROUTER_BASE_URL" },
+    { provider: "openai", keyEnv: "OPENAI_API_KEY", baseUrlEnv: "FLAIO_OPENAI_BASE_URL" },
+  ] as const;
+
+  it.each(providers)("$provider: the agent gets a loopback address and a placeholder, never the credential", async ({ provider, keyEnv, baseUrlEnv }) => {
+    const runnerEnv = { PATH: "/bin", [baseUrlEnv]: "https://provider.invalid/v1" };
+    const access = await openProviderAccess({ provider, providerApiKey: secret }, runnerEnv);
+    const env = buildChildEnv(runnerEnv, access.env);
+    access.close();
+    expect(env).toEqual({
+      PATH: "/bin",
+      [keyEnv]: "flaio-forwarded",
+      [baseUrlEnv]: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{64}$/),
+    });
+    expect(JSON.stringify(access.env)).not.toContain(secret);
+    expect(JSON.stringify(access.env)).not.toContain(Buffer.from(secret).toString("base64"));
+  });
+
+  it.each(providers)("$provider: without its base URL variable the env is the key, as before", async ({ provider, baseUrlEnv }) => {
+    const secrets = { provider, providerApiKey: secret };
+    const others = Object.fromEntries(providers.filter((p) => p.provider !== provider).map((p) => [p.baseUrlEnv, "https://x.invalid"]));
+    expect((await openProviderAccess(secrets, others)).env).toEqual(providerSessionEnv(secrets));
+    expect((await openProviderAccess(secrets, { [baseUrlEnv]: " " })).env).toEqual(providerSessionEnv(secrets));
+  });
+
+  it("rejects a base URL it cannot forward to instead of falling back to the key", async () => {
+    const opened = openProviderAccess({ provider: "openai", providerApiKey: secret }, { FLAIO_OPENAI_BASE_URL: "file:///etc" });
+    await expect(opened).rejects.toThrow(/base URL is not a valid/);
   });
 });
 

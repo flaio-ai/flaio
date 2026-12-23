@@ -13,7 +13,7 @@ import { flaioMcpSpawnConfigProvider, flaioTicketWorkspace } from "../relay/jobs
 import { TicketTracker } from "../relay/ticket-tracker.js";
 import { createWorktree } from "../relay/worktree-manager.js";
 import { getCliVersion } from "../relay/runner-info.js";
-import { providerSessionEnv } from "./agent-env.js";
+import { openProviderAccess } from "./agent-env.js";
 import { CLOUD_DRIVER, CloudRunner, type JobRunnerContext, type RunnerJobRunner } from "./cloud-runner.js";
 import { shallowClone } from "./git-checkout.js";
 import { setRunnerGitToken } from "../relay/safe-git.js";
@@ -43,13 +43,16 @@ export function createCloudJobRunner(
   opts: { prJobs?: Omit<PrJobOptions, "reviewOnly">; driverTmpDir?: string } = {},
 ): RunnerJobRunner {
   const driver = new OpenCodeDriver({ headless: true, provider: ctx.secrets.provider, tmpDir: opts.driverTmpDir });
+  const providerAccess = openProviderAccess(ctx.secrets);
+  // A failed start is reported by the session that awaits it, as the job's failure.
+  providerAccess.catch(() => {});
   const sessions = new Map<string, AgentSession>();
   const runner = new JobRunner({
     send: ctx.send,
     resolveCwd: (cwd) => resolveCloudCwd(cwd, ctx.checkoutPath),
-    resolveWorktree: async (resolvedCwd, ticketId, useWorktree) => {
+    resolveWorktree: async (resolvedCwd, ticketId, useWorktree, naming) => {
       if (!useWorktree) return { effectiveCwd: resolvedCwd, worktreePath: null, branchName: null };
-      const wt = await createWorktree(resolvedCwd, ticketId);
+      const wt = await createWorktree(resolvedCwd, ticketId, naming);
       return wt
         ? { effectiveCwd: wt.worktreePath, worktreePath: wt.worktreePath, branchName: wt.branchName }
         : { effectiveCwd: resolvedCwd, worktreePath: null, branchName: null };
@@ -58,9 +61,11 @@ export function createCloudJobRunner(
     createSession: (driverName, cwd) => {
       if (driverName !== CLOUD_DRIVER) return null;
       const session = new AgentSession(driver, { cwd, scrollback: 200 });
-      const providerEnv = providerSessionEnv(ctx.secrets);
       const start = session.startTicket.bind(session);
-      session.startTicket = (options, extraEnv) => start(options, { ...extraEnv, ...providerEnv });
+      session.startTicket = async (options, extraEnv) => {
+        const { env } = await providerAccess;
+        return start(options, { ...extraEnv, ...env });
+      };
       session.onRawData((data) => usage.push(data));
       sessions.set(session.id, session);
       return session as unknown as JobAgentSession;
@@ -88,6 +93,7 @@ export function createCloudJobRunner(
       runner.dispose();
       for (const s of sessions.values()) s.kill();
       sessions.clear();
+      providerAccess.then((access) => access.close()).catch(() => {});
       usage.flush();
     },
   };

@@ -9,7 +9,7 @@ export const NEW_TICKET_LIMITS = { title: 500, description: 20_000, criteria: 30
 /** `board` value that keeps the ticket in Flaio only. */
 export const NO_BOARD = "none";
 
-/** What a caller is told when no answer, or a server error, came back: a repeated call could create a second ticket. */
+/** What a caller is told when no answer, or a server error, came back, also after the one repeat: a relay without Idempotency-Key support could create a second ticket. */
 export const TICKET_OUTCOME_UNKNOWN = "The ticket may have been created: check the board before you try again.";
 
 /** What a caller is told when the request never left: calling again is safe. */
@@ -28,6 +28,8 @@ export const CreateTicketInput = z.object({
 
 export const CreateTicketOutput = z.object({
   id: z.string(),
+  /** The ticket's short ID ("PAY-12"): names its branch and links a pull request with it in the title. Absent when the relay sent none. */
+  key: z.string().optional(),
   /** The Flaio board the ticket is on. */
   url: z.string(),
   product: z.string().nullable(),

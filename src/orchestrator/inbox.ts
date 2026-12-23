@@ -2,8 +2,9 @@
 // Orchestrator event inbox.
 //
 // Sources push OrchestratorEvents (./events.ts, ./sources.ts). The inbox
-//   1. drops kinds that are not in `orchestrator.wakeOn` and events about the
-//      orchestrator's own session,
+//   1. drops kinds that are not in `orchestrator.wakeOn` (tickets assigned
+//      from the board always pass) and events about the orchestrator's own
+//      session,
 //   2. keeps one queued event per key (a newer one replaces the older one),
 //   3. waits for a quiet moment (debounce, with an upper bound),
 //   4. and, only while the orchestrator session is idle (waiting for input),
@@ -17,6 +18,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isBoardTicketEventKind } from "../contracts/board-ticket.js";
 import type { ActivityLog } from "./activity-log.js";
 import { orchestratorDir } from "./activity-log.js";
 import { renderEventBatch, type OrchestratorEvent } from "./events.js";
@@ -55,7 +57,8 @@ export interface InboxOptions {
   now?: () => number;
 }
 
-export type PushResult = "queued" | "filtered" | "self";
+/** "refused": an event about an assigned ticket that would have to wait for tomorrow, because today's wakes are used up. */
+export type PushResult = "queued" | "filtered" | "self" | "refused";
 
 interface WakeState {
   day: string;
@@ -117,8 +120,10 @@ export class OrchestratorInbox {
   /** Offer an event. Returns what happened to it. */
   push(event: OrchestratorEvent): PushResult {
     if (this.stopped) return "filtered";
-    if (!this.getWakeOn().includes(event.kind)) return "filtered";
+    const isBoardTicket = isBoardTicketEventKind(event.kind);
+    if (!isBoardTicket && !this.getWakeOn().includes(event.kind)) return "filtered";
     if (this.isOwn(event)) return "self";
+    if (isBoardTicket && this.wakesToday() >= this.getDailyLimit()) return "refused";
 
     // Re-insert so the queue stays ordered by each key's latest event.
     this.queue.delete(event.key);
