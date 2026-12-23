@@ -394,6 +394,27 @@ describe("createWorktree with a ticket key", () => {
       await expectNotAdopted(fromRelay(), pushedHead);
     });
 
+    const shallowClone = (): string => {
+      const target = path.join(root, "shallow");
+      git(root, "clone", "-q", "--depth", "1", `file://${origin}`, target);
+      return target;
+    };
+
+    it("does not adopt a branch in a shallow clone whose cut hides that the commit was merged", async () => {
+      mergeAndDelete("--no-ff", true);
+      const theirs = personPushes("origin/main~1");
+      repo = shallowClone();
+      git(repo, "fetch", "-q", "origin", `+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}`);
+      expect(() => git(repo, "merge-base", "--is-ancestor", pushedHead, `origin/${BRANCH}`)).not.toThrow();
+      expect(() => git(repo, "merge-base", "--is-ancestor", pushedHead, "origin/main")).toThrow();
+      await expectNotAdopted(fromRelay(), theirs);
+    });
+
+    it("does not adopt an unmerged branch in a shallow clone either: git cannot tell the two apart there", async () => {
+      repo = shallowClone();
+      await expectNotAdopted(fromRelay(), pushedHead);
+    });
+
     it("does not adopt a branch that exists here without the mark", async () => {
       git(second, "branch", "--no-track", BRANCH, `origin/${BRANCH}`);
       expect(await createWorktree(second, "t1", fromRelay())).toMatchObject({ branchName: "ticket/t1" });

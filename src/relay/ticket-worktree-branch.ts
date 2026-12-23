@@ -20,7 +20,7 @@
 import { makeDebugLog } from "../connectors/debug.js";
 import { branchesMarkedFor, markBranch, readBranchMarks } from "./branch-marks.js";
 import { gitFailureReason } from "./git-error.js";
-import { commitOf, containsCommit, fetchDefaultBranch, fetchFromOrigin, isOnOrigin, refsUnder } from "./origin-branches.js";
+import { commitOf, containsCommit, fetchDefaultBranch, fetchFromOrigin, isOnOrigin, isShallowClone, refsUnder } from "./origin-branches.js";
 import { runSafeGit } from "./safe-git.js";
 import { isBranchNameTaken, isCommitSha, isKeyedBranchName, isNameForKey, keyedBranchName, type TicketBranchNaming } from "./ticket-branch.js";
 
@@ -94,6 +94,7 @@ async function fetchRecorded(repoRoot: string, branchName: string): Promise<stri
 /** Why the relay's pushed head does not make the fetched tip this ticket's work; null when it does. */
 async function reasonNotToAdopt(repoRoot: string, tip: string, pushedHead: string): Promise<string | null> {
   if (!(await containsCommit(repoRoot, tip, pushedHead))) return `it does not contain ${pushedHead}, the last commit Flaio pushed`;
+  if (await isShallowClone(repoRoot)) return `a shallow clone cannot show whether ${pushedHead} is already on the default branch`;
   const defaultBranch = await fetchDefaultBranch(repoRoot);
   if (await containsCommit(repoRoot, defaultBranch, pushedHead)) return `${pushedHead}, the last commit Flaio pushed, is already on ${defaultBranch}`;
   return null;

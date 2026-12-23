@@ -61,6 +61,12 @@ export async function commitOf(repoRoot: string, ref: string): Promise<string> {
   return stdout.trim();
 }
 
+/** True when history is cut off here, so that a commit not found in a branch may still be in it. */
+export async function isShallowClone(repoRoot: string): Promise<boolean> {
+  const { stdout } = await runSafeGit(repoRoot, ["rev-parse", "--is-shallow-repository"]);
+  return stdout.trim() !== "false";
+}
+
 const NOT_AN_ANCESTOR = 1;
 
 /** Whether git finds `sha` in the history of `tip`. Rejects when git cannot tell, also when a commit is missing here. */

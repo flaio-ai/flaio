@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const logged = vi.hoisted(() => [] as string[]);
 vi.mock("../connectors/debug.js", () => ({ DEBUG: true, makeDebugLog: () => (msg: string) => void logged.push(msg) }));
-vi.mock("./origin-branches.js", () => ({ refsUnder: vi.fn(async () => []), isOnOrigin: vi.fn(), fetchFromOrigin: vi.fn(), fetchDefaultBranch: vi.fn(), commitOf: vi.fn(), containsCommit: vi.fn() }));
+vi.mock("./origin-branches.js", () => ({ refsUnder: vi.fn(async () => []), isOnOrigin: vi.fn(), fetchFromOrigin: vi.fn(), fetchDefaultBranch: vi.fn(), isShallowClone: vi.fn(), commitOf: vi.fn(), containsCommit: vi.fn() }));
 vi.mock("./branch-marks.js", () => ({ branchesMarkedFor: () => [], readBranchMarks: async () => new Map(), markBranch: vi.fn() }));
 vi.mock("./safe-git.js", async (original) => ({ ...(await original<object>()), runSafeGit: vi.fn() }));
 
 import { markBranch } from "./branch-marks.js";
-import { commitOf, containsCommit, fetchDefaultBranch, fetchFromOrigin, isOnOrigin } from "./origin-branches.js";
+import { commitOf, containsCommit, fetchDefaultBranch, fetchFromOrigin, isOnOrigin, isShallowClone } from "./origin-branches.js";
 import { runSafeGit } from "./safe-git.js";
 import { branchForWorktree } from "./ticket-worktree-branch.js";
 
@@ -64,6 +64,7 @@ describe("a recorded branch with a pushed head", () => {
     vi.mocked(commitOf).mockResolvedValue("b".repeat(40));
     vi.mocked(fetchDefaultBranch).mockResolvedValue("refs/remotes/origin/main");
     vi.mocked(containsCommit).mockImplementation(async (_repo, tip) => tip !== "refs/remotes/origin/main");
+    vi.mocked(isShallowClone).mockResolvedValue(false);
     vi.mocked(markBranch).mockResolvedValue(undefined);
     vi.mocked(runSafeGit).mockResolvedValue({ stdout: "", stderr: "" });
   });
