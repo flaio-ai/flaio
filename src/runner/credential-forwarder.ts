@@ -7,7 +7,7 @@
 // on the way to the provider.
 // ---------------------------------------------------------------------------
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { pipeline } from "node:stream";
@@ -59,10 +59,15 @@ function toUpstreamBase(baseUrl: string): URL {
   return url;
 }
 
+function isSameText(given: string, expected: string): boolean {
+  const [a, b] = [Buffer.from(given), Buffer.from(expected)];
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 /** Upstream URL of a request target, or null when it is outside the nonce or could climb out of the base path. */
 export function upstreamUrl(base: URL, nonce: string, target: string): URL | null {
   const prefix = `/${nonce}/`;
-  if (!target.startsWith(prefix) || ENCODED_SEPARATOR.test(target)) return null;
+  if (!isSameText(target.slice(0, prefix.length), prefix) || ENCODED_SEPARATOR.test(target)) return null;
   const basePath = `${base.pathname.replace(/\/+$/, "")}/`;
   const url = toUrl(`${base.origin}${basePath}${target.slice(prefix.length)}`);
   return url?.pathname.startsWith(basePath) ? url : null;
