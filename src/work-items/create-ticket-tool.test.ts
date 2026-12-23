@@ -5,7 +5,7 @@ import { handleToolCall, ToolInputError, ToolNotAllowedError } from "../mcp/tool
 import { _clearToolHandlers, servableTools } from "../mcp/tool-registry.js";
 import type { CreateTicketDeps } from "./create-ticket-tool.js";
 import { registerCreateTicketTool } from "./index.js";
-import { createKeptIdempotencyKeys } from "./kept-idempotency-keys.js";
+import { createKeptIdempotencyKeys, KEPT_KEY_TTL_MS } from "./kept-idempotency-keys.js";
 import { billing, created, docs, PAY, PLAT } from "./work-items.fixtures.js";
 
 const payRef = { attachmentId: "a1", resourceId: "10001" };
@@ -222,6 +222,49 @@ describe("create_ticket", () => {
       await call("Retry");
       await call("Retry");
       expect(new Set(keys).size).toBe(1);
+    });
+
+    describe("when the answer comes after the caller gave up", () => {
+      afterEach(() => void vi.useRealTimers());
+      const answersAfter = (ms: number): Step => () => {
+        vi.setSystemTime(Date.now() + ms);
+        return ok();
+      };
+
+      it("keeps the key: the caller never saw the ticket and asks again", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        const { keys, call } = relay(answersAfter(29_000));
+        await call("Retry");
+        await call("Retry");
+        expect(keys[1]).toBe(keys[0]);
+        await call("Retry");
+        expect(keys[2]).not.toBe(keys[0]);
+      });
+
+      it("sends the same key while the first call is still waiting", async () => {
+        const answers: ((res: Response) => void)[] = [];
+        const keys: string[] = [];
+        const request = (_path: string, options?: RequestInit) => {
+          keys.push(new Headers(options?.headers).get("Idempotency-Key") ?? "none");
+          return new Promise<Response>((resolve) => answers.push(resolve));
+        };
+        setup({ createWorkItem: (item, key) => createWorkItem(item, key, request) });
+        const calls = [1, 2].map(() => handleToolCall(sessionCtx, "create_ticket", { title: "Retry" }));
+        await vi.waitFor(() => expect(answers).toHaveLength(2));
+        answers.forEach((answer) => answer(ok()));
+        await Promise.all(calls);
+        expect(keys[1]).toBe(keys[0]);
+      });
+
+      it("forgets a kept key after an hour", () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        const kept = createKeptIdempotencyKeys();
+        kept.keep("t", "k");
+        vi.setSystemTime(Date.now() + KEPT_KEY_TTL_MS - 1);
+        expect(kept.keyFor("t")).toBe("k");
+        vi.setSystemTime(Date.now() + 1);
+        expect(kept.keyFor("t")).toBeNull();
+      });
     });
 
     it("keeps the newest 50 keys", () => {
