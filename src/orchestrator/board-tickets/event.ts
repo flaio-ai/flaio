@@ -19,9 +19,12 @@ export const ticketKeyOf = (ticket: RelayRunJobMsg["ticket"]): string | null => 
 export const ticketLabel = (ticket: RelayRunJobMsg["ticket"]): string => ticketKeyOf(ticket) ?? ticket.id;
 
 const LINE_SEPARATORS = /[\p{Zl}\p{Zp}]/gu;
-const INVISIBLE_CHARACTERS = /\p{Cf}/gu;
+const EMOJI = "\\p{Extended_Pictographic}";
+const EMOJI_JOINER = `(?<=(?:${EMOJI}|\\p{Emoji_Modifier})\\uFE0F?)\\u200D(?=${EMOJI})`;
+/** Every format character but the joiner inside an emoji sequence. */
+const INVISIBLE_CHARACTERS = new RegExp(`(?!${EMOJI_JOINER})\\p{Cf}`, "gu");
 
-/** The ticket's untrusted title as the sidebar shows it: one line, without escape sequences, control, bidi or zero-width characters. */
+/** The ticket's untrusted title as the sidebar shows it: one line, without escape sequences, control, bidi or zero-width characters; joined emoji stay whole. */
 const shownTitle = (title: string): string =>
   stripTerminalControlsToLine(title.replace(LINE_SEPARATORS, " ")).replace(INVISIBLE_CHARACTERS, "").trim();
 
