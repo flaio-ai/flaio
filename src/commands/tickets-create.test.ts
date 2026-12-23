@@ -6,6 +6,7 @@ import { runTicketsCreate, type TicketsCreateDeps, type TicketsCreateOptions } f
 import { canAskOnTerminal, registerTicketsCreateCommand } from "./tickets-create.js";
 
 const payRef = { attachmentId: "a1", resourceId: "10001" };
+const RUN_KEY = "5f2f1f52-5c1e-4a66-8b7f-3f3c1b0f0a10";
 const REMOTE = "git@github.com:acme/app.git";
 const productRequired = new WorkItemApiError("Could not create the ticket: Choose the product.", { code: "product_required", products: [billing, docs] });
 
@@ -20,6 +21,7 @@ const catalog = (products: ProductEntry[], repositoryProductId: string | null = 
 
 function harness(overrides: Partial<TicketsCreateDeps> = {}, answers: Array<CreatedWorkItem | Error> = [created()]) {
   const sent: NewWorkItem[] = [];
+  const keys: string[] = [];
   const text = { out: "", err: "" };
   const questions: Array<{ question: string; labels: readonly string[] }> = [];
   const deps: TicketsCreateDeps = {
@@ -29,9 +31,11 @@ function harness(overrides: Partial<TicketsCreateDeps> = {}, answers: Array<Crea
     isInteractive: false,
     fetchWorkspaces: async () => [{ id: "beta", kind: "org", name: "Beta" }],
     ...catalog([billing, docs]),
-    createWorkItem: async (item) => {
+    idempotencyKey: RUN_KEY,
+    createWorkItem: async (item, idempotencyKey) => {
       const answer = answers[sent.length] ?? created();
       sent.push(item);
+      keys.push(idempotencyKey);
       if (answer instanceof Error) throw answer;
       return answer;
     },
@@ -49,7 +53,7 @@ function harness(overrides: Partial<TicketsCreateDeps> = {}, answers: Array<Crea
     },
     ...overrides,
   };
-  return { deps, sent, text, questions, run: (opts: Partial<TicketsCreateOptions> = {}) => runTicketsCreate(deps, { title: "Retry", ...opts }) };
+  return { deps, sent, keys, text, questions, run: (opts: Partial<TicketsCreateOptions> = {}) => runTicketsCreate(deps, { title: "Retry", ...opts }) };
 }
 
 describe("tickets create without a terminal", () => {
@@ -118,6 +122,17 @@ describe("tickets create without a terminal", () => {
     expect(h.text.out).toContain("Jira: PAY-212  https://acme.atlassian.net/browse/PAY-212\n");
     await h.run();
     expect(h.text.out).toContain("Syncs to: Jira · PAY Payments\n");
+  });
+
+  it("prints the ticket's key when the relay sent one, and the same text as before without", async () => {
+    const withKey = (key: string | null): CreatedWorkItem => ({ ...created(), item: { ...created().item, key } });
+    const h = harness({}, [withKey("PAY-12"), withKey(null), created()]);
+    await h.run();
+    expect(h.text.out).toBe("Product: Billing\nCreated PAY-12 (local_1) in Todo\nBoard: https://flaio.ai/w/acme/board\n");
+    h.text.out = "";
+    await h.run();
+    await h.run();
+    expect(h.text.out).toBe("Product: Billing\nCreated local_1 in Todo\nBoard: https://flaio.ai/w/acme/board\n".repeat(2));
   });
 
   it("needs a login and a title", async () => {
@@ -211,6 +226,7 @@ describe("tickets create in a terminal", () => {
       { workspaceId: "acme", title: "Retry", syncTarget: null, remoteUrl: REMOTE, createdVia: "cli" },
       { workspaceId: "acme", title: "Retry", productId: "p1", syncTarget: null, createdVia: "cli" },
     ]);
+    expect(h.keys).toEqual([RUN_KEY, RUN_KEY]);
   });
 
   it("creates nothing when the question is cancelled", async () => {
@@ -220,18 +236,18 @@ describe("tickets create in a terminal", () => {
     expect(h.text.err).toBe("Cancelled. No ticket was created.\n");
   });
 
-  it("does not send a request again after a failure without an answer", async () => {
+  it("leaves the one repeat to createWorkItem", async () => {
     const h = harness({ isInteractive: true, ...catalog([docs]) }, [new Error("No answer from the Flaio relay")]);
     expect(await h.run()).toBe(1);
     expect(h.sent).toHaveLength(1);
   });
 
-  it("says the ticket may exist after a server error, and does not send it again", async () => {
+  it("says the ticket may exist when the repeat meets a server error too", async () => {
     const request = vi.fn(async () => Response.json({ error: "Could not reach the workspace, try again", code: "unavailable" }, { status: 503 }));
-    const h = harness({ isInteractive: true, ...catalog([docs]), createWorkItem: (item) => createWorkItem(item, request) });
+    const h = harness({ isInteractive: true, ...catalog([docs]), createWorkItem: (item, key) => createWorkItem(item, key, request) });
     expect(await h.run()).toBe(1);
     expect(h.text.err).toBe("The Flaio relay answered with an error (HTTP 503). The ticket may have been created: check the board before you try again.\n");
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });
 

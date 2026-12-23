@@ -16,6 +16,7 @@ import {
 } from "./relay-protocol.js";
 import { ticketTracker } from "./ticket-tracker.js";
 import { createWorktree, autoSaveAllWorktrees, pruneStaleEntries } from "./worktree-manager.js";
+import type { TicketBranchNaming } from "./ticket-branch.js";
 import { relayEndpoint } from "./endpoints.js";
 import {
   setRelayConnectionStatus,
@@ -1231,6 +1232,7 @@ export class RelayClient extends EventEmitter {
     resolvedCwd: string,
     ticketId: string,
     useWorktree: boolean | undefined,
+    naming: TicketBranchNaming,
   ): Promise<{ effectiveCwd: string; worktreePath: string | null; branchName: string | null }> {
     if (!useWorktree) return { effectiveCwd: resolvedCwd, worktreePath: null, branchName: null };
     const existingWt = ticketTracker.getWorktreeInfo(ticketId);
@@ -1241,7 +1243,7 @@ export class RelayClient extends EventEmitter {
         branchName: existingWt.branchName,
       };
     }
-    const wt = await createWorktree(resolvedCwd, ticketId);
+    const wt = await createWorktree(resolvedCwd, ticketId, naming);
     if (wt) {
       return { effectiveCwd: wt.worktreePath, worktreePath: wt.worktreePath, branchName: wt.branchName };
     }
@@ -1276,8 +1278,8 @@ export class RelayClient extends EventEmitter {
     return new JobRunner({
       send: (msg) => this.send(msg),
       resolveCwd: (cwd) => this.resolveCwd(cwd),
-      resolveWorktree: (resolvedCwd, ticketId, useWorktree) =>
-        this.resolveWorktree(resolvedCwd, ticketId, useWorktree),
+      resolveWorktree: (resolvedCwd, ticketId, useWorktree, naming) =>
+        this.resolveWorktree(resolvedCwd, ticketId, useWorktree, naming),
       getDriver: (name) => getDriver(name),
       // Print-mode runs: minimal scrollback (raw output is captured separately)
       createSession: (driverName, cwd, { print }) =>

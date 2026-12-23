@@ -658,10 +658,10 @@
   },
   "src/relay/worktree-manager.ts": {
     "functional/immutable-data": {
-      "count": 6
+      "count": 4
     },
     "functional/no-let": {
-      "count": 4
+      "count": 3
     },
     "functional/no-loop-statements": {
       "count": 2

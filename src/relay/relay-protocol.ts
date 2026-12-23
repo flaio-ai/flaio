@@ -270,6 +270,8 @@ export interface CliJobClaimedMsg {
   runnerId: string;
   /** Flaio PTY session id hosting the agent (for terminal view). */
   sessionId: string;
+  /** Branch of the ticket worktree the job runs in; absent without a worktree. */
+  branchName?: string;
 }
 
 /** Agent CLI session id + transcript captured (first run or after fork). */
@@ -677,6 +679,10 @@ export interface RelayRunJobMsg {
     model: string | null;
     /** Resume this agent session if present; otherwise start one and report it via cli_agent_session. */
     agentSession: TicketAgentSession | null;
+    /** Names the ticket's branch ("PAY-12"); absent from an older relay or for a ticket without such a key. */
+    key?: string;
+    /** The branch the ticket's earlier jobs claimed, on any machine; absent before the first one or from an older relay. */
+    branch?: string;
   };
   /** Markdown brief built by the context assembler; written to .flaio/ticket/brief.md. */
   briefMarkdown: string;

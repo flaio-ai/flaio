@@ -30,7 +30,15 @@ export const ProductListSchema = z.object({
 });
 
 export const CreatedWorkItemSchema = z.object({
-  item: z.object({ id: nameSchema, workspaceId: z.string(), title: z.string(), column: nameSchema, assigneeUids: z.array(z.string()) }),
+  item: z.object({
+    id: nameSchema,
+    /** The ticket's short ID ("PAY-12"); null while it waits for one, absent from an older relay. */
+    key: nameSchema.nullable().optional().catch(undefined),
+    workspaceId: z.string(),
+    title: z.string(),
+    column: nameSchema,
+    assigneeUids: z.array(z.string()),
+  }),
   product: z.object({ id: z.string(), name: nameSchema }).nullable(),
   url: z.string().regex(/^https?:\/\/[\x21-\x7e]+$/),
   sync: z.object({

@@ -50,6 +50,12 @@ describe("ticketAgentPermissions", () => {
     expect(odd.allow.filter((rule) => rule.startsWith("mcp__flaio__"))).toHaveLength(TICKET_LOOP_TOOLS.length);
   });
 
+  it("denies writing the mark that makes a branch Flaio's", () => {
+    expect(ticketAgentPermissions(implement, { flaioPushes: true, branchName: "PAY-12-fix-login" }).deny).toEqual(
+      expect.arrayContaining(["Bash(git config *flaio*)", "Bash(git * config *flaio*)", "Bash(git log * --output*)", "Bash(git diff --output*)"]),
+    );
+  });
+
   it("stays conservative: no blanket Bash, no network, no push, no history rewriting", () => {
     const { allow } = ticketAgentPermissions(implement, { flaioPushes: true });
     expect(allow).not.toContain("Bash");

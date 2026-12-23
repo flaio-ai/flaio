@@ -44,6 +44,8 @@ export interface JobPromptOptions {
   /** Flaio MCP tools are attached. */
   hasMcp: boolean;
   branchName: string | null;
+  /** The ticket's key ("PAY-12"), already validated: it goes into the prompt as is. */
+  ticketKey?: string | null;
   /**
    * Flaio pushes the ticket branch itself after a successful phase (local
    * runners with a dedicated ticket worktree). The agent may push its own
@@ -61,6 +63,9 @@ export const FLAIO_PUSHES_NOTE =
   "If part of the change belongs in another branch or repository, do not push it: describe it in your `complete_phase` summary. " +
   "Never force-push, push to main or master, push any other branch, delete a remote branch, or open, merge, mark ready or retarget a pull request. " +
   "Only commits are pushed: uncommitted changes to tracked files make the job fail, so commit everything that belongs to the change before completing the phase.";
+
+const branchInstruction = (branchName: string, ticketKey: string | null | undefined): string =>
+  `You are on the dedicated branch ${branchName}; commit there.${ticketKey ? ` Put ${ticketKey} in the pull request title.` : ""}`;
 
 /** Prompt for a dispatched job (relay_run_job). */
 export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromptOptions): string {
@@ -86,7 +91,7 @@ export function buildJobPrompt(job: Pick<Job, "kind" | "prompt">, opts: JobPromp
   }
 
   if (opts.branchName && !isPlanKind(job.kind)) {
-    parts.push("", `You are on the dedicated branch ${opts.branchName}; commit there.`);
+    parts.push("", branchInstruction(opts.branchName, opts.ticketKey));
     if (opts.flaioPushes) parts.push(FLAIO_PUSHES_NOTE);
   }
 

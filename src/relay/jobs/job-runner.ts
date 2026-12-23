@@ -30,11 +30,13 @@ import { isSafeAgentArg, type AgentStatus, type BaseDriver, type TicketSpawnConf
 import type { AgentSessionInfo } from "../../agents/agent-session.js";
 import {
   DEFAULT_DRIVER_NAME,
+  type CliJobClaimedMsg,
   type CliToRelayMsg,
   type RelayCancelJobMsg,
   type RelayRequestChangesMsg,
   type RelayRunJobMsg,
 } from "../relay-protocol.js";
+import { branchSafeKey, type TicketBranchNaming } from "../ticket-branch.js";
 import type { TicketTracker } from "../ticket-tracker.js";
 import { makeDebugLog } from "../../connectors/debug.js";
 import {
@@ -82,7 +84,7 @@ export interface JobRunnerDeps {
   send(msg: CliToRelayMsg): void;
   /** Expand ~ and validate the requested project dir (throws when not allowed). */
   resolveCwd(cwd: string): string;
-  resolveWorktree(resolvedCwd: string, ticketId: string, useWorktree: boolean): Promise<ResolvedWorktree>;
+  resolveWorktree(resolvedCwd: string, ticketId: string, useWorktree: boolean, naming: TicketBranchNaming): Promise<ResolvedWorktree>;
   getDriver(name: string): BaseDriver | undefined;
   /** Create (but do not start) a PTY-hosted agent session. */
   createSession(driverName: string, cwd: string, opts: { print: boolean }): JobAgentSession | null;
@@ -137,6 +139,8 @@ interface RunContext {
   resolvedCwd: string;
   workdir: string;
   branchName: string | null;
+  /** The worktree's branch as cli_job_claimed reports it; empty for a job outside a ticket worktree. */
+  claimedBranch: Pick<CliJobClaimedMsg, "branchName">;
   mcp: McpSpawnConfig | undefined;
   /** mcp.dispose() already called (shared by a fast-fail retry of the same job). */
   mcpReleased?: boolean;
@@ -359,7 +363,7 @@ export class JobRunner {
 
     let wt: ResolvedWorktree;
     try {
-      wt = await this.deps.resolveWorktree(resolvedCwd, ticket.id, ticket.useWorktree);
+      wt = await this.deps.resolveWorktree(resolvedCwd, ticket.id, ticket.useWorktree, { key: ticket.key, title: ticket.title, branch: ticket.branch });
     } catch (err) {
       if (stale()) return null;
       release();
@@ -441,6 +445,7 @@ export class JobRunner {
       resolvedCwd,
       workdir,
       branchName: wt.branchName ?? prevEntry?.branchName ?? null,
+      claimedBranch: wt.worktreePath && wt.branchName ? { branchName: wt.branchName } : {},
       mcp,
       runnerId: job.runnerId ?? tracker.getRunnerId(),
       ...(git ? { git } : {}),
@@ -569,6 +574,7 @@ export class JobRunner {
         ticketId: ticket.id,
         runnerId: run.ctx.runnerId,
         sessionId: run.session.id,
+        ...run.ctx.claimedBranch,
       });
       return run.session.id;
     }
@@ -732,6 +738,7 @@ export class JobRunner {
           freshAfterPrevious: !resume && hadPrevious,
           hasMcp,
           branchName: ctx.branchName,
+          ticketKey: branchSafeKey(ticket.key),
           flaioPushes: !!ctx.git && isCodeChangingJob(job),
         });
 
@@ -781,6 +788,7 @@ export class JobRunner {
         ticketId: ticket.id,
         runnerId: ctx.runnerId,
         sessionId: session.id,
+        ...ctx.claimedBranch,
       });
     }
 
