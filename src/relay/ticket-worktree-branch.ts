@@ -11,6 +11,7 @@
 
 import { makeDebugLog } from "../connectors/debug.js";
 import { branchesMarkedFor, markBranch, readBranchMarks } from "./branch-marks.js";
+import { gitFailureReason } from "./git-error.js";
 import { fetchFromOrigin, isOnOrigin, refsUnder } from "./origin-branches.js";
 import { runSafeGit } from "./safe-git.js";
 import { isBranchNameTaken, isKeyedBranchName, keyedBranchName, type TicketBranchNaming } from "./ticket-branch.js";
@@ -41,7 +42,7 @@ async function isTaken(repoRoot: string, branchName: string, localBranches: read
   const fetched = await refsUnder(repoRoot, "refs/remotes");
   if (isBranchNameTaken(branchName, fetched.map(withoutRemoteName))) return true;
   return isOnOrigin(repoRoot, branchName).catch((err: Error) => {
-    debugLog(`worktree: could not ask origin for ${branchName}: ${err.message}`);
+    debugLog(`worktree: could not ask origin for ${branchName}: ${gitFailureReason(err)}`);
     return false;
   });
 }
@@ -66,7 +67,7 @@ async function newTicketBranch(repoRoot: string, { manifestKey, naming }: Ticket
   return createMarkedBranch(repoRoot, keyed, manifestKey)
     .then(() => ({ branchName: keyed, exists: true }))
     .catch((err: Error) => {
-      debugLog(`worktree: could not create ${keyed} (${err.message}); using ${fallback.branchName}`);
+      debugLog(`worktree: could not create ${keyed} (${gitFailureReason(err)}); using ${fallback.branchName}`);
       return fallback;
     });
 }
@@ -88,7 +89,7 @@ async function continueRecordedBranch(repoRoot: string, { manifestKey, naming }:
   const isById = branchName === idBranchName(manifestKey);
   if (!isById && !isKeyedBranchName(branchName)) return null;
   const startPoint = await startOfRecorded(repoRoot, branchName).catch((err: Error) => {
-    debugLog(`worktree: could not fetch ${branchName} from origin (${err.message}); it starts at HEAD`);
+    debugLog(`worktree: could not fetch ${branchName} from origin (${gitFailureReason(err)}); it starts at HEAD`);
     return "HEAD";
   });
   if (startPoint === null) return null;
@@ -96,7 +97,7 @@ async function continueRecordedBranch(repoRoot: string, { manifestKey, naming }:
   return created
     .then(() => ({ branchName, exists: true }))
     .catch((err: Error) => {
-      debugLog(`worktree: could not continue ${branchName}: ${err.message}`);
+      debugLog(`worktree: could not continue ${branchName}: ${gitFailureReason(err)}`);
       return null;
     });
 }
