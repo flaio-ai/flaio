@@ -1,5 +1,22 @@
 # flaio
 
+## 1.9.0
+
+### Minor Changes
+
+- cbb853a: Pilot: ticket agents and the orchestrator get an `ask_product` tool when your Flaio server has the product agent switched on. It asks one question about the product the work belongs to and returns reference information with sources and dates. It is information, never an approval.
+- 9098e01: Create tickets on the Flaio board: `flaio tickets create` from the terminal, and the `create_ticket` MCP tool for agents. A new ticket goes to the product of the repository and its default external board; the terminal asks when there is a choice to make.
+- e5d6ce2: Cloud runner: when the runner image names the model provider's base URL, the agent reaches the provider through a forwarder on the loopback interface. The provider key stays in the runner's memory.
+- 90795fc: Ticket branches are named by the ticket's key and title (`PAY-12-fix-login`) when the relay sends a key, and reported to the relay as soon as the worktree exists, so pull requests link back to their ticket. Tickets that already have a branch keep it, and a branch you made yourself is never taken over. On another machine or in a fresh clone, a ticket continues on its branch when the relay reports the last commit Flaio pushed there, the branch still contains it and it is not merged yet, so an open pull request gets the new commits; otherwise it continues the pushed commits on `ticket/<id>`. A ticket whose worktree is created while `origin` cannot be reached also uses `ticket/<id>`. `flaio tickets create` and `create_ticket` return the ticket's key, and repeat a request once with the same `Idempotency-Key` when no answer or a server error comes back.
+- 82f7d4c: The orchestrator can take tickets from the board. Choose "Orchestrator" when you start a ticket on flaio.ai and this machine's orchestrator is told about it and starts the ticket's session itself, to plan first or to implement. If the orchestrator is off, busy, or does not start the ticket within 15 minutes, a plan session starts instead and the board says why.
+- 0e76f60: Pilot: `flaio product-agent --product <id>` answers questions about one of your products from the material Flaio holds for it, with each question run by a Claude Code agent that has no tools. It runs only when your Flaio server has the pilot switched on for your organisation, needs contributor access to the product and Claude Code 2.1.355 or later on macOS or Linux, and uses your Claude subscription.
+- 9d22423: Agents can now propose product-level notes: `propose_memory` takes `scope: "product"` for what is true across a product's repositories (domain rules, contracts between services, product decisions). Flaio picks the product from the session's work, and your organisation's approval setting applies. On a Flaio platform that does not support it yet, the agent is told to use a repo note.
+- f39c203: Pilot: `flaio investigate <sentry-issue-id>` has a read-only Claude Code agent look into a Sentry issue of one of your products and saves a finding (likely cause, confidence, impact, evidence, what was not checked). It runs only when your Flaio server has the pilot switched on for your organisation, with Sentry attached to the product, and needs Claude Code 2.1.355 or later on macOS or Linux.
+
+### Patch Changes
+
+- e7f4bcb: The background daemon now restarts itself onto the new version after Flaio is updated.
+
 ## 1.8.1
 
 ### Patch Changes
